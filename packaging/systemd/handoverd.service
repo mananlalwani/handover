@@ -4,7 +4,7 @@ After=dbus.socket
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/handoverd
+ExecStart=/usr/bin/handoverd
 Restart=on-failure
 RestartSec=3s
 RuntimeDirectory=handover
