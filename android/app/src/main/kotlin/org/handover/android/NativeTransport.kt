@@ -239,6 +239,7 @@ class NativeTransport(internal val context: Context) {
     fun refreshCalls() = callObserver.refresh()
 
     fun stop() {
+        RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
         stopLaptopAudio()
         running = false
         contactsChunkedSupported = false
@@ -520,6 +521,7 @@ class NativeTransport(internal val context: Context) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
                 // Discovery remains active; retry the resolved endpoint after a bounded delay.
             } finally {
+                RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
                 fileTransfers.closeSession(socket)
                 volumeControlServer = false
                 stopLaptopAudio()
