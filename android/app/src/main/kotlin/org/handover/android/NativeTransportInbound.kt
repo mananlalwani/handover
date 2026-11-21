@@ -137,6 +137,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
                 socket?.close()
                 return
             }
+            remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
             volumeControlServer = message.optBoolean("volume_control", false)
             serverId = advertisedId.takeIf { it.isNotEmpty() }
             if (serverFingerprint != null) {

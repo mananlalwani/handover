@@ -139,6 +139,7 @@ class HandoverForegroundService : Service() {
         }
         const val ACTION_STOP_AUDIO = "org.handover.android.STOP_AUDIO"
         @Volatile private var activeTransport: NativeTransport? = null
+        internal fun desktopTransport(): RemoteDesktopTransport? = activeTransport?.remoteDesktop
         fun refreshCallsIfRunning() { activeTransport?.refreshCalls() }
         fun presentation(action: String, deltaX: Int = 0, deltaY: Int = 0) {
             activeTransport?.presentationControl(action, deltaX, deltaY)

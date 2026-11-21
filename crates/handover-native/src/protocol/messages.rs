@@ -376,6 +376,8 @@ pub(crate) enum Message {
     },
     PresentationControl {
         protocol: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
         action: PresentationAction,
         #[serde(default)]
         delta_x: i32,
@@ -388,6 +390,8 @@ pub(crate) enum Message {
     },
     RemoteInputControl {
         protocol: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
         action: RemoteInputAction,
         #[serde(default)]
         delta_x: i32,

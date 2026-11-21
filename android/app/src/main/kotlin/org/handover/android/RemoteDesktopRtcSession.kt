@@ -57,7 +57,7 @@ internal class RemoteDesktopRtcSession private constructor(
             .builder(context.applicationContext).createInitializationOptions())
         factory = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(if (sender) egl.eglBaseContext else null))
             .createPeerConnectionFactory()
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN

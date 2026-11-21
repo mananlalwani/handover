@@ -152,6 +152,7 @@ pub enum PresentationAction {
     Start,
     Stop,
     Fullscreen,
+    Blank,
     PointerMove,
     PointerClick,
 }
@@ -517,6 +518,10 @@ impl NotificationCommand {
 /// A normalized device, notification, media, share, or messaging transition.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum StateEvent {
+    RemoteDesktopControl {
+        session_id: String,
+        action: RemoteDesktopAction,
+    },
     AudioStream(AudioStreamStatus),
     AudioControlsUpdated(AudioControlsSnapshot),
     AudioControlRequest {

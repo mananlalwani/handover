@@ -1,8 +1,20 @@
 mod connection;
 mod model;
+mod remote_consent;
 mod ui;
 use adw::prelude::*;
 fn main() -> gtk::glib::ExitCode {
+    let arguments: Vec<_> = std::env::args().collect();
+    if arguments
+        .get(1)
+        .is_some_and(|arg| arg == "--remote-consent" || arg == "--remote-session")
+    {
+        return if arguments.len() == 3 {
+            remote_consent::run(&arguments[2], arguments[1] == "--remote-session")
+        } else {
+            gtk::glib::ExitCode::FAILURE
+        };
+    }
     let application = adw::Application::builder()
         .application_id("org.handover.Control")
         .build();

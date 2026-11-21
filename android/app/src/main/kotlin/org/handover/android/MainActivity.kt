@@ -1199,9 +1199,9 @@ class MainActivity : android.app.Activity() {
                 menuButton("Activity", "Transfers and service status") { showPage(activityPage) },
             ))
             addView(navigationGroup("Control your laptop",
-                menuButton("Remote input", "Mouse and keyboard") { showPage(remoteInputPage) },
+                menuButton("Remote desktop", "Screen, mouse and keyboard") { showPage(remoteInputPage) },
                 menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
-                menuButton("Remote desktop", "Files and configured commands") { showPage(remotePage) },
+                menuButton("Files & commands", "Browse files and run configured commands") { showPage(remotePage) },
                 menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
                 menuButton("System volume", "Audio output level") { showPage(volumePage) },
             ))

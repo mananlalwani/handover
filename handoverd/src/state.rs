@@ -152,7 +152,7 @@ impl StateStore {
                 changed: false,
                 changes: Vec::new(),
             },
-            StateEvent::RemoteInput(_) => ApplyOutcome {
+            StateEvent::RemoteDesktopControl { .. } | StateEvent::RemoteInput(_) => ApplyOutcome {
                 changed: false,
                 changes: Vec::new(),
             },

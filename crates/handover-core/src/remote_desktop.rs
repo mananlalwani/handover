@@ -195,3 +195,18 @@ mod tests {
         assert!(session.input_allowed);
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RemoteDesktopAction {
+    Input(crate::RemoteInputCommand),
+    Presentation(crate::PresentationCommand),
+}
+impl RemoteDesktopAction {
+    pub fn device_id(&self) -> &DeviceId {
+        match self {
+            Self::Input(command) => &command.device_id,
+            Self::Presentation(command) => &command.device_id,
+        }
+    }
+}

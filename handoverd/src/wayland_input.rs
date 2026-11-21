@@ -38,20 +38,31 @@ pub(crate) fn presentation(action: PresentationAction, dx: i32, dy: i32) -> Inpu
         PresentationAction::Start => Input::Key(Key::F5),
         PresentationAction::Stop => Input::Key(Key::Escape),
         PresentationAction::Fullscreen => Input::Key(Key::F11),
+        PresentationAction::Blank => Input::Key(Key::Unicode('b')),
         PresentationAction::PointerMove => Input::Move(dx, dy),
         PresentationAction::PointerClick => Input::Click(1),
     }
 }
 
 pub(crate) fn submit(input: Input) {
-    static SENDER: OnceLock<mpsc::SyncSender<Input>> = OnceLock::new();
+    submit_scoped(input, std::sync::Arc::new(|| true));
+}
+
+type InputGate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+type Work = (Input, InputGate);
+
+pub(crate) fn submit_scoped(input: Input, allowed: InputGate) {
+    static SENDER: OnceLock<mpsc::SyncSender<Work>> = OnceLock::new();
     let sender = SENDER.get_or_init(|| {
-        let (sender, receiver) = mpsc::sync_channel::<Input>(64);
+        let (sender, receiver) = mpsc::sync_channel::<Work>(64);
         std::thread::Builder::new()
             .name("handover-wayland-input".into())
             .spawn(move || {
                 let mut engine = None;
-                for input in receiver {
+                for (input, allowed) in receiver {
+                    if !allowed() {
+                        continue;
+                    }
                     // The input library has verbose payload-bearing debug logs. Never
                     // forward them, even when the daemon's global log level is debug.
                     let succeeded = tracing::subscriber::with_default(
@@ -63,6 +74,9 @@ pub(crate) fn submit(input: Input) {
                             let Some(engine) = engine.as_mut() else {
                                 return false;
                             };
+                            if !allowed() {
+                                return true;
+                            }
                             let result = match input {
                                 Input::Move(x, y) => engine.move_mouse(x, y, Coordinate::Rel),
                                 Input::Click(button) => engine.button(
@@ -88,7 +102,7 @@ pub(crate) fn submit(input: Input) {
             .expect("Wayland input worker spawns");
         sender
     });
-    if sender.try_send(input).is_err() {
+    if sender.try_send((input, allowed)).is_err() {
         tracing::warn!("Wayland remote input queue unavailable");
     }
 }

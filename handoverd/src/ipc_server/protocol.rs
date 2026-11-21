@@ -333,12 +333,12 @@ pub(crate) fn message_from_event(event: StateEvent) -> ServerMessage {
             ServerMessage::new(ServerPayload::FileDownload { download })
         }
         StateEvent::Filesystem(result) => ServerMessage::new(ServerPayload::Filesystem { result }),
-        StateEvent::DesktopPlaybackToggle { .. } | StateEvent::Presentation(_) => {
-            ServerMessage::protocol_error(
-                ErrorCode::BackendRejected,
-                "desktop control commands are not broadcast to desktop clients",
-            )
-        }
+        StateEvent::RemoteDesktopControl { .. }
+        | StateEvent::DesktopPlaybackToggle { .. }
+        | StateEvent::Presentation(_) => ServerMessage::protocol_error(
+            ErrorCode::BackendRejected,
+            "desktop control commands are not broadcast to desktop clients",
+        ),
         StateEvent::Volume(_) => ServerMessage::protocol_error(
             ErrorCode::BackendRejected,
             "volume commands are not broadcast to desktop clients",
