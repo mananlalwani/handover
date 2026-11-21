@@ -2,10 +2,17 @@ use std::process::Stdio;
 
 use handover_core::{PresentationAction, PresentationCommand};
 
-/// Execute presentation controls through the user's existing X11 input
-/// bridge. Wayland compositors that do not expose XWayland input will reject
-/// these commands rather than receiving unverified synthetic input.
+/// Presentation and remote desktop share the native Wayland input worker.
+/// X11 sessions retain their existing xdotool bridge.
 pub(crate) fn execute(command: &PresentationCommand) {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        crate::wayland_input::submit(crate::wayland_input::presentation(
+            command.action,
+            command.delta_x,
+            command.delta_y,
+        ));
+        return;
+    }
     let mut process = std::process::Command::new("xdotool");
     match command.action {
         PresentationAction::Previous => process.args(["key", "Left"]),
