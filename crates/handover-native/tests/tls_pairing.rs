@@ -2695,3 +2695,127 @@ fn authenticated_control_survives_a_read_timeout_inside_a_frame() {
         while recv(&mut control)["type"] != "pong" {}
     }
 }
+
+#[test]
+fn remote_desktop_signaling_is_scoped_to_pairing_session_and_local_media_evidence() {
+    use handover_core::{RemoteDesktopMode, RemoteDesktopPhase, RemoteDesktopTarget};
+    use handover_native::RemoteDesktopSignal;
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    let mut endpoint = harness
+        .backend
+        .begin_remote_desktop(
+            &client.fingerprint,
+            RemoteDesktopTarget::Phone,
+            RemoteDesktopMode::Desktop,
+        )
+        .unwrap();
+    let request = recv(&mut peer);
+    assert_eq!(request["type"], "remote_desktop_request");
+    assert_eq!(request["target"], "phone");
+    let id = endpoint.session.session_id.clone();
+    assert_eq!(request["session_id"], id);
+    assert!(
+        !harness
+            .backend
+            .remote_desktop_connected(&client.fingerprint, &id)
+    );
+    send(
+        &mut peer,
+        serde_json::json!({"type":"remote_desktop_signal","protocol":1,
+        "session_id":"stale-session","signal":{"kind":"permission","screen":true,"input":true}}),
+    );
+    send(
+        &mut peer,
+        serde_json::json!({"type":"remote_desktop_signal","protocol":1,
+        "session_id":id,"signal":{"kind":"permission","screen":true,"input":false}}),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let permission = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), endpoint.signals.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(
+        permission,
+        RemoteDesktopSignal::Permission {
+            input: false,
+            screen: true
+        }
+    );
+    assert!(
+        !harness
+            .backend
+            .remote_desktop_connected(&client.fingerprint, &id)
+    );
+    send(
+        &mut peer,
+        serde_json::json!({"type":"remote_desktop_signal","protocol":1,
+        "session_id":id,"signal":{"kind":"offer","sdp":"v=0\r\n"}}),
+    );
+    assert!(matches!(
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), endpoint.signals.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        }),
+        RemoteDesktopSignal::Offer { .. }
+    ));
+    harness
+        .backend
+        .send_remote_desktop_signal(
+            &client.fingerprint,
+            &id,
+            RemoteDesktopSignal::Answer {
+                sdp: "v=0\r\n".into(),
+            },
+        )
+        .unwrap();
+    let answer = recv(&mut peer);
+    assert_eq!(answer["signal"]["kind"], "answer");
+    assert_eq!(
+        harness.backend.remote_desktop_sessions()[0].phase,
+        RemoteDesktopPhase::Connecting
+    );
+    assert!(
+        harness
+            .backend
+            .remote_desktop_connected(&client.fingerprint, &id)
+    );
+    assert_eq!(
+        harness.backend.remote_desktop_sessions()[0].phase,
+        RemoteDesktopPhase::Connected
+    );
+    drop(peer);
+    runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            endpoint.closed.wait_for(|closed| *closed),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    });
+    let closed = harness.backend.remote_desktop_sessions();
+    assert_eq!(closed[0].phase, RemoteDesktopPhase::Closed);
+    assert_eq!(
+        closed[0].failure,
+        Some(handover_core::RemoteDesktopFailure::Disconnected)
+    );
+    assert!(
+        harness
+            .backend
+            .send_remote_desktop_signal(
+                &client.fingerprint,
+                &id,
+                RemoteDesktopSignal::Answer {
+                    sdp: "v=0\r\n".into()
+                }
+            )
+            .is_err()
+    );
+}

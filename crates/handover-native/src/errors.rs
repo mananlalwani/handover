@@ -2,6 +2,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum NativeCommandError {
+    #[error("screen viewing needs a compatible phone app, GStreamer tools, and a desktop session")]
+    RemoteDesktopUnavailable,
     #[error("device does not support requested downloads; update the phone app")]
     Unsupported,
     #[error("invalid shared file path")]

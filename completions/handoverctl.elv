@@ -22,6 +22,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand --help 'Print help (see more with ''--help'')'
             cand -V 'Print version'
             cand --version 'Print version'
+            cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
             cand audio 'Stream laptop output to a paired phone'
             cand devices 'List devices known to handoverd'
             cand native 'Inspect and manage native Android pairing and device commands'
@@ -41,6 +42,40 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;remote'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+            cand view 'Request a read-only phone screen view. Approval is required on the phone'
+            cand status 'Read current remote session state from the daemon'
+            cand stop 'Stop one exact session without affecting a replacement'
+            cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;remote;view'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;remote;status'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;remote;stop'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;remote;help'= {
+            cand view 'Request a read-only phone screen view. Approval is required on the phone'
+            cand status 'Read current remote session state from the daemon'
+            cand stop 'Stop one exact session without affecting a replacement'
+            cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;remote;help;view'= {
+        }
+        &'handoverctl;remote;help;status'= {
+        }
+        &'handoverctl;remote;help;stop'= {
+        }
+        &'handoverctl;remote;help;help'= {
         }
         &'handoverctl;audio'= {
             cand -h 'Print help'
@@ -541,6 +576,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;messages;help;help'= {
         }
         &'handoverctl;help'= {
+            cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
             cand audio 'Stream laptop output to a paired phone'
             cand devices 'List devices known to handoverd'
             cand native 'Inspect and manage native Android pairing and device commands'
@@ -560,6 +596,17 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;help;remote'= {
+            cand view 'Request a read-only phone screen view. Approval is required on the phone'
+            cand status 'Read current remote session state from the daemon'
+            cand stop 'Stop one exact session without affecting a replacement'
+        }
+        &'handoverctl;help;remote;view'= {
+        }
+        &'handoverctl;help;remote;status'= {
+        }
+        &'handoverctl;help;remote;stop'= {
         }
         &'handoverctl;help;audio'= {
             cand controls 'Discover laptop audio apps, players, and shared routing settings'

@@ -401,7 +401,7 @@ where
                                         ErrorCode::DeviceDisconnected
                                     }
                                     handover_native::NativeCommandError::QueueFull
-                                    | handover_native::NativeCommandError::Unsupported => {
+                                    | handover_native::NativeCommandError::RemoteDesktopUnavailable | handover_native::NativeCommandError::Unsupported => {
                                         ErrorCode::BackendRejected
                                     }
                                     handover_native::NativeCommandError::InvalidResource => {
@@ -472,6 +472,45 @@ where
                 },
             }
         }
+        Method::RemoteDesktopSessions => ServerPayload::RemoteDesktopSessions {
+            sessions: native_backend()
+                .map(|native| native.remote_desktop_sessions())
+                .unwrap_or_default(),
+        },
+        Method::RemoteDesktopViewPhone { device_id } => {
+            let result = device_id
+                .as_str()
+                .strip_prefix("native:")
+                .and_then(|peer| native_backend().map(|native| native.view_phone_screen(peer)));
+            match result {
+                Some(Ok(session)) => ServerPayload::RemoteDesktopSession { session },
+                Some(Err(error)) => ServerPayload::Error {
+                    code: ErrorCode::BackendRejected,
+                    message: error.to_string(),
+                    conversation_id: None,
+                },
+                None => ServerPayload::Error {
+                    code: ErrorCode::BackendUnavailable,
+                    message: "Screen sharing is unavailable".into(),
+                    conversation_id: None,
+                },
+            }
+        }
+        Method::RemoteDesktopStop {
+            device_id,
+            session_id,
+        } => native_command_response(
+            device_id.as_str().strip_prefix("native:").and_then(|peer| {
+                native_backend().map(|native| {
+                    native.send_remote_desktop_signal(
+                        peer,
+                        &session_id,
+                        handover_native::RemoteDesktopSignal::Stop { failure: None },
+                    )
+                })
+            }),
+            "screen sharing stop",
+        ),
         Method::DeviceVolumes => ServerPayload::DeviceVolumes {
             states: state
                 .read()
@@ -793,7 +832,8 @@ where
                 Some(Ok(())) => ServerPayload::NativeAccepted,
                 Some(Err(error)) => ServerPayload::Error {
                     code: match error {
-                        handover_native::NativeCommandError::Unsupported
+                        handover_native::NativeCommandError::RemoteDesktopUnavailable
+                        | handover_native::NativeCommandError::Unsupported
                         | handover_native::NativeCommandError::InvalidResource => {
                             ErrorCode::BackendRejected
                         }
@@ -828,7 +868,8 @@ where
                 Some(Ok(())) => ServerPayload::NativeAccepted,
                 Some(Err(error)) => ServerPayload::Error {
                     code: match error {
-                        handover_native::NativeCommandError::Unsupported
+                        handover_native::NativeCommandError::RemoteDesktopUnavailable
+                        | handover_native::NativeCommandError::Unsupported
                         | handover_native::NativeCommandError::InvalidResource => {
                             ErrorCode::BackendRejected
                         }

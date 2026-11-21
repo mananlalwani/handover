@@ -52,6 +52,15 @@ impl Request {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "method")]
 pub enum Method {
+    #[serde(rename = "remote.view_phone")]
+    RemoteDesktopViewPhone { device_id: DeviceId },
+    #[serde(rename = "remote.sessions")]
+    RemoteDesktopSessions,
+    #[serde(rename = "remote.stop")]
+    RemoteDesktopStop {
+        device_id: DeviceId,
+        session_id: String,
+    },
     #[serde(rename = "audio.controls")]
     AudioControls,
     #[serde(rename = "audio.configure")]
@@ -550,6 +559,12 @@ impl ServerMessage {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerPayload {
+    RemoteDesktopSession {
+        session: handover_core::RemoteDesktopSession,
+    },
+    RemoteDesktopSessions {
+        sessions: Vec<handover_core::RemoteDesktopSession>,
+    },
     FilesystemQueued {
         request_id: String,
     },
@@ -1317,6 +1332,42 @@ impl Client {
         self.send(Method::AudioList).await?;
         match self.receive().await?.payload {
             ServerPayload::AudioStreams { streams } => Ok(streams),
+            payload => Err(unexpected(payload)),
+        }
+    }
+
+    pub async fn remote_desktop_sessions(
+        &mut self,
+    ) -> Result<Vec<handover_core::RemoteDesktopSession>, IpcError> {
+        self.send(Method::RemoteDesktopSessions).await?;
+        match self.receive().await?.payload {
+            ServerPayload::RemoteDesktopSessions { sessions } => Ok(sessions),
+            payload => Err(unexpected(payload)),
+        }
+    }
+    pub async fn view_phone_screen(
+        &mut self,
+        device_id: DeviceId,
+    ) -> Result<handover_core::RemoteDesktopSession, IpcError> {
+        self.send(Method::RemoteDesktopViewPhone { device_id })
+            .await?;
+        match self.receive().await?.payload {
+            ServerPayload::RemoteDesktopSession { session } => Ok(session),
+            payload => Err(unexpected(payload)),
+        }
+    }
+    pub async fn stop_remote_desktop(
+        &mut self,
+        device_id: DeviceId,
+        session_id: String,
+    ) -> Result<(), IpcError> {
+        self.send(Method::RemoteDesktopStop {
+            device_id,
+            session_id,
+        })
+        .await?;
+        match self.receive().await?.payload {
+            ServerPayload::NativeAccepted => Ok(()),
             payload => Err(unexpected(payload)),
         }
     }

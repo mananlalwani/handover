@@ -39,6 +39,8 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         return
     }
     when (message.optString("type")) {
+        "remote_desktop_request" -> remoteDesktop.request(message)
+        "remote_desktop_signal" -> remoteDesktop.signal(message)
         "audio_stream_result" -> {
             if (serverFingerprint == null) return
             val request = message.optString("request_id")
@@ -197,6 +199,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         "revoke" -> {
             stopLaptopAudio()
             preferences.edit().remove(PIN_KEY).apply()
+            remoteDesktop.close()
             RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             serverFingerprint = null
             managedAudioServer = false

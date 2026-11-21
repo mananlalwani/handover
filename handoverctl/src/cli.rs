@@ -26,6 +26,11 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// View a phone screen after approval, or inspect/stop remote sessions.
+    Remote {
+        #[command(subcommand)]
+        command: RemoteCommand,
+    },
     /// Stream laptop output to a paired phone.
     Audio {
         #[command(subcommand)]
@@ -555,4 +560,14 @@ pub enum AudioProfileArg {
     Music,
     #[value(name = "low-delay")]
     LowDelay,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RemoteCommand {
+    /// Request a read-only phone screen view. Approval is required on the phone.
+    View { device: String },
+    /// Read current remote session state from the daemon.
+    Status,
+    /// Stop one exact session without affecting a replacement.
+    Stop { device: String, session_id: String },
 }

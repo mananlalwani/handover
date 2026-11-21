@@ -138,3 +138,16 @@ Sharing, clipboard, and desktop helpers: `send-url`, `notify`,
 `clipboard`, `send-file`, `screensaver`, `clipboard-mirror`,
 `clipboard-history`, `cancel-share`, `custom`. See
 `docs/cli/sharing-clipboard.md`.
+
+## Remote screen viewing
+
+```sh
+handoverctl remote view "Phone"
+handoverctl remote status
+handoverctl remote stop "Phone" SESSION_ID
+```
+
+Screen viewing needs a compatible Android app, a Linux desktop session, and
+GStreamer tools with the RTP and VP8 plugins. The phone asks for approval before
+sharing. Closing the viewer or using Stop sharing on the phone ends the session.
+This path is read-only phone-to-Linux viewing; it does not grant phone input control.

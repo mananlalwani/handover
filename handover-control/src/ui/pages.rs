@@ -114,6 +114,15 @@ impl Window {
         self.body.append(&hero);
         self.body.append(&text("Device controls", "list-heading"));
         self.body.append(&self.phone_controls(&device.id));
+        let view = self.button(
+            "View phone screen",
+            model.ready(&device.id),
+            Request::ViewPhoneScreen(device.id.clone()),
+        );
+        view.set_tooltip_text(Some(
+            "Request a read-only screen view. Your phone asks for approval before sharing.",
+        ));
+        self.body.append(&view);
         self.body.append(&text("Send to phone", "list-heading"));
         self.body.append(&self.share_actions(&device.id));
         self.body.append(&self.remote_input(&device.id));

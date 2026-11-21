@@ -79,6 +79,7 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var audioControlsSessionRequested = false
     @Volatile internal var lastAudioRequestId: String? = null
     @Volatile internal var audioRequestNotice = ""
+    internal val remoteDesktop = RemoteDesktopTransport(this, context)
     internal val laptopAudio = LaptopAudioReceiver(this)
     internal val realtimeAudio = LaptopRealtimeAudio(context,
         sendAnswer = { id, sdp -> send(JSONObject().put("type", "audio_rtc_answer")
@@ -239,6 +240,7 @@ class NativeTransport(internal val context: Context) {
     fun refreshCalls() = callObserver.refresh()
 
     fun stop() {
+        remoteDesktop.close()
         RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
         stopLaptopAudio()
         running = false
@@ -521,6 +523,7 @@ class NativeTransport(internal val context: Context) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
                 // Discovery remains active; retry the resolved endpoint after a bounded delay.
             } finally {
+                remoteDesktop.close()
                 RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
                 fileTransfers.closeSession(socket)
                 volumeControlServer = false
@@ -584,7 +587,7 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("file_downloads", true).put("files_v2", true).put("volume_control", true)
+    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("file_downloads", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
         .put("id", identity.deviceId).put("name", Build.MODEL ?: "Android device")
         .apply {
             serverFingerprint?.let { put("trusted_server_id", it) }

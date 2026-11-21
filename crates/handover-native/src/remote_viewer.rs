@@ -1,0 +1,367 @@
+//! Phone video receiver. RTP goes to a decoder through a private stdin pipe,
+//! never through a plaintext listening socket or a recording file.
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use handover_core::{RemoteDesktopFailure, RemoteDesktopMode, RemoteDesktopTarget};
+use rtc::peer_connection::configuration::media_engine::MediaEngine;
+use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
+use rtc::rtp_transceiver::rtp_sender::{
+    RTCPFeedback, RTCRtpCodec, RTCRtpCodecParameters, RtpCodecKind,
+};
+use rtc::shared::marshal::Marshal;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{mpsc, watch};
+use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
+    RTCPeerConnectionState, RTCSessionDescription, Registry, register_default_interceptors,
+};
+
+use crate::{NativeBackend, NativeCommandError, RemoteDesktopEndpoint, RemoteDesktopSignal};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+struct Events {
+    state: watch::Sender<RTCPeerConnectionState>,
+    gathered: watch::Sender<bool>,
+    track: mpsc::Sender<Arc<dyn TrackRemote>>,
+}
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Events {
+    async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        let _ = self.state.send(state);
+    }
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete {
+            let _ = self.gathered.send(true);
+        }
+    }
+    async fn on_track(&self, track: Arc<dyn TrackRemote>) {
+        if track.kind().await == RtpCodecKind::Video {
+            let _ = self.track.try_send(track);
+        }
+    }
+}
+impl NativeBackend {
+    pub fn view_phone_screen(
+        &self,
+        peer: &str,
+    ) -> Result<handover_core::RemoteDesktopSession, NativeCommandError> {
+        let compatible = {
+            let inner = self.inner.lock().unwrap();
+            if !inner.active.contains_key(peer) {
+                return Err(NativeCommandError::Offline);
+            }
+            inner
+                .peers
+                .peers
+                .get(peer)
+                .is_some_and(|peer| peer.screen_capture)
+        };
+        if !compatible
+            || (std::env::var_os("DISPLAY").is_none()
+                && std::env::var_os("WAYLAND_DISPLAY").is_none())
+        {
+            return Err(NativeCommandError::RemoteDesktopUnavailable);
+        }
+        let available = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|directory| directory.join("gst-launch-1.0").is_file())
+        });
+        if !available {
+            return Err(NativeCommandError::RemoteDesktopUnavailable);
+        }
+        let endpoint = self.begin_remote_desktop(
+            peer,
+            RemoteDesktopTarget::Phone,
+            RemoteDesktopMode::Desktop,
+        )?;
+        let session = endpoint.session.clone();
+        let backend = self.clone();
+        let worker_peer = peer.to_owned();
+        std::thread::Builder::new()
+            .name("handover-screen-view".into())
+            .spawn(move || {
+                let id = endpoint.session.session_id.clone();
+                let result = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .map_err(|_| ())
+                    .and_then(|runtime| {
+                        runtime
+                            .block_on(run(&backend, &worker_peer, endpoint))
+                            .map_err(|_| ())
+                    });
+                let _ = backend.send_remote_desktop_signal(
+                    &worker_peer,
+                    &id,
+                    RemoteDesktopSignal::Stop {
+                        failure: result.err().map(|_| RemoteDesktopFailure::TransportFailed),
+                    },
+                );
+            })
+            .map_err(|_| {
+                let _ = self.send_remote_desktop_signal(
+                    peer,
+                    &session.session_id,
+                    RemoteDesktopSignal::Stop {
+                        failure: Some(RemoteDesktopFailure::TransportFailed),
+                    },
+                );
+                NativeCommandError::RemoteDesktopUnavailable
+            })?;
+        Ok(session)
+    }
+}
+async fn run(
+    backend: &NativeBackend,
+    peer: &str,
+    mut endpoint: RemoteDesktopEndpoint,
+) -> Result<(), Error> {
+    let mut media = MediaEngine::default();
+    media.register_codec(
+        RTCRtpCodecParameters {
+            rtp_codec: RTCRtpCodec {
+                mime_type: "video/VP8".into(),
+                clock_rate: 90000,
+                channels: 0,
+                sdp_fmtp_line: String::new(),
+                rtcp_feedback: vec![
+                    RTCPFeedback {
+                        typ: "nack".into(),
+                        parameter: "pli".into(),
+                    },
+                    RTCPFeedback {
+                        typ: "nack".into(),
+                        parameter: String::new(),
+                    },
+                ],
+            },
+            payload_type: 96,
+        },
+        RtpCodecKind::Video,
+    )?;
+    let registry = register_default_interceptors(Registry::new(), &mut media)?;
+    let (state, mut states) = watch::channel(RTCPeerConnectionState::New);
+    let (gathered, mut gathering) = watch::channel(false);
+    let (track, mut tracks) = mpsc::channel(1);
+    let pc = PeerConnectionBuilder::new()
+        .with_media_engine(media)
+        .with_interceptor_registry(registry)
+        .with_handler(Arc::new(Events {
+            state,
+            gathered,
+            track,
+        }))
+        .with_udp_addrs(vec!["0.0.0.0:0", "[::]:0"])
+        .build()
+        .await?;
+    let id = endpoint.session.session_id.clone();
+    let result = tokio::select! {
+        _ = endpoint.closed.changed() => Ok(()),
+        result = receive(backend, peer, &id, &pc, &mut endpoint.signals, &mut states, &mut gathering, &mut tracks) => result,
+    };
+    let _ = pc.close().await;
+    result
+}
+#[allow(clippy::too_many_arguments)]
+async fn receive(
+    backend: &NativeBackend,
+    peer: &str,
+    id: &str,
+    pc: &dyn PeerConnection,
+    signals: &mut mpsc::Receiver<RemoteDesktopSignal>,
+    states: &mut watch::Receiver<RTCPeerConnectionState>,
+    gathering: &mut watch::Receiver<bool>,
+    tracks: &mut mpsc::Receiver<Arc<dyn TrackRemote>>,
+) -> Result<(), Error> {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        let offer = loop {
+            match signals.recv().await.ok_or("signaling ended")? {
+                RemoteDesktopSignal::Offer { sdp } => break sdp,
+                RemoteDesktopSignal::Stop { .. } => {
+                    return Err::<(), Error>("session stopped".into());
+                }
+                _ => {}
+            }
+        };
+        pc.set_remote_description(RTCSessionDescription::offer(offer)?)
+            .await?;
+        pc.set_local_description(pc.create_answer(None).await?)
+            .await?;
+        gathering.wait_for(|done| *done).await?;
+        let answer = pc.local_description().await.ok_or("missing answer")?;
+        backend.send_remote_desktop_signal(
+            peer,
+            id,
+            RemoteDesktopSignal::Answer { sdp: answer.sdp },
+        )?;
+        loop {
+            let state = *states.borrow_and_update();
+            match state {
+                RTCPeerConnectionState::Connected => break,
+                RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed => {
+                    return Err("media connection failed".into());
+                }
+                _ => states.changed().await?,
+            }
+        }
+        if !backend.remote_desktop_connected(peer, id) {
+            return Err("session ended".into());
+        }
+        Ok(())
+    })
+    .await??;
+    let track = tokio::time::timeout(Duration::from_secs(15), tracks.recv())
+        .await?
+        .ok_or("missing video track")?;
+    let mut child = tokio::process::Command::new("gst-launch-1.0")
+        .args(decoder_arguments("autovideosink"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or("missing decoder input")?;
+    let mut keyframes = tokio::time::interval(Duration::from_secs(2));
+    keyframes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let ssrc = track
+        .ssrcs()
+        .await
+        .first()
+        .copied()
+        .ok_or("missing video SSRC")?;
+    let mut packet = vec![0u8; 65535];
+    let result = loop {
+        tokio::select! {
+            status = child.wait() => break match status {
+                Ok(status) if status.success() => Ok(()),
+                _ => Err("decoder ended".into()),
+            },
+            _ = keyframes.tick() => {
+                track.write_rtcp(vec![Box::new(PictureLossIndication { sender_ssrc: 0, media_ssrc: ssrc })]).await?;
+            }
+            changed = states.changed() => {
+                if changed.is_err() || matches!(*states.borrow_and_update(), RTCPeerConnectionState::Disconnected |
+                    RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed) { break Err("media disconnected".into()); }
+            }
+            event = track.poll() => match event {
+                Some(TrackRemoteEvent::OnRtpPacket(mut rtp)) => {
+                    rtp.header.payload_type = 96;
+                    let size = rtp.marshal_to(&mut packet)?;
+                    // RFC 4571 framing over a private pipe, bounded by one RTP packet.
+                    tokio::time::timeout(Duration::from_secs(3), async {
+                        input.write_all(&(size as u16).to_be_bytes()).await?;
+                        input.write_all(&packet[..size]).await
+                    }).await??;
+                }
+                Some(TrackRemoteEvent::OnEnded | TrackRemoteEvent::OnError) | None => break Err("video ended".into()),
+                _ => {}
+            },
+        }
+    };
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    result
+}
+
+fn decoder_arguments(sink: &str) -> Vec<&str> {
+    vec![
+        "-q",
+        "fdsrc",
+        "fd=0",
+        "!",
+        "application/x-rtp-stream,media=video,encoding-name=VP8,clock-rate=90000,payload=96",
+        "!",
+        "rtpstreamdepay",
+        "!",
+        "rtpjitterbuffer",
+        "latency=60",
+        "drop-on-latency=true",
+        "!",
+        "rtpvp8depay",
+        "!",
+        "vp8dec",
+        "!",
+        "videoconvert",
+        "!",
+        "video/x-raw,format=RGB",
+        "!",
+        sink,
+        "sync=false",
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    #[ignore = "requires ffmpeg with libvpx and GStreamer RTP/VP8 plugins"]
+    async fn private_pipe_decodes_real_synthetic_vp8_frame() {
+        let directory = tempfile::tempdir().unwrap();
+        let encoded = directory.path().join("synthetic.ivf");
+        let decoded = directory.path().join("synthetic.rgb");
+        let generated = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=128x96:r=1",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "libvpx",
+                "-deadline",
+                "realtime",
+                "-f",
+                "ivf",
+            ])
+            .arg(&encoded)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert!(generated.success());
+        let ivf = std::fs::read(encoded).unwrap();
+        assert_eq!(&ivf[..4], b"DKIF");
+        let size = u32::from_le_bytes(ivf[32..36].try_into().unwrap()) as usize;
+        let mut packet = vec![0x80, 0xe0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 42, 0x10];
+        packet.extend_from_slice(&ivf[44..44 + size]);
+        assert!(packet.len() < u16::MAX as usize);
+        let mut child = tokio::process::Command::new("gst-launch-1.0")
+            .args(decoder_arguments("filesink"))
+            .arg(format!("location={}", decoded.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input
+            .write_all(&(packet.len() as u16).to_be_bytes())
+            .await
+            .unwrap();
+        input.write_all(&packet).await.unwrap();
+        input.shutdown().await.unwrap();
+        drop(input);
+        let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        let rgb = std::fs::read(decoded).unwrap();
+        assert_eq!(rgb.len(), 128 * 96 * 3);
+        assert!(
+            rgb.as_chunks::<3>()
+                .0
+                .iter()
+                .all(|pixel| pixel[0] < 30 && pixel[1] < 30 && pixel[2] > 200)
+        );
+    }
+}

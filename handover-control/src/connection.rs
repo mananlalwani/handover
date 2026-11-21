@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 #[derive(Clone)]
 pub enum Request {
+    ViewPhoneScreen(DeviceId),
     Pairing,
     Contacts,
     Transfers,
@@ -69,6 +70,7 @@ impl Request {
     }
 }
 pub enum Reply {
+    RemoteDesktop(RemoteDesktopSession),
     Pairing(Vec<NativePeer>, Vec<NativePendingPeer>),
     RenamedDevice(Device),
     Contacts(Vec<Contact>),
@@ -121,6 +123,9 @@ async fn execute(
 ) -> Result<Reply, handover_ipc::IpcError> {
     let mut client = Client::connect_to(path.into()).await?;
     match request {
+        Request::ViewPhoneScreen(id) => {
+            Ok(Reply::RemoteDesktop(client.view_phone_screen(id).await?))
+        }
         Request::Pairing => Ok(Reply::Pairing(
             client.native_peers().await?,
             client.native_pending().await?,

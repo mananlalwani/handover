@@ -13,6 +13,9 @@ mod identity;
 mod limits;
 mod pairing;
 mod phone_volume;
+mod remote_desktop;
+mod remote_viewer;
+pub use remote_desktop::{RemoteDesktopEndpoint, RemoteDesktopSignal};
 mod protocol;
 mod services;
 mod session;
@@ -61,6 +64,8 @@ pub struct Peer {
     pub files_v2: bool,
     #[serde(skip)]
     pub volume_control: bool,
+    #[serde(skip)]
+    pub screen_capture: bool,
 }
 
 impl Peer {
@@ -169,6 +174,7 @@ type EventSink = Arc<dyn Fn(StateEvent) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct NativeBackend {
+    remote_desktop: Arc<Mutex<remote_desktop::Broker>>,
     pub(crate) download_events: Arc<std::sync::OnceLock<EventSink>>,
     pub(crate) downloads_v2: Arc<Mutex<downloads_v2::DownloadManager>>,
     pub(crate) audio_output: Arc<Mutex<audio_output::OutputRouter>>,
@@ -203,6 +209,11 @@ impl Drop for Session<'_> {
             }
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
+            self.backend
+                .remote_desktop
+                .lock()
+                .unwrap()
+                .disconnect(&self.peer.id);
             if let Some(audio) = inner.audio.get_mut(&self.peer.id) {
                 audio.disconnected();
                 let status = audio.current_status(&self.peer.id);
@@ -386,6 +397,7 @@ impl NativeBackend {
             PeerFile::default()
         };
         Ok(Self {
+            remote_desktop: remote_desktop::new_broker(),
             download_events: Arc::new(std::sync::OnceLock::new()),
             downloads_v2: Arc::new(Mutex::new(downloads_v2::DownloadManager::default())),
             audio_output: Arc::new(Mutex::new(audio_output::OutputRouter::new(&directory))),
@@ -559,6 +571,11 @@ impl NativeBackend {
         }
         if let Some(stream) = inner.active.remove(id) {
             let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        {
+            let mut remote = self.remote_desktop.lock().unwrap();
+            remote.disconnect(id);
+            remote.forget(id);
         }
         drop(inner);
         self.forget_downloads_for_peer(id);
@@ -2032,6 +2049,7 @@ mod tests {
             file_downloads: false,
             files_v2: false,
             volume_control: false,
+            screen_capture: false,
         };
         fs::write(
             dir.path().join("peers.json"),
@@ -2100,6 +2118,7 @@ mod tests {
             file_downloads: false,
             files_v2: false,
             volume_control: false,
+            screen_capture: false,
         }
     }
 

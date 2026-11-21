@@ -26,6 +26,7 @@ internal object RemoteDesktopCapture {
         val onDescription: (String, String) -> Unit,
         val onState: (String) -> Unit,
         val onInput: (ByteArray) -> Unit,
+        val preview: Boolean = true,
     )
     private val main = Handler(Looper.getMainLooper())
     private var request: Request? = null
@@ -138,6 +139,7 @@ class RemoteDesktopCaptureService : Service() {
     private var sessionId: String? = null
     private var rtc: RemoteDesktopRtcSession? = null
     @Volatile private var stopped = false
+    private var mediaConnected = false
     private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -168,8 +170,11 @@ class RemoteDesktopCaptureService : Service() {
                     if (!stopped && RemoteDesktopCapture.currentId() == id) request.onDescription(type, sdp)
                 } },
                 onState = { state -> main.post {
-                    if (state in setOf("closed", "failed", "disconnected", "capture-revoked")) shutdown(state)
-                    else if (!stopped) request.onState(state)
+                    if (state !in setOf("connecting", "connected")) shutdown(state)
+                    else if (!stopped) {
+                        if (state == "connected") mediaConnected = true
+                        request.onState(state)
+                    }
                 } }, onRemoteInput = { bytes ->
                     if (!stopped && RemoteDesktopCapture.currentId() == id) request.onInput(bytes)
                 })
@@ -179,7 +184,9 @@ class RemoteDesktopCaptureService : Service() {
                 setPreview = { enabled -> rtc?.setVideoEnabled(enabled) })
             if (!bound) { shutdown("closed"); return START_NOT_STICKY }
             request.onState("connecting")
+            rtc?.setVideoEnabled(request.preview)
             rtc?.createOffer()
+            main.postDelayed({ if (!stopped && !mediaConnected) shutdown("timed-out") }, 30_000)
         } catch (_: Exception) { shutdown("capture-start-failed") }
         return START_NOT_STICKY
     }

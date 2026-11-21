@@ -104,6 +104,17 @@ pub(crate) struct WireFileEntry {
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Message {
+    RemoteDesktopRequest {
+        protocol: u32,
+        session_id: String,
+        target: handover_core::RemoteDesktopTarget,
+        mode: handover_core::RemoteDesktopMode,
+    },
+    RemoteDesktopSignal {
+        protocol: u32,
+        session_id: String,
+        signal: crate::remote_desktop::RemoteDesktopSignal,
+    },
     AudioStandby {
         protocol: u32,
         stream_id: String,
@@ -216,6 +227,8 @@ pub(crate) enum Message {
         files_v2: bool,
         #[serde(default)]
         volume_control: bool,
+        #[serde(default)]
+        screen_capture: bool,
         id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -672,7 +685,9 @@ fn is_true(value: &bool) -> bool {
 impl Message {
     pub(crate) fn version(&self) -> u32 {
         match self {
-            Self::AudioControlsRequest { protocol, .. }
+            Self::RemoteDesktopRequest { protocol, .. }
+            | Self::RemoteDesktopSignal { protocol, .. }
+            | Self::AudioControlsRequest { protocol, .. }
             | Self::AudioControlsResult { protocol, .. }
             | Self::AudioControlsUpdated { protocol, .. }
             | Self::AudioStandby { protocol, .. }
