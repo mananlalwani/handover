@@ -99,7 +99,7 @@ internal class RemoteDesktopRtcSession private constructor(
                 textureHelper = SurfaceTextureHelper.create("handover-screen", egl.eglBaseContext)
                 source = factory.createVideoSource(true)
                 capturer = ScreenCapturerAndroid(requireNotNull(consent), object : MediaProjection.Callback() {
-                    override fun onStop() { stop() }
+                    override fun onStop() { if (!closed.get()) onState("capture-revoked") }
                 }).also { capture ->
                     capture.initialize(requireNotNull(textureHelper), context.applicationContext, source!!.capturerObserver)
                     val metrics = context.resources.displayMetrics
@@ -208,23 +208,24 @@ internal class RemoteDesktopRtcSession private constructor(
 
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
-        // The owner must call stop off the capturer's frame thread.
-        try { capturer?.stopCapture() } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
-        capturer?.dispose()
+        try { capturer?.stopCapture() }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        catch (_: Exception) { /* Projection may already have been revoked by Android. */ }
+        runCatching { capturer?.dispose() }
         synchronized(lock) {
-            sink?.let { remoteTrack?.removeSink(it) }
-            channel?.unregisterObserver()
-            channel?.close()
-            channel?.dispose()
+            runCatching { sink?.let { remoteTrack?.removeSink(it) } }
+            runCatching { channel?.unregisterObserver() }
+            runCatching { channel?.close() }
+            runCatching { channel?.dispose() }
             channel = null
         }
-        peer.close()
-        peer.dispose()
-        track?.dispose()
-        source?.dispose()
-        textureHelper?.dispose()
-        factory.dispose()
-        egl.release()
+        runCatching { peer.close() }
+        runCatching { peer.dispose() }
+        runCatching { track?.dispose() }
+        runCatching { source?.dispose() }
+        runCatching { textureHelper?.dispose() }
+        runCatching { factory.dispose() }
+        runCatching { egl.release() }
         onState("closed")
     }
 }

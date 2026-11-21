@@ -197,6 +197,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         "revoke" -> {
             stopLaptopAudio()
             preferences.edit().remove(PIN_KEY).apply()
+            RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             serverFingerprint = null
             managedAudioServer = false
             audioControlsServer = false
