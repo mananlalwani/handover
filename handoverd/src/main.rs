@@ -21,6 +21,7 @@ mod startup;
 mod state;
 mod transfer_activity;
 mod volume;
+mod wayland_input;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
