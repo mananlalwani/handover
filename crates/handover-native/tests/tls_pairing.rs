@@ -2819,3 +2819,103 @@ fn remote_desktop_signaling_is_scoped_to_pairing_session_and_local_media_evidenc
             .is_err()
     );
 }
+
+#[test]
+fn remote_input_requires_a_locally_approved_live_session_even_for_legacy_peers() {
+    use handover_core::{RemoteDesktopMode, RemoteDesktopTarget};
+    use handover_native::RemoteDesktopSignal;
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    let mut endpoint = harness
+        .backend
+        .begin_remote_desktop(
+            &client.fingerprint,
+            RemoteDesktopTarget::Computer,
+            RemoteDesktopMode::Desktop,
+        )
+        .unwrap();
+    let id = endpoint.session.session_id.clone();
+    assert_eq!(recv(&mut peer)["type"], "remote_desktop_request");
+    let command = |id: Option<&str>| {
+        let mut command = serde_json::json!({"type":"remote_input_control","protocol":1,
+            "action":"move","delta_x":12,"delta_y":-3,"button":0});
+        if let Some(id) = id {
+            command["session_id"] = id.into();
+        }
+        command
+    };
+    // Neither an unscoped legacy command nor a pending request grants control.
+    send(&mut peer, command(None));
+    send(&mut peer, command(Some(&id)));
+    send(&mut peer, serde_json::json!({"type":"ping","protocol":1}));
+    assert_eq!(recv(&mut peer)["type"], "pong");
+    assert!(!harness.events.try_iter().any(|event| matches!(
+        event,
+        StateEvent::RemoteInput(_) | StateEvent::RemoteDesktopControl { .. }
+    )));
+    harness
+        .backend
+        .send_remote_desktop_signal(
+            &client.fingerprint,
+            &id,
+            RemoteDesktopSignal::Permission {
+                input: true,
+                screen: true,
+            },
+        )
+        .unwrap();
+    harness
+        .backend
+        .send_remote_desktop_signal(
+            &client.fingerprint,
+            &id,
+            RemoteDesktopSignal::Offer {
+                sdp: "v=0\r\n".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(recv(&mut peer)["signal"]["kind"], "permission");
+    assert_eq!(recv(&mut peer)["signal"]["kind"], "offer");
+    send(
+        &mut peer,
+        serde_json::json!({"type":"remote_desktop_signal","protocol":1,
+        "session_id":id,"signal":{"kind":"answer","sdp":"v=0\r\n"}}),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), endpoint.signals.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert!(
+        harness
+            .backend
+            .remote_desktop_connected(&client.fingerprint, &id)
+    );
+    send(&mut peer, command(Some("stale-session")));
+    send(&mut peer, command(Some(&id)));
+    let received = harness.events.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(
+        matches!(received, StateEvent::RemoteDesktopControl { session_id, .. } if session_id == id)
+    );
+    send(
+        &mut peer,
+        serde_json::json!({"type":"remote_desktop_signal","protocol":1,
+        "session_id":id,"signal":{"kind":"stop","failure":null}}),
+    );
+    send(&mut peer, command(Some(&id)));
+    send(&mut peer, serde_json::json!({"type":"ping","protocol":1}));
+    assert_eq!(recv(&mut peer)["type"], "pong");
+    assert!(
+        !harness
+            .backend
+            .remote_desktop_input_allowed(&client.fingerprint, &id)
+    );
+    assert!(!harness.events.try_iter().any(|event| matches!(
+        event,
+        StateEvent::RemoteInput(_) | StateEvent::RemoteDesktopControl { .. }
+    )));
+}

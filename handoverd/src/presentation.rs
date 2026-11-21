@@ -20,6 +20,7 @@ pub(crate) fn execute(command: &PresentationCommand) {
         PresentationAction::Start => process.args(["key", "F5"]),
         PresentationAction::Stop => process.args(["key", "Escape"]),
         PresentationAction::Fullscreen => process.args(["key", "F11"]),
+        PresentationAction::Blank => process.args(["key", "b"]),
         PresentationAction::PointerMove => process.args([
             "mousemove_relative",
             &command.delta_x.to_string(),

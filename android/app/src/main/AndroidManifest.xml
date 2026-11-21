@@ -64,6 +64,7 @@
             </intent-filter>
         </activity>
         <receiver android:name=".RemoteDesktopDeclineReceiver" android:exported="false" />
+        <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" />
         <activity android:name=".RemoteDesktopConsentActivity" android:exported="false" />
         <service android:name=".RemoteDesktopCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <activity-alias

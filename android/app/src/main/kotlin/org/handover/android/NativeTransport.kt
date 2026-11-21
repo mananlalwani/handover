@@ -79,6 +79,7 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var audioControlsSessionRequested = false
     @Volatile internal var lastAudioRequestId: String? = null
     @Volatile internal var audioRequestNotice = ""
+    @Volatile internal var remoteDesktopHostSupported = false
     internal val remoteDesktop = RemoteDesktopTransport(this, context)
     internal val laptopAudio = LaptopAudioReceiver(this)
     internal val realtimeAudio = LaptopRealtimeAudio(context,
@@ -393,7 +394,7 @@ class NativeTransport(internal val context: Context) {
 
     fun presentationControl(action: String, deltaX: Int = 0, deltaY: Int = 0): Boolean {
         if (serverFingerprint == null || action !in setOf(
-                "previous", "next", "start", "stop", "fullscreen", "pointer_move", "pointer_click",
+                "previous", "next", "start", "stop", "fullscreen", "blank", "pointer_move", "pointer_click",
             )) return false
         send(JSONObject().put("type", "presentation_control").put("protocol", 1)
             .put("action", action).put("delta_x", deltaX).put("delta_y", deltaY))

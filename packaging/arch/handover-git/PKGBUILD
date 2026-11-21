@@ -11,6 +11,11 @@ depends=('gcc-libs' 'glibc' 'openssl' 'dbus' 'gtk4' 'libadwaita' 'libheif')
 makedepends=('git' 'rust' 'cargo' 'cmake')
 optdepends=(
   'libpulse: capture laptop audio for phone playback'
+  'gstreamer: remote desktop media pipelines'
+  'gst-plugins-base: remote desktop video conversion'
+  'gst-plugins-good: remote desktop VP8 and RTP codecs'
+  'pipewire: Wayland screen capture'
+  'xdg-desktop-portal: screen selection and capture permission'
   'quickshell: example panel'
   'playerctl: pause local MPRIS players during phone calls'
   'python: optional Google Messages setup with an installed Chromium browser'

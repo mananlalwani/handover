@@ -324,6 +324,13 @@ fn apply_backend_event(
         // Terminal share state: drop any staged send directory.
         send_staging::release(&result.transfer_id);
     }
+    if let StateEvent::RemoteDesktopControl { session_id, action } = &event {
+        local_cmd::submit(local_cmd::Effect::RemoteDesktopControl {
+            session_id: session_id.clone(),
+            action: action.clone(),
+        });
+        return;
+    }
     if let StateEvent::Presentation(command) = &event {
         local_cmd::submit(local_cmd::Effect::Presentation(command.clone()));
     }

@@ -28,6 +28,10 @@ pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// must never wait on subprocesses: even bounded waits stall event
 /// processing when a helper misbehaves, so effects run here instead.
 pub(crate) enum Effect {
+    RemoteDesktopControl {
+        session_id: String,
+        action: handover_core::RemoteDesktopAction,
+    },
     Presentation(PresentationCommand),
     DesktopPlaybackToggle {
         device_id: handover_core::DeviceId,
@@ -190,6 +194,49 @@ fn worker() {
             }
             Effect::Presentation(command) => crate::presentation::execute(&command),
             Effect::Volume(command) => crate::volume::execute(&command),
+            Effect::RemoteDesktopControl { session_id, action } => {
+                let Some(backend) = crate::native_backend() else {
+                    continue;
+                };
+                let Some(peer) = action.device_id().as_str().strip_prefix("native:") else {
+                    continue;
+                };
+                let backend = backend.clone();
+                let peer = peer.to_owned();
+                let allowed: std::sync::Arc<dyn Fn() -> bool + Send + Sync> =
+                    std::sync::Arc::new(move || {
+                        backend.remote_desktop_input_allowed(&peer, &session_id)
+                    });
+                if !allowed() {
+                    continue;
+                }
+                if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    let input = match action {
+                        handover_core::RemoteDesktopAction::Input(command) => {
+                            crate::wayland_input::remote(&command)
+                        }
+                        handover_core::RemoteDesktopAction::Presentation(command) => {
+                            Some(crate::wayland_input::presentation(
+                                command.action,
+                                command.delta_x,
+                                command.delta_y,
+                            ))
+                        }
+                    };
+                    if let Some(input) = input {
+                        crate::wayland_input::submit_scoped(input, allowed);
+                    }
+                } else {
+                    match action {
+                        handover_core::RemoteDesktopAction::Input(command) => {
+                            crate::remote_input::execute(&command)
+                        }
+                        handover_core::RemoteDesktopAction::Presentation(command) => {
+                            crate::presentation::execute(&command)
+                        }
+                    }
+                }
+            }
             Effect::RemoteInput(command) => crate::remote_input::execute(&command),
             Effect::ClipboardText(text) => crate::clipboard::apply(&text),
             Effect::ClipboardFile(file) => {

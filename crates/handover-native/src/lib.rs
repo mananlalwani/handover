@@ -13,7 +13,9 @@ mod identity;
 mod limits;
 mod pairing;
 mod phone_volume;
+mod remote_capture;
 mod remote_desktop;
+mod remote_host;
 mod remote_viewer;
 pub use remote_desktop::{RemoteDesktopEndpoint, RemoteDesktopSignal};
 mod protocol;
@@ -672,6 +674,7 @@ impl NativeBackend {
             peer_id,
             Message::PresentationControl {
                 protocol: WIRE_VERSION,
+                session_id: None,
                 action: command.action,
                 delta_x: command.delta_x,
                 delta_y: command.delta_y,
@@ -709,6 +712,7 @@ impl NativeBackend {
             peer_id,
             Message::RemoteInputControl {
                 protocol: WIRE_VERSION,
+                session_id: None,
                 action: command.action,
                 delta_x: command.delta_x,
                 delta_y: command.delta_y,

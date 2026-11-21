@@ -156,6 +156,8 @@ impl Broker {
             ) && entry.started.elapsed()
                 > Duration::from_secs(if entry.session.phase == RemoteDesktopPhase::Connecting {
                     30
+                } else if entry.session.target == RemoteDesktopTarget::Computer {
+                    180
                 } else {
                     60
                 })
@@ -174,10 +176,33 @@ impl NativeBackend {
         target: RemoteDesktopTarget,
         mode: RemoteDesktopMode,
     ) -> Result<RemoteDesktopEndpoint, NativeCommandError> {
-        if !self.inner.lock().unwrap().active.contains_key(peer) {
+        let id = crate::transfer::new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
+        let endpoint = self.prepare_remote_desktop(peer, id.clone(), target, mode)?;
+        if let Err(error) = self.queue_simple(
+            peer,
+            Message::RemoteDesktopRequest {
+                protocol: crate::WIRE_VERSION,
+                session_id: id,
+                target,
+                mode,
+            },
+        ) {
+            self.remote_desktop.lock().unwrap().disconnect(peer);
+            return Err(error);
+        }
+        Ok(endpoint)
+    }
+    fn prepare_remote_desktop(
+        &self,
+        peer: &str,
+        id: String,
+        target: RemoteDesktopTarget,
+        mode: RemoteDesktopMode,
+    ) -> Result<RemoteDesktopEndpoint, NativeCommandError> {
+        let inner = self.inner.lock().unwrap();
+        if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
-        let id = crate::transfer::new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
         let session = RemoteDesktopSession::pending(
             id.clone(),
             DeviceId::new(format!("native:{peer}")),
@@ -190,16 +215,19 @@ impl NativeBackend {
         {
             let mut broker = self.remote_desktop.lock().unwrap();
             broker.expire();
-            if broker
+            if broker.entries.get(peer).is_some_and(|entry| {
+                entry.session.phase != RemoteDesktopPhase::Closed
+                    || entry.closed.receiver_count() > 0
+                    || entry.session.session_id == id
+            }) || broker
                 .entries
-                .get(peer)
-                .is_some_and(|entry| entry.session.phase != RemoteDesktopPhase::Closed)
-                || broker
-                    .entries
-                    .values()
-                    .filter(|entry| entry.session.phase != RemoteDesktopPhase::Closed)
-                    .count()
-                    >= 2
+                .values()
+                .filter(|entry| {
+                    entry.session.phase != RemoteDesktopPhase::Closed
+                        || entry.closed.receiver_count() > 0
+                })
+                .count()
+                >= 2
             {
                 return Err(NativeCommandError::QueueFull);
             }
@@ -207,7 +235,10 @@ impl NativeBackend {
                 let oldest = broker
                     .entries
                     .iter()
-                    .filter(|(_, entry)| entry.session.phase == RemoteDesktopPhase::Closed)
+                    .filter(|(_, entry)| {
+                        entry.session.phase == RemoteDesktopPhase::Closed
+                            && entry.closed.receiver_count() == 0
+                    })
                     .min_by_key(|(_, entry)| entry.started)
                     .map(|(peer, _)| peer.clone());
                 if let Some(oldest) = oldest {
@@ -226,23 +257,63 @@ impl NativeBackend {
                 },
             );
         }
-        if let Err(error) = self.queue_simple(
-            peer,
-            Message::RemoteDesktopRequest {
-                protocol: crate::WIRE_VERSION,
-                session_id: id,
-                target,
-                mode,
-            },
-        ) {
-            self.remote_desktop.lock().unwrap().disconnect(peer);
-            return Err(error);
-        }
+        drop(inner);
         Ok(RemoteDesktopEndpoint {
             session,
             signals,
             closed: stopped,
         })
+    }
+    pub(crate) fn receive_remote_desktop_request(
+        &self,
+        peer: &str,
+        id: String,
+        target: RemoteDesktopTarget,
+        mode: RemoteDesktopMode,
+    ) {
+        if target != RemoteDesktopTarget::Computer || !crate::remote_host::available() {
+            if RemoteDesktopSession::pending(id.clone(), DeviceId::new("validation"), target, mode)
+                .is_some()
+            {
+                let _ = self.queue_simple(
+                    peer,
+                    Message::RemoteDesktopSignal {
+                        protocol: crate::WIRE_VERSION,
+                        session_id: id,
+                        signal: RemoteDesktopSignal::Stop {
+                            failure: Some(RemoteDesktopFailure::Unsupported),
+                        },
+                    },
+                );
+            }
+            return;
+        }
+        match self.prepare_remote_desktop(peer, id.clone(), target, mode) {
+            Ok(endpoint) => crate::remote_host::start(self.clone(), peer.into(), endpoint),
+            Err(_) => {
+                let _ = self.queue_simple(
+                    peer,
+                    Message::RemoteDesktopSignal {
+                        protocol: crate::WIRE_VERSION,
+                        session_id: id,
+                        signal: RemoteDesktopSignal::Stop { failure: None },
+                    },
+                );
+            }
+        }
+    }
+    pub fn remote_desktop_input_allowed(&self, peer: &str, id: &str) -> bool {
+        self.remote_desktop
+            .lock()
+            .unwrap()
+            .entries
+            .get(peer)
+            .is_some_and(|entry| {
+                entry.session.target == RemoteDesktopTarget::Computer
+                    && entry
+                        .session
+                        .accepts_input(&DeviceId::new(format!("native:{peer}")), id)
+            })
     }
     pub fn send_remote_desktop_signal(
         &self,
@@ -413,5 +484,141 @@ mod tests {
         let mut entry = entry(RemoteDesktopTarget::Phone);
         entry.close(None);
         assert!(!entry.signal(&signal, false));
+    }
+    #[test]
+    fn computer_permission_is_revoked_on_stop_and_cannot_follow_a_replacement() {
+        let mut first = entry(RemoteDesktopTarget::Computer);
+        let peer = DeviceId::new("native:phone");
+        assert!(!first.session.accepts_input(&peer, "session"));
+        assert!(first.signal(
+            &RemoteDesktopSignal::Permission {
+                input: true,
+                screen: true
+            },
+            true
+        ));
+        assert!(!first.session.accepts_input(&peer, "session"));
+        assert!(first.signal(
+            &RemoteDesktopSignal::Offer {
+                sdp: "v=0\r\n".into()
+            },
+            true
+        ));
+        assert!(first.signal(
+            &RemoteDesktopSignal::Answer {
+                sdp: "v=0\r\n".into()
+            },
+            false
+        ));
+        assert!(first.session.connected());
+        assert!(first.session.accepts_input(&peer, "session"));
+        assert!(!first.session.accepts_input(&peer, "stale"));
+        assert!(first.signal(&RemoteDesktopSignal::Stop { failure: None }, false));
+        assert!(!first.session.accepts_input(&peer, "session"));
+        assert!(!first.signal(
+            &RemoteDesktopSignal::Permission {
+                input: true,
+                screen: true
+            },
+            true
+        ));
+        let replacement = entry(RemoteDesktopTarget::Computer);
+        assert!(!replacement.session.accepts_input(&peer, "session"));
+    }
+    #[test]
+    fn hidden_preview_keeps_explicit_control_but_cannot_enable_denied_input() {
+        for input in [false, true] {
+            let mut entry = entry(RemoteDesktopTarget::Computer);
+            assert!(entry.signal(
+                &RemoteDesktopSignal::Permission {
+                    input,
+                    screen: true
+                },
+                true
+            ));
+            assert!(entry.session.connected());
+            assert!(entry.signal(
+                &RemoteDesktopSignal::Mode {
+                    mode: RemoteDesktopMode::Presentation,
+                    preview: false
+                },
+                false
+            ));
+            assert!(!entry.session.preview_enabled);
+            assert_eq!(
+                entry
+                    .session
+                    .accepts_input(&DeviceId::new("native:phone"), "session"),
+                input
+            );
+            assert!(entry.signal(
+                &RemoteDesktopSignal::Mode {
+                    mode: RemoteDesktopMode::Desktop,
+                    preview: true
+                },
+                false
+            ));
+            assert_eq!(entry.session.input_allowed, input);
+        }
+    }
+    #[test]
+    fn closing_worker_blocks_replacement_and_last_session_id_cannot_be_replayed() {
+        let directory = tempfile::tempdir().unwrap();
+        let backend = NativeBackend::open(directory.path().into()).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _peer = listener.accept().unwrap();
+        backend
+            .inner
+            .lock()
+            .unwrap()
+            .active
+            .insert("phone".into(), socket);
+        let endpoint = backend
+            .prepare_remote_desktop(
+                "phone",
+                "first".into(),
+                RemoteDesktopTarget::Computer,
+                RemoteDesktopMode::Desktop,
+            )
+            .unwrap();
+        backend
+            .send_remote_desktop_signal(
+                "phone",
+                "first",
+                RemoteDesktopSignal::Stop { failure: None },
+            )
+            .unwrap();
+        assert!(
+            backend
+                .prepare_remote_desktop(
+                    "phone",
+                    "second".into(),
+                    RemoteDesktopTarget::Computer,
+                    RemoteDesktopMode::Desktop
+                )
+                .is_err()
+        );
+        drop(endpoint);
+        assert!(
+            backend
+                .prepare_remote_desktop(
+                    "phone",
+                    "first".into(),
+                    RemoteDesktopTarget::Computer,
+                    RemoteDesktopMode::Desktop
+                )
+                .is_err()
+        );
+        assert!(
+            backend
+                .prepare_remote_desktop(
+                    "phone",
+                    "second".into(),
+                    RemoteDesktopTarget::Computer,
+                    RemoteDesktopMode::Desktop
+                )
+                .is_ok()
+        );
     }
 }

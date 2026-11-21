@@ -24,6 +24,10 @@ They use the system OpenSSL 3 libraries. The native Messages app also needs
 GTK 4.10 or newer and libadwaita 1.4 or newer. Locally built tarballs inherit their
 builder's library requirements, which `BUILD.txt` records.
 
+Remote desktop needs GStreamer with the base and good plugins. Sharing a Linux
+screen also needs Wayland, PipeWire, and a working desktop screen-capture portal.
+Each session requires approval on the device sharing its screen.
+
 The installer copies binaries to `~/.local/bin` and starts `handoverd` as a
 systemd user service. Add `~/.local/bin` to your shell's `PATH`, then check:
 

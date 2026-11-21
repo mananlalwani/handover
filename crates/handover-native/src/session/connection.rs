@@ -100,7 +100,7 @@ impl NativeBackend {
                 file_downloads: false,
                 files_v2: true,
                 volume_control: true,
-                screen_capture: false,
+                screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },
         )?;
@@ -1206,17 +1206,29 @@ impl NativeBackend {
                 }
                 Ok(Message::PresentationControl {
                     protocol: WIRE_VERSION,
+                    session_id,
                     action,
                     delta_x,
                     delta_y,
                 }) => {
+                    if delta_x.abs_diff(0) > 2000 || delta_y.abs_diff(0) > 2000 {
+                        return Err(NativeError::InvalidFrame);
+                    }
                     last_received = Instant::now();
-                    event(StateEvent::Presentation(PresentationCommand {
+                    let command = PresentationCommand {
                         device_id: DeviceId::new(format!("native:{id}")),
                         action,
                         delta_x,
                         delta_y,
-                    }));
+                    };
+                    if let Some(session_id) = session_id
+                        && self.remote_desktop_input_allowed(&id, &session_id)
+                    {
+                        event(StateEvent::RemoteDesktopControl {
+                            session_id,
+                            action: handover_core::RemoteDesktopAction::Presentation(command),
+                        });
+                    }
                 }
                 Ok(Message::VolumeControl {
                     protocol: WIRE_VERSION,
@@ -1230,6 +1242,7 @@ impl NativeBackend {
                 }
                 Ok(Message::RemoteInputControl {
                     protocol: WIRE_VERSION,
+                    session_id,
                     action,
                     delta_x,
                     delta_y,
@@ -1241,14 +1254,22 @@ impl NativeBackend {
                         return Err(NativeError::InvalidFrame);
                     }
                     last_received = Instant::now();
-                    event(StateEvent::RemoteInput(RemoteInputCommand {
+                    let command = RemoteInputCommand {
                         device_id: DeviceId::new(format!("native:{id}")),
                         action,
                         delta_x,
                         delta_y,
                         button,
                         text,
-                    }));
+                    };
+                    if let Some(session_id) = session_id
+                        && self.remote_desktop_input_allowed(&id, &session_id)
+                    {
+                        event(StateEvent::RemoteDesktopControl {
+                            session_id,
+                            action: handover_core::RemoteDesktopAction::Input(command),
+                        });
+                    }
                 }
                 Ok(Message::ContactsSync {
                     protocol: WIRE_VERSION,
@@ -1532,8 +1553,19 @@ impl NativeBackend {
                         change,
                     });
                 }
+                Ok(Message::RemoteDesktopRequest {
+                    protocol: WIRE_VERSION,
+                    session_id,
+                    target,
+                    mode,
+                }) => {
+                    last_received = Instant::now();
+                    self.receive_remote_desktop_request(&id, session_id, target, mode);
+                }
                 Ok(Message::RemoteDesktopSignal {
-                    session_id, signal, ..
+                    protocol: WIRE_VERSION,
+                    session_id,
+                    signal,
                 }) => {
                     last_received = Instant::now();
                     self.receive_remote_desktop_signal(&id, &session_id, signal);
