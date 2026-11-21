@@ -19,7 +19,7 @@ internal class RemoteDesktopRtcSession private constructor(
     private val onRemoteInput: (ByteArray) -> Unit,
 ) {
     companion object {
-        private const val MAX_SDP = 64 * 1024
+        private const val MAX_SDP = 30 * 1024
         private const val MAX_INPUT = 4096
         private const val MAX_BUFFERED = 64 * 1024
 

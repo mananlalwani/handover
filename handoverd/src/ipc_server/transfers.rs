@@ -163,7 +163,8 @@ where
             "native backend could not accept the share",
         ),
         Err(
-            handover_native::NativeCommandError::Unsupported
+            handover_native::NativeCommandError::RemoteDesktopUnavailable
+            | handover_native::NativeCommandError::Unsupported
             | handover_native::NativeCommandError::InvalidResource,
         ) => ServerMessage::protocol_error(
             ErrorCode::BackendRejected,

@@ -86,7 +86,9 @@ where
                     ErrorCode::BackendRejected,
                     "native backend could not accept the command",
                 ),
-                NativeCommandError::Unsupported | NativeCommandError::InvalidResource => (
+                NativeCommandError::RemoteDesktopUnavailable
+                | NativeCommandError::Unsupported
+                | NativeCommandError::InvalidResource => (
                     ErrorCode::BackendRejected,
                     "native backend rejected the command",
                 ),

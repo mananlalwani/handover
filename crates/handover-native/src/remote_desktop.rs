@@ -1,0 +1,417 @@
+//! Paired-TLS signaling. SDP stays here and never enters public snapshots or logs.
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use handover_core::{
+    DeviceId, RemoteDesktopFailure, RemoteDesktopMode, RemoteDesktopPhase, RemoteDesktopSession,
+    RemoteDesktopTarget,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, watch};
+
+use crate::{NativeBackend, NativeCommandError, protocol::Message};
+
+pub(crate) const MAX_SDP: usize = 30 * 1024;
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RemoteDesktopSignal {
+    Permission {
+        input: bool,
+        screen: bool,
+    },
+    Offer {
+        sdp: String,
+    },
+    Answer {
+        sdp: String,
+    },
+    Mode {
+        mode: RemoteDesktopMode,
+        preview: bool,
+    },
+    Stop {
+        failure: Option<RemoteDesktopFailure>,
+    },
+}
+impl fmt::Debug for RemoteDesktopSignal {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Permission { .. } => "Permission",
+            Self::Offer { .. } => "Offer(<redacted>)",
+            Self::Answer { .. } => "Answer(<redacted>)",
+            Self::Mode { .. } => "Mode",
+            Self::Stop { .. } => "Stop",
+        })
+    }
+}
+impl RemoteDesktopSignal {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Offer { sdp } | Self::Answer { sdp } => valid_sdp(sdp),
+            _ => true,
+        }
+    }
+}
+pub(crate) fn valid_sdp(sdp: &str) -> bool {
+    sdp.starts_with("v=0")
+        && sdp.len() <= MAX_SDP
+        && sdp
+            .bytes()
+            .all(|byte| byte == b'\r' || byte == b'\n' || (32..=126).contains(&byte))
+}
+
+/// A media worker must stop immediately when `closed` becomes true or is dropped.
+/// The receiver is bounded; duplicate negotiation cannot accumulate in it.
+pub struct RemoteDesktopEndpoint {
+    pub session: RemoteDesktopSession,
+    pub signals: mpsc::Receiver<RemoteDesktopSignal>,
+    pub closed: watch::Receiver<bool>,
+}
+struct Entry {
+    session: RemoteDesktopSession,
+    sender: mpsc::Sender<RemoteDesktopSignal>,
+    closed: watch::Sender<bool>,
+    started: Instant,
+    offer: bool,
+    answer: bool,
+}
+impl Entry {
+    fn close(&mut self, failure: Option<RemoteDesktopFailure>) {
+        self.session.close(failure);
+        let _ = self.closed.send(true);
+    }
+    fn signal(&mut self, signal: &RemoteDesktopSignal, outbound: bool) -> bool {
+        if self.session.phase == RemoteDesktopPhase::Closed || !signal.valid() {
+            return false;
+        }
+        match signal {
+            RemoteDesktopSignal::Permission { input, screen } => {
+                // Only the controlled device can grant its own permission.
+                if outbound != (self.session.target == RemoteDesktopTarget::Computer) {
+                    return false;
+                }
+                let approved = self.session.approve(*input, *screen);
+                if approved {
+                    self.started = Instant::now();
+                }
+                approved
+            }
+            RemoteDesktopSignal::Offer { .. } => {
+                if self.session.phase != RemoteDesktopPhase::Connecting
+                    || self.offer
+                    || outbound != (self.session.target == RemoteDesktopTarget::Computer)
+                {
+                    return false;
+                }
+                self.offer = true;
+                true
+            }
+            RemoteDesktopSignal::Answer { .. } => {
+                if !self.offer
+                    || self.answer
+                    || outbound == (self.session.target == RemoteDesktopTarget::Computer)
+                {
+                    return false;
+                }
+                self.answer = true;
+                true
+            }
+            RemoteDesktopSignal::Mode { mode, preview } => {
+                if self.session.phase != RemoteDesktopPhase::Connected
+                    || (*preview && !self.session.screen_allowed)
+                    || (*mode == RemoteDesktopMode::Desktop && !self.session.screen_allowed)
+                {
+                    return false;
+                }
+                self.session.set_mode(*mode) && self.session.set_preview(*preview)
+            }
+            RemoteDesktopSignal::Stop { failure } => {
+                self.close(*failure);
+                true
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct Broker {
+    entries: BTreeMap<String, Entry>,
+}
+impl Broker {
+    pub(crate) fn disconnect(&mut self, peer: &str) {
+        if let Some(entry) = self.entries.get_mut(peer) {
+            entry.close(Some(RemoteDesktopFailure::Disconnected));
+        }
+    }
+    pub(crate) fn forget(&mut self, peer: &str) {
+        self.entries.remove(peer);
+    }
+    fn expire(&mut self) {
+        for entry in self.entries.values_mut() {
+            if matches!(
+                entry.session.phase,
+                RemoteDesktopPhase::AwaitingPermission | RemoteDesktopPhase::Connecting
+            ) && entry.started.elapsed()
+                > Duration::from_secs(if entry.session.phase == RemoteDesktopPhase::Connecting {
+                    30
+                } else {
+                    60
+                })
+            {
+                entry.close(Some(RemoteDesktopFailure::TimedOut));
+            }
+        }
+    }
+}
+
+impl NativeBackend {
+    /// Opens a pending session, not a permission grant or a connected media stream.
+    pub fn begin_remote_desktop(
+        &self,
+        peer: &str,
+        target: RemoteDesktopTarget,
+        mode: RemoteDesktopMode,
+    ) -> Result<RemoteDesktopEndpoint, NativeCommandError> {
+        if !self.inner.lock().unwrap().active.contains_key(peer) {
+            return Err(NativeCommandError::Offline);
+        }
+        let id = crate::transfer::new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
+        let session = RemoteDesktopSession::pending(
+            id.clone(),
+            DeviceId::new(format!("native:{peer}")),
+            target,
+            mode,
+        )
+        .ok_or(NativeCommandError::InvalidResource)?;
+        let (sender, signals) = mpsc::channel(8);
+        let (closed, stopped) = watch::channel(false);
+        {
+            let mut broker = self.remote_desktop.lock().unwrap();
+            broker.expire();
+            if broker
+                .entries
+                .get(peer)
+                .is_some_and(|entry| entry.session.phase != RemoteDesktopPhase::Closed)
+                || broker
+                    .entries
+                    .values()
+                    .filter(|entry| entry.session.phase != RemoteDesktopPhase::Closed)
+                    .count()
+                    >= 2
+            {
+                return Err(NativeCommandError::QueueFull);
+            }
+            if broker.entries.len() >= 16 && !broker.entries.contains_key(peer) {
+                let oldest = broker
+                    .entries
+                    .iter()
+                    .filter(|(_, entry)| entry.session.phase == RemoteDesktopPhase::Closed)
+                    .min_by_key(|(_, entry)| entry.started)
+                    .map(|(peer, _)| peer.clone());
+                if let Some(oldest) = oldest {
+                    broker.entries.remove(&oldest);
+                }
+            }
+            broker.entries.insert(
+                peer.into(),
+                Entry {
+                    session: session.clone(),
+                    sender,
+                    closed,
+                    started: Instant::now(),
+                    offer: false,
+                    answer: false,
+                },
+            );
+        }
+        if let Err(error) = self.queue_simple(
+            peer,
+            Message::RemoteDesktopRequest {
+                protocol: crate::WIRE_VERSION,
+                session_id: id,
+                target,
+                mode,
+            },
+        ) {
+            self.remote_desktop.lock().unwrap().disconnect(peer);
+            return Err(error);
+        }
+        Ok(RemoteDesktopEndpoint {
+            session,
+            signals,
+            closed: stopped,
+        })
+    }
+    pub fn send_remote_desktop_signal(
+        &self,
+        peer: &str,
+        id: &str,
+        signal: RemoteDesktopSignal,
+    ) -> Result<(), NativeCommandError> {
+        {
+            let mut broker = self.remote_desktop.lock().unwrap();
+            broker.expire();
+            let entry = broker
+                .entries
+                .get_mut(peer)
+                .filter(|entry| entry.session.session_id == id)
+                .ok_or(NativeCommandError::InvalidResource)?;
+            if !entry.signal(&signal, true) {
+                return Err(NativeCommandError::InvalidResource);
+            }
+        }
+        if let Err(error) = self.queue_simple(
+            peer,
+            Message::RemoteDesktopSignal {
+                protocol: crate::WIRE_VERSION,
+                session_id: id.into(),
+                signal,
+            },
+        ) {
+            self.remote_desktop.lock().unwrap().disconnect(peer);
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub(crate) fn receive_remote_desktop_signal(
+        &self,
+        peer: &str,
+        id: &str,
+        signal: RemoteDesktopSignal,
+    ) {
+        let mut broker = self.remote_desktop.lock().unwrap();
+        broker.expire();
+        let Some(entry) = broker
+            .entries
+            .get_mut(peer)
+            .filter(|entry| entry.session.session_id == id)
+        else {
+            return;
+        };
+        if !entry.signal(&signal, false) {
+            return;
+        }
+        if entry.sender.try_send(signal).is_err() {
+            entry.close(Some(RemoteDesktopFailure::TransportFailed));
+        }
+    }
+    /// Media connectivity is established locally; a peer cannot assert it by message.
+    pub fn remote_desktop_connected(&self, peer: &str, id: &str) -> bool {
+        self.remote_desktop
+            .lock()
+            .unwrap()
+            .entries
+            .get_mut(peer)
+            .filter(|entry| entry.session.session_id == id && entry.offer && entry.answer)
+            .is_some_and(|entry| entry.session.connected())
+    }
+    pub fn remote_desktop_sessions(&self) -> Vec<RemoteDesktopSession> {
+        let mut broker = self.remote_desktop.lock().unwrap();
+        broker.expire();
+        broker
+            .entries
+            .values()
+            .map(|entry| entry.session.clone())
+            .collect()
+    }
+}
+
+pub(crate) fn new_broker() -> Arc<Mutex<Broker>> {
+    Arc::new(Mutex::new(Broker::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(target: RemoteDesktopTarget) -> Entry {
+        let (sender, _) = mpsc::channel(8);
+        let (closed, _) = watch::channel(false);
+        Entry {
+            session: RemoteDesktopSession::pending(
+                "session".into(),
+                DeviceId::new("native:phone"),
+                target,
+                RemoteDesktopMode::Desktop,
+            )
+            .unwrap(),
+            sender,
+            closed,
+            started: Instant::now(),
+            offer: false,
+            answer: false,
+        }
+    }
+    #[test]
+    fn controlled_device_alone_can_grant_permission_and_negotiate_once() {
+        let mut entry = entry(RemoteDesktopTarget::Computer);
+        let permission = RemoteDesktopSignal::Permission {
+            input: true,
+            screen: true,
+        };
+        let offer = RemoteDesktopSignal::Offer {
+            sdp: "v=0\r\n".into(),
+        };
+        let answer = RemoteDesktopSignal::Answer {
+            sdp: "v=0\r\n".into(),
+        };
+        assert!(!entry.signal(&permission, false));
+        assert!(!entry.signal(&offer, true));
+        assert!(entry.signal(&permission, true));
+        assert!(!entry.signal(&permission, true));
+        assert!(!entry.signal(&answer, false));
+        assert!(entry.signal(&offer, true));
+        assert!(!entry.signal(&offer, true));
+        assert!(entry.signal(&answer, false));
+        assert!(!entry.signal(&answer, false));
+        assert_eq!(entry.session.phase, RemoteDesktopPhase::Connecting);
+    }
+    #[test]
+    fn phone_permission_and_offer_must_come_from_phone() {
+        let mut entry = entry(RemoteDesktopTarget::Phone);
+        assert!(!entry.signal(
+            &RemoteDesktopSignal::Permission {
+                input: false,
+                screen: true
+            },
+            true
+        ));
+        assert!(entry.signal(
+            &RemoteDesktopSignal::Permission {
+                input: false,
+                screen: true
+            },
+            false
+        ));
+        assert!(entry.signal(
+            &RemoteDesktopSignal::Offer {
+                sdp: "v=0\r\n".into()
+            },
+            false
+        ));
+    }
+    #[test]
+    fn description_limit_fits_the_native_frame_even_with_json_escaping() {
+        let sdp = format!("v=0{}", "\r\n".repeat((MAX_SDP - 3) / 2));
+        assert!(valid_sdp(&sdp));
+        let message = Message::RemoteDesktopSignal {
+            protocol: crate::WIRE_VERSION,
+            session_id: "x".repeat(128),
+            signal: RemoteDesktopSignal::Offer { sdp },
+        };
+        assert!(serde_json::to_vec(&message).unwrap().len() <= crate::MAX_FRAME);
+    }
+    #[test]
+    fn debug_redacts_descriptions_and_closed_sessions_reject_negotiation() {
+        let signal = RemoteDesktopSignal::Offer {
+            sdp: "v=0\r\ns=private\r\n".into(),
+        };
+        assert!(!format!("{signal:?}").contains("private"));
+        assert!(!valid_sdp("v=0\0"));
+        assert!(!valid_sdp(&format!("v=0{}", "x".repeat(MAX_SDP))));
+        let mut entry = entry(RemoteDesktopTarget::Phone);
+        entry.close(None);
+        assert!(!entry.signal(&signal, false));
+    }
+}

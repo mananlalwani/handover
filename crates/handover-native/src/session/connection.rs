@@ -75,6 +75,7 @@ impl NativeBackend {
             file_downloads,
             files_v2,
             volume_control,
+            screen_capture,
         } = hello
         else {
             return Err(NativeError::InvalidFrame);
@@ -99,6 +100,7 @@ impl NativeBackend {
                 file_downloads: false,
                 files_v2: true,
                 volume_control: true,
+                screen_capture: false,
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },
         )?;
@@ -110,6 +112,7 @@ impl NativeBackend {
             file_downloads,
             files_v2,
             volume_control,
+            screen_capture,
         };
         if trusted_server_id.as_deref() == Some(self.id.as_str())
             && !self.inner.lock().unwrap().peers.peers.contains_key(&id)
@@ -1528,6 +1531,12 @@ impl NativeBackend {
                         request_id,
                         change,
                     });
+                }
+                Ok(Message::RemoteDesktopSignal {
+                    session_id, signal, ..
+                }) => {
+                    last_received = Instant::now();
+                    self.receive_remote_desktop_signal(&id, &session_id, signal);
                 }
                 Ok(Message::AudioRtcAnswer { stream_id, sdp, .. }) => {
                     last_received = Instant::now();

@@ -64,6 +64,9 @@ _handoverctl() {
             handoverctl,notify)
                 cmd="handoverctl__subcmd__notify"
                 ;;
+            handoverctl,remote)
+                cmd="handoverctl__subcmd__remote"
+                ;;
             handoverctl,screensaver)
                 cmd="handoverctl__subcmd__screensaver"
                 ;;
@@ -235,6 +238,9 @@ _handoverctl() {
             handoverctl__subcmd__help,notify)
                 cmd="handoverctl__subcmd__help__subcmd__notify"
                 ;;
+            handoverctl__subcmd__help,remote)
+                cmd="handoverctl__subcmd__help__subcmd__remote"
+                ;;
             handoverctl__subcmd__help,screensaver)
                 cmd="handoverctl__subcmd__help__subcmd__screensaver"
                 ;;
@@ -384,6 +390,15 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help__subcmd__native,unpair)
                 cmd="handoverctl__subcmd__help__subcmd__native__subcmd__unpair"
+                ;;
+            handoverctl__subcmd__help__subcmd__remote,status)
+                cmd="handoverctl__subcmd__help__subcmd__remote__subcmd__status"
+                ;;
+            handoverctl__subcmd__help__subcmd__remote,stop)
+                cmd="handoverctl__subcmd__help__subcmd__remote__subcmd__stop"
+                ;;
+            handoverctl__subcmd__help__subcmd__remote,view)
+                cmd="handoverctl__subcmd__help__subcmd__remote__subcmd__view"
                 ;;
             handoverctl__subcmd__media,help)
                 cmd="handoverctl__subcmd__media__subcmd__help"
@@ -595,6 +610,30 @@ _handoverctl() {
             handoverctl__subcmd__native__subcmd__help,unpair)
                 cmd="handoverctl__subcmd__native__subcmd__help__subcmd__unpair"
                 ;;
+            handoverctl__subcmd__remote,help)
+                cmd="handoverctl__subcmd__remote__subcmd__help"
+                ;;
+            handoverctl__subcmd__remote,status)
+                cmd="handoverctl__subcmd__remote__subcmd__status"
+                ;;
+            handoverctl__subcmd__remote,stop)
+                cmd="handoverctl__subcmd__remote__subcmd__stop"
+                ;;
+            handoverctl__subcmd__remote,view)
+                cmd="handoverctl__subcmd__remote__subcmd__view"
+                ;;
+            handoverctl__subcmd__remote__subcmd__help,help)
+                cmd="handoverctl__subcmd__remote__subcmd__help__subcmd__help"
+                ;;
+            handoverctl__subcmd__remote__subcmd__help,status)
+                cmd="handoverctl__subcmd__remote__subcmd__help__subcmd__status"
+                ;;
+            handoverctl__subcmd__remote__subcmd__help,stop)
+                cmd="handoverctl__subcmd__remote__subcmd__help__subcmd__stop"
+                ;;
+            handoverctl__subcmd__remote__subcmd__help,view)
+                cmd="handoverctl__subcmd__remote__subcmd__help__subcmd__view"
+                ;;
             *)
                 ;;
         esac
@@ -602,7 +641,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1274,7 +1313,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help)
-            opts="audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2158,6 +2197,62 @@ _handoverctl() {
         handoverctl__subcmd__help__subcmd__notify)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__remote)
+            opts="view status stop"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__remote__subcmd__status)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__remote__subcmd__stop)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__remote__subcmd__view)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -3295,6 +3390,132 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__remote)
+            opts="-h --help view status stop help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__help)
+            opts="view status stop help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__help__subcmd__status)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__help__subcmd__stop)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__help__subcmd__view)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__status)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__stop)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__remote__subcmd__view)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__screensaver)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -3355,6 +3576,24 @@ _handoverctl_generated_device_completion() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${prev}" in
         send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+            _handoverctl_live_devices
+            return 0
+            ;;
+    esac
+    _handoverctl_generated "$@"
+}
+eval "$(declare -f _handoverctl | sed '1s/^_handoverctl /_handoverctl_generated /')"
+_handoverctl() { _handoverctl_generated_device_completion "$@"; }
+
+
+_handoverctl_live_devices() {
+    COMPREPLY=( $(compgen -W "$(handoverctl devices 2>/dev/null | awk 'NR > 1 && NF { print $1 }')" -- "${cur}") )
+}
+_handoverctl_generated_device_completion() {
+    local prev="${COMP_WORDS[COMP_CWORD-1]}"
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+    case "${prev}" in
+        view|stop|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

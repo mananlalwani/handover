@@ -25,6 +25,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
             [CompletionResult]::new('audio', 'audio', [CompletionResultType]::ParameterValue, 'Stream laptop output to a paired phone')
             [CompletionResult]::new('devices', 'devices', [CompletionResultType]::ParameterValue, 'List devices known to handoverd')
             [CompletionResult]::new('native', 'native', [CompletionResultType]::ParameterValue, 'Inspect and manage native Android pairing and device commands')
@@ -44,6 +45,49 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;remote' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('view', 'view', [CompletionResultType]::ParameterValue, 'Request a read-only phone screen view. Approval is required on the phone')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Read current remote session state from the daemon')
+            [CompletionResult]::new('stop', 'stop', [CompletionResultType]::ParameterValue, 'Stop one exact session without affecting a replacement')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;remote;view' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;remote;status' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;remote;stop' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;remote;help' {
+            [CompletionResult]::new('view', 'view', [CompletionResultType]::ParameterValue, 'Request a read-only phone screen view. Approval is required on the phone')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Read current remote session state from the daemon')
+            [CompletionResult]::new('stop', 'stop', [CompletionResultType]::ParameterValue, 'Stop one exact session without affecting a replacement')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;remote;help;view' {
+            break
+        }
+        'handoverctl;remote;help;status' {
+            break
+        }
+        'handoverctl;remote;help;stop' {
+            break
+        }
+        'handoverctl;remote;help;help' {
             break
         }
         'handoverctl;audio' {
@@ -671,6 +715,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help' {
+            [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
             [CompletionResult]::new('audio', 'audio', [CompletionResultType]::ParameterValue, 'Stream laptop output to a paired phone')
             [CompletionResult]::new('devices', 'devices', [CompletionResultType]::ParameterValue, 'List devices known to handoverd')
             [CompletionResult]::new('native', 'native', [CompletionResultType]::ParameterValue, 'Inspect and manage native Android pairing and device commands')
@@ -690,6 +735,21 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;help;remote' {
+            [CompletionResult]::new('view', 'view', [CompletionResultType]::ParameterValue, 'Request a read-only phone screen view. Approval is required on the phone')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Read current remote session state from the daemon')
+            [CompletionResult]::new('stop', 'stop', [CompletionResultType]::ParameterValue, 'Stop one exact session without affecting a replacement')
+            break
+        }
+        'handoverctl;help;remote;view' {
+            break
+        }
+        'handoverctl;help;remote;status' {
+            break
+        }
+        'handoverctl;help;remote;stop' {
             break
         }
         'handoverctl;help;audio' {

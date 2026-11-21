@@ -872,6 +872,9 @@ impl Window {
                         self.request(Request::Transfers);
                         self.transient_notice("Download queued. Progress is shown in Files.");
                     }
+                    Ok(Reply::RemoteDesktop(_session)) => {
+                        self.transient_notice("Screen view requested. Review the notification on your phone. Close the viewer to stop sharing.");
+                    }
                     Ok(Reply::Accepted) => {
                         self.model.borrow_mut().notice.clear();
                         if matches!(

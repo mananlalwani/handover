@@ -11,7 +11,7 @@ use handover_ipc::{Client, IpcError, PROTOCOL_VERSION, ServerPayload};
 use handoverctl::Cli;
 use handoverctl::cli::{
     AudioCommand, AudioProfileArg, ClipboardHistoryCommand, Command, ContactsCommand,
-    CustomCommand, MediaSubcommand, MessagesCommand, NativeCommand,
+    CustomCommand, MediaSubcommand, MessagesCommand, NativeCommand, RemoteCommand,
 };
 use thiserror::Error;
 use url::Url;
@@ -39,6 +39,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Some(Command::Remote { command }) => remote(command).await,
         Some(Command::Audio { command }) => audio(command).await,
         Some(Command::Devices) => list_devices().await,
         Some(Command::Native { command }) => native(command).await,
@@ -194,6 +195,35 @@ async fn native(command: NativeCommand) -> Result<(), CliError> {
             }
             client.native_call(id, action, address).await?;
             println!("Call command accepted; effect is not confirmed");
+        }
+    }
+    Ok(())
+}
+
+async fn remote(command: RemoteCommand) -> Result<(), CliError> {
+    let mut client = connected_client().await?;
+    match command {
+        RemoteCommand::View { device } => {
+            let id = select_device(&client.devices().await?, &device)?;
+            let session = client.view_phone_screen(id).await?;
+            println!("Screen request accepted. Review the sharing request on your phone.");
+            println!("Session: {}", session.session_id);
+        }
+        RemoteCommand::Status => {
+            for session in client.remote_desktop_sessions().await? {
+                println!(
+                    "{} {} {:?} {:?}",
+                    session.session_id, session.device_id, session.target, session.phase
+                );
+                if let Some(failure) = session.failure {
+                    println!("  Reason: {failure:?}");
+                }
+            }
+        }
+        RemoteCommand::Stop { device, session_id } => {
+            let id = select_device(&client.devices().await?, &device)?;
+            client.stop_remote_desktop(id, session_id).await?;
+            println!("Stop requested");
         }
     }
     Ok(())
@@ -1095,7 +1125,9 @@ fn print_notification_table(devices: &[Device], notifications: &[Notification]) 
 
 fn print_message(payload: ServerPayload) {
     match payload {
-        ServerPayload::FilesystemQueued { .. }
+        ServerPayload::RemoteDesktopSession { .. }
+        | ServerPayload::RemoteDesktopSessions { .. }
+        | ServerPayload::FilesystemQueued { .. }
         | ServerPayload::DeviceVolumes { .. }
         | ServerPayload::DeviceVolume { .. }
         | ServerPayload::DeviceVolumeQueued { .. }
