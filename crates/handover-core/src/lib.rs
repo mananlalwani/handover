@@ -1,5 +1,8 @@
 //! Backend-independent domain types used across Handover.
 
+mod remote_desktop;
+pub use remote_desktop::*;
+
 mod transfer_activity;
 pub use transfer_activity::{
     DownloadControl, DownloadProgress, FileDownload, FileDownloadFailure, FileDownloadKind,
