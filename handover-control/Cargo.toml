@@ -14,3 +14,5 @@ handover-core.workspace = true
 handover-ipc.workspace = true
 tokio.workspace = true
 
+
+serde_json.workspace = true
