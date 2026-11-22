@@ -18,9 +18,38 @@ pub(crate) const MAX_SDP: usize = 30 * 1024;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum PhoneInput {
+    Text {
+        text: String,
+    },
+    Key {
+        key: String,
+        #[serde(default)]
+        ctrl: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
+    },
+    LongPress {
+        x: f32,
+        y: f32,
+        duration_ms: u16,
+    },
+    Pinch {
+        x: f32,
+        y: f32,
+        scale: f32,
+    },
     Tap {
         x: f32,
         y: f32,
+    },
+    TwoFingerSwipe {
+        x: f32,
+        y: f32,
+        end_x: f32,
+        end_y: f32,
+        duration_ms: u16,
     },
     Swipe {
         x: f32,
@@ -37,8 +66,42 @@ impl PhoneInput {
     fn valid(&self) -> bool {
         let coordinate = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
         match *self {
+            Self::Text { ref text } => {
+                !text.is_empty() && text.len() <= 512 && !text.contains('\0')
+            }
+            Self::Key { ref key, .. } => {
+                [
+                    "enter",
+                    "backspace",
+                    "delete",
+                    "tab",
+                    "escape",
+                    "left",
+                    "right",
+                    "up",
+                    "down",
+                    "home",
+                    "end",
+                    "space",
+                ]
+                .contains(&key.as_str())
+                    || (key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase())
+            }
+            Self::LongPress { x, y, duration_ms } => {
+                coordinate(x) && coordinate(y) && (50..=1000).contains(&duration_ms)
+            }
+            Self::Pinch { x, y, scale } => {
+                coordinate(x) && coordinate(y) && scale.is_finite() && (0.5..=2.0).contains(&scale)
+            }
             Self::Tap { x, y } => coordinate(x) && coordinate(y),
-            Self::Swipe {
+            Self::TwoFingerSwipe {
+                x,
+                y,
+                end_x,
+                end_y,
+                duration_ms,
+            }
+            | Self::Swipe {
                 x,
                 y,
                 end_x,
@@ -465,6 +528,67 @@ mod tests {
             offer: false,
             answer: false,
         }
+    }
+    #[test]
+    fn extended_phone_inputs_are_bounded_and_round_trip() {
+        for command in [
+            PhoneInput::Text {
+                text: "Hi 😀".into(),
+            },
+            PhoneInput::Key {
+                key: "a".into(),
+                ctrl: true,
+                alt: false,
+                shift: false,
+            },
+            PhoneInput::LongPress {
+                x: 0.5,
+                y: 0.5,
+                duration_ms: 700,
+            },
+            PhoneInput::Pinch {
+                x: 0.5,
+                y: 0.5,
+                scale: 2.0,
+            },
+            PhoneInput::TwoFingerSwipe {
+                x: 0.3,
+                y: 0.3,
+                end_x: 0.6,
+                end_y: 0.6,
+                duration_ms: 300,
+            },
+        ] {
+            assert!(command.valid());
+            assert_eq!(
+                serde_json::from_slice::<PhoneInput>(&serde_json::to_vec(&command).unwrap())
+                    .unwrap(),
+                command
+            );
+        }
+        assert!(
+            !PhoneInput::Text {
+                text: "😀".repeat(129)
+            }
+            .valid()
+        );
+        assert!(
+            !PhoneInput::Pinch {
+                x: 0.5,
+                y: 0.5,
+                scale: f32::NAN
+            }
+            .valid()
+        );
+        assert!(
+            !PhoneInput::Key {
+                key: "power".into(),
+                ctrl: false,
+                alt: false,
+                shift: false
+            }
+            .valid()
+        );
     }
     #[test]
     fn phone_input_needs_connected_permission_and_valid_coordinates() {

@@ -41,6 +41,29 @@ internal class RemoteDesktopRtcSession private constructor(
     private val closed = AtomicBoolean(false)
     private val lock = Any()
     private val egl = EglBase.create()
+    private val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+    private fun captureSize(): Pair<Int, Int> {
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.getRealMetrics(metrics)
+        require(metrics.widthPixels > 0 && metrics.heightPixels > 0)
+        val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
+        return maxOf(2, (metrics.widthPixels * scale).toInt() / 2 * 2) to maxOf(2, (metrics.heightPixels * scale).toInt() / 2 * 2)
+    }
+    private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
+        override fun onDisplayChanged(id: Int) {
+            synchronized(lock) {
+                if (!closed.get() && id == android.view.Display.DEFAULT_DISPLAY) {
+                    runCatching {
+                        val (width, height) = captureSize()
+                        capturer?.changeCaptureFormat(width, height, 15)
+                    }.onFailure { onState("capture-format-failed") }
+                }
+            }
+        }
+    }
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
     private var capturer: ScreenCapturerAndroid? = null
@@ -102,12 +125,10 @@ internal class RemoteDesktopRtcSession private constructor(
                     override fun onStop() { if (!closed.get()) onState("capture-revoked") }
                 }).also { capture ->
                     capture.initialize(requireNotNull(textureHelper), context.applicationContext, source!!.capturerObserver)
-                    val metrics = context.resources.displayMetrics
-                    val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
-                    val width = maxOf(2, (metrics.widthPixels * scale).toInt() / 2 * 2)
-                    val height = maxOf(2, (metrics.heightPixels * scale).toInt() / 2 * 2)
+                    val (width, height) = captureSize()
                     capture.startCapture(width, height, 15)
                 }
+                displays.registerDisplayListener(displayListener, android.os.Handler(android.os.Looper.getMainLooper()))
                 track = factory.createVideoTrack("screen", source).also { peer.addTrack(it) }
             } catch (error: Exception) {
                 stop()
@@ -208,6 +229,7 @@ internal class RemoteDesktopRtcSession private constructor(
 
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
+        displays.unregisterDisplayListener(displayListener)
         try { capturer?.stopCapture() }
         catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         catch (_: Exception) { /* Projection may already have been revoked by Android. */ }

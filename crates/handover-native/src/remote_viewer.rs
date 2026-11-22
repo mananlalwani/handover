@@ -262,7 +262,7 @@ async fn receive(
                 if byte == b'\n' {
                     break;
                 }
-                if line.len() >= 1024 {
+                if line.len() >= 4096 {
                     return Err("oversized viewer command".into());
                 }
                 line.push(byte);
@@ -325,18 +325,8 @@ async fn receive(
 
 fn viewer_decoder_arguments() -> Vec<&'static str> {
     let mut args = decoder_arguments("fdsink");
-    let caps = args
-        .iter()
-        .position(|arg| *arg == "video/x-raw,format=RGB")
-        .unwrap();
-    args.splice(
-        caps..=caps,
-        [
-            "videoscale",
-            "!",
-            "video/x-raw,format=RGB,width=360,height=640",
-        ],
-    );
+    let sink = args.iter().position(|arg| *arg == "fdsink").unwrap();
+    args.splice(sink..sink, ["pngenc", "compression-level=1", "!"]);
     args.push("fd=1");
     args
 }
@@ -452,14 +442,14 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert!(output.status.success());
-        assert_eq!(output.stdout.len(), 360 * 640 * 3);
-        assert!(
-            output
-                .stdout
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .all(|pixel| pixel[0] < 30 && pixel[1] < 30 && pixel[2] > 200)
+        assert_eq!(&output.stdout[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            u32::from_be_bytes(output.stdout[16..20].try_into().unwrap()),
+            128
+        );
+        assert_eq!(
+            u32::from_be_bytes(output.stdout[20..24].try_into().unwrap()),
+            96
         );
         let rgb = std::fs::read(decoded).unwrap();
         assert_eq!(rgb.len(), 128 * 96 * 3);

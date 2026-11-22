@@ -132,7 +132,7 @@ class RemoteDesktopConsentActivity : Activity() {
             textSize = 18f
         })
         control = android.widget.CheckBox(this).apply {
-            text = "Allow taps, swipes, and navigation"
+            text = "Allow gestures, navigation, and keyboard input"
             isEnabled = RemotePhoneInputService.active != null
         }
         layout.addView(control)
@@ -141,16 +141,27 @@ class RemoteDesktopConsentActivity : Activity() {
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
         layout.addView(android.widget.Button(this).apply {
+            text = "Set up remote keyboard for text and shortcuts"
+            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        })
+        layout.addView(android.widget.Button(this).apply {
+            text = "Select keyboard"
+            setOnClickListener { getSystemService(android.view.inputmethod.InputMethodManager::class.java).showInputMethodPicker() }
+        })
+        layout.addView(android.widget.Button(this).apply {
             text = "Choose screen to share"
             setOnClickListener {
-                startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 81)
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                val intent = if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(
+                    android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent()
+                startActivityForResult(intent, 81)
             }
         })
         layout.addView(android.widget.Button(this).apply {
             text = "Cancel"
             setOnClickListener { RemoteDesktopCapture.cancel(sessionId); finish() }
         })
-        setContentView(layout)
+        setContentView(android.widget.ScrollView(this).apply { addView(layout) })
     }
     override fun onResume() {
         super.onResume()

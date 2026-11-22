@@ -1645,6 +1645,7 @@ dependencies = [
  "handover-core",
  "handover-ipc",
  "libadwaita",
+ "serde_json",
  "tokio",
 ]
 

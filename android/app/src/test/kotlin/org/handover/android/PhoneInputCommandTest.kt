@@ -17,3 +17,19 @@ class PhoneInputCommandTest {
         assertNull(PhoneInputCommand.parse(ByteArray(1025)))
     }
 }
+
+class PhoneExtendedInputCommandTest {
+    private fun parse(json: String) = PhoneInputCommand.parse(json.toByteArray())
+    @org.junit.Test fun acceptsTextShortcutsAndBoundedGestures() {
+        org.junit.Assert.assertEquals(PhoneInputCommand.Text("Hi 😀"), parse("""{"action":"text","text":"Hi 😀"}"""))
+        org.junit.Assert.assertEquals(PhoneInputCommand.Key("a", true, false, false), parse("""{"action":"key","key":"a","ctrl":true}"""))
+        org.junit.Assert.assertNotNull(parse("""{"action":"long_press","x":0.5,"y":0.5,"duration_ms":700}"""))
+        org.junit.Assert.assertNotNull(parse("""{"action":"pinch","x":0.5,"y":0.5,"scale":2}"""))
+    }
+    @org.junit.Test fun rejectsUnboundedTextAndUnsupportedKeys() {
+        org.junit.Assert.assertNull(parse(org.json.JSONObject().put("action", "text").put("text", "😀".repeat(129)).toString()))
+        org.junit.Assert.assertNull(parse("""{"action":"key","key":"power"}"""))
+        org.junit.Assert.assertNull(parse("""{"action":"pinch","x":0.5,"y":0.5,"scale":3}"""))
+        org.junit.Assert.assertNull(parse("""{"action":"long_press","x":0.5,"y":0.5,"duration_ms":1001}"""))
+    }
+}

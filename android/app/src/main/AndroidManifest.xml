@@ -66,6 +66,11 @@
         <receiver android:name=".RemoteDesktopDeclineReceiver" android:exported="false" />
         <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" />
         <activity android:name=".RemoteDesktopConsentActivity" android:exported="false" />
+        <service android:name=".RemoteKeyboard" android:label="Handover remote keyboard"
+            android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/remote_keyboard" />
+        </service>
         <service android:name=".RemotePhoneInputService" android:exported="true"
             android:label="Handover remote control" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
