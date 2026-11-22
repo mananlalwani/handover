@@ -2949,6 +2949,11 @@ fn dev_peer_pulls_the_latest_immutable_build_over_paired_tls() {
         serde_json::json!({"type":"dev_update_request","protocol":1,
         "request_id":"0123456789abcdef0123456789abcdef","installed_version":1}),
     );
+    let reply = recv(&mut peer);
+    assert_eq!(reply["type"], "dev_update_result");
+    assert_eq!(reply["status"], "queued");
+    assert_eq!(reply["version_code"], 123);
+    assert_eq!(reply["commit"], "abc123");
     let header = recv(&mut peer);
     assert_eq!(header["type"], "share_file");
     assert_eq!(header["name"], "handover-dev.apk");
@@ -2956,9 +2961,4 @@ fn dev_peer_pulls_the_latest_immutable_build_over_paired_tls() {
     let mut bytes = [0; 17];
     peer.tls.read_exact(&mut bytes).unwrap();
     assert_eq!(&bytes, b"synthetic dev apk");
-    let reply = recv(&mut peer);
-    assert_eq!(reply["type"], "dev_update_result");
-    assert_eq!(reply["status"], "queued");
-    assert_eq!(reply["version_code"], 123);
-    assert_eq!(reply["commit"], "abc123");
 }

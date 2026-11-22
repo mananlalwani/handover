@@ -59,17 +59,23 @@ impl NativeBackend {
             }
             None => ("unavailable", 0, String::new(), String::new()),
         };
-        let _ = self.queue_simple(
-            peer,
-            Message::DevUpdateResult {
-                protocol: crate::WIRE_VERSION,
-                request_id,
-                status: status.into(),
-                version_code,
-                commit,
-                built_at,
-            },
-        );
+        // Acknowledge the accepted request before the bulk APK transfer. A slow
+        // download must not look like an unanswered build check on the phone.
+        let reply = Message::DevUpdateResult {
+            protocol: crate::WIRE_VERSION,
+            request_id,
+            status: status.into(),
+            version_code,
+            commit,
+            built_at,
+        };
+        let mut inner = self.inner.lock().unwrap();
+        if inner.active.contains_key(peer) {
+            let queue = inner.outbox.entry(peer.to_owned()).or_default();
+            if queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {
+                queue.insert(0, reply);
+            }
+        }
     }
 }
 #[cfg(test)]
