@@ -1333,6 +1333,29 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     ui.page.set(Page::Connection);
     ui.render();
     assert!(has_text(&ui.body, "12345678"));
+    let qr = descendants(&ui.body)
+        .into_iter()
+        .find_map(|widget| {
+            widget
+                .downcast::<gtk::Expander>()
+                .ok()
+                .filter(|expander| expander.label().as_deref() == Some("Show pairing QR code"))
+        })
+        .unwrap();
+    assert!(!qr.is_expanded(), "The QR code starts hidden");
+    qr.set_expanded(true);
+    ui.render();
+    let qr = descendants(&ui.body)
+        .into_iter()
+        .find_map(|widget| {
+            widget
+                .downcast::<gtk::Expander>()
+                .ok()
+                .filter(|expander| expander.label().as_deref() == Some("Show pairing QR code"))
+        })
+        .unwrap();
+    assert!(qr.is_expanded(), "The QR choice survives state updates");
+    qr.set_expanded(false);
     assert!(!button(&ui.body, "Pair device").is_sensitive());
     descendants(&ui.body)
         .into_iter()

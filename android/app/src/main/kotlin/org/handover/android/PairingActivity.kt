@@ -7,6 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.ProgressBar
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
@@ -19,6 +24,9 @@ import com.journeyapps.barcodescanner.ScanOptions
 class PairingActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var devices: LinearLayout
+    private lateinit var progress: ProgressBar
+    private var lastNearby: List<NearbyDesktop>? = null
+    private var connecting = false
     private var dialog: AlertDialog? = null
     private var shownCode: String? = null
     private var pendingQr: String? = null
@@ -26,6 +34,12 @@ class PairingActivity : Activity() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 NativeTransport.ACTION_PAIRED -> { finish(); return }
+                NativeTransport.ACTION_REVOKED -> {
+                    dialog?.dismiss()
+                    shownCode = null
+                    connecting = false
+                    refresh()
+                }
                 NativeTransport.ACTION_PAIR_REQUEST -> showCode(NativeTransport.pendingPairingCode(this@PairingActivity))
                 NativeTransport.ACTION_DISCOVERY -> {
                     val state = runCatching { org.json.JSONObject(intent.getStringExtra(NativeTransport.EXTRA_JSON).orEmpty()).optString("state") }.getOrNull()
@@ -36,27 +50,64 @@ class PairingActivity : Activity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,48,32,32) }
-        content.addView(TextView(this).apply { text = "Pair your computer"; textSize = 26f })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), dp(32))
+        }
+        content.addView(secondary(Button(this).apply {
+            text = "‹ Back"
+            contentDescription = "Back to Handover"
+            setOnClickListener { finish() }
+        }), LinearLayout.LayoutParams(-2, -2))
         content.addView(TextView(this).apply {
-            text = "Open Handover on your computer and choose Devices & pairing. Select it below, or scan its QR code."
-            textSize = 16f; setPadding(0,24,0,24)
+            text = "Pair your computer"
+            textSize = 28f
+            setTextColor(Color.rgb(28, 34, 48))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(24), 0, dp(8))
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         })
-        content.addView(Button(this).apply {
-            text = "Scan computer QR code"
+        content.addView(description("Choose a nearby computer to get started."))
+        status = description("Looking for computers on your Wi-Fi…")
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleSmall)
+        val searchState = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(progress, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nearby = panel(sectionTitle("Nearby computers"), searchState, devices,
+            secondary(Button(this).apply { text = "Search again"; setOnClickListener { begin() } }))
+        content.addView(nearby, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+        val scan = primary(Button(this).apply {
+            text = "Scan QR code"
             setOnClickListener {
                 val options = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setPrompt("Scan the code in Handover on your computer").setBeepEnabled(false).setOrientationLocked(false)
+                    .setPrompt("Scan the code in Handover on your computer")
+                    .setBeepEnabled(false).setOrientationLocked(false)
                 startActivityForResult(options.createScanIntent(this@PairingActivity), 9021)
             }
         })
-        status = TextView(this).apply { textSize = 16f; setPadding(0,24,0,16) }
-        content.addView(status)
-        devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(devices)
-        content.addView(Button(this).apply { text = "Search nearby computers"; setOnClickListener { begin() } })
-        content.addView(Button(this).apply { text = "Close"; setOnClickListener { finish() } })
-        setContentView(ScrollView(this).apply { addView(content) })
+        content.addView(panel(sectionTitle("Connect with a QR code"),
+            description("On your computer, open Devices & pairing and show the pairing QR code."), scan),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.rgb(238, 241, 247))
+            addView(content)
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        setContentView(scroll)
+        androidx.core.view.WindowInsetsControllerCompat(window, scroll).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         begin()
     }
     private fun begin() {
@@ -67,30 +118,74 @@ class PairingActivity : Activity() {
         }
         val qr = pendingQr
         pendingQr = null
+        if (qr != null) {
+            connecting = true
+            status.text = "Connecting to your computer…"
+        }
         startForegroundService(Intent(this,HandoverForegroundService::class.java).apply {
             if (qr != null) setAction(HandoverForegroundService.ACTION_CONNECT_QR).putExtra("invitation",qr)
             else setAction(HandoverForegroundService.ACTION_SEARCH_DESKTOPS)
         })
         refresh()
     }
+    private fun description(value: String) = TextView(this).apply {
+        text = value
+        textSize = 15f
+        setTextColor(Color.rgb(92, 99, 116))
+        setLineSpacing(dp(3).toFloat(), 1f)
+    }
+
     private fun refresh(state: String? = null) {
         if (!::devices.isInitialized) return
-        devices.removeAllViews()
         val nearby = HandoverForegroundService.nearbyDesktops()
-        status.text = when (state ?: HandoverForegroundService.discoveryStatus()) {
-            "permission_needed" -> "Local network access is needed. Tap Search to allow it."
-            "unavailable", "unreachable" -> "Couldn’t reach your computer. Check that Handover is open and both devices have a network connection, or scan its QR code."
-            else -> if (nearby.isEmpty()) "Looking for computers on your Wi‑Fi. You can scan the computer’s QR code instead." else "Choose your computer"
+        val current = state ?: HandoverForegroundService.discoveryStatus()
+        if (current == "unreachable") connecting = false
+        if (!connecting) status.text = when (current) {
+            "permission_needed" -> "Allow local network access to find your computer."
+            "unavailable" -> "Search is unavailable. Try again or scan a QR code."
+            "unreachable" -> "Couldn’t connect. Check that Handover is open on your computer."
+            else -> if (nearby.isEmpty()) "Looking for computers on your Wi-Fi…" else "Select your computer below."
         }
-        for (desktop in nearby) devices.addView(Button(this).apply {
-            text = desktop.name
-            setOnClickListener {
-                status.text = "Connecting… Compare the code on both screens when prompted."
-                startForegroundService(Intent(this@PairingActivity,HandoverForegroundService::class.java)
-                    .setAction(HandoverForegroundService.ACTION_SELECT_DESKTOP).putExtra("desktop",desktop.key))
+        progress.visibility = if (nearby.isEmpty() && current in listOf("idle", "searching")) View.VISIBLE else View.GONE
+        if (nearby == lastNearby) return
+        lastNearby = nearby
+        devices.removeAllViews()
+        for (desktop in nearby) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                background = cardBackground()
+                isClickable = true
+                isFocusable = true
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.argb(24, 48, 84, 210)), null, null)
+                val labels = LinearLayout(this@PairingActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@PairingActivity).apply {
+                        text = desktop.name
+                        textSize = 17f
+                        setTextColor(Color.rgb(28, 34, 48))
+                        setTypeface(typeface, Typeface.BOLD)
+                    })
+                    addView(description("Tap to connect").apply { setPadding(0, dp(4), 0, 0) })
+                }
+                addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(TextView(this@PairingActivity).apply {
+                    text = "›"; textSize = 26f; setTextColor(Color.rgb(130, 139, 159))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                setOnClickListener {
+                    connecting = true
+                    status.text = "Connecting to ${desktop.name}…"
+                    startForegroundService(Intent(this@PairingActivity, HandoverForegroundService::class.java)
+                        .setAction(HandoverForegroundService.ACTION_SELECT_DESKTOP).putExtra("desktop", desktop.key))
+                }
             }
-        })
+            devices.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
     }
+
     private fun showCode(code: String?) {
         if (code.isNullOrEmpty() || shownCode == code) return
         shownCode = code
@@ -107,7 +202,10 @@ class PairingActivity : Activity() {
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter().apply {
-            addAction(NativeTransport.ACTION_DISCOVERY);addAction(NativeTransport.ACTION_PAIR_REQUEST);addAction(NativeTransport.ACTION_PAIRED)
+            addAction(NativeTransport.ACTION_DISCOVERY)
+            addAction(NativeTransport.ACTION_PAIR_REQUEST)
+            addAction(NativeTransport.ACTION_PAIRED)
+            addAction(NativeTransport.ACTION_REVOKED)
         }
         androidx.core.content.ContextCompat.registerReceiver(this, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         refresh()
