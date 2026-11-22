@@ -66,6 +66,11 @@
         <receiver android:name=".RemoteDesktopDeclineReceiver" android:exported="false" />
         <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" />
         <activity android:name=".RemoteDesktopConsentActivity" android:exported="false" />
+        <service android:name=".RemotePhoneInputService" android:exported="true"
+            android:label="Handover remote control" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/remote_phone_input" />
+        </service>
         <service android:name=".RemoteDesktopCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <activity-alias
             android:name=".SendToPc"

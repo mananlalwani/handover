@@ -195,7 +195,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                                 manager.cancel(1804)
                                 if (!permissionSent) {
                                     permissionSent = true
-                                    send(socket, id, JSONObject().put("kind", "permission").put("screen", true).put("input", false))
+                                    send(socket, id, JSONObject().put("kind", "permission").put("screen", true).put("input", RemoteDesktopCapture.controlApproved(id)))
                                 }
                             }
                             "connected" -> Unit // The desktop establishes its own media state.
@@ -214,7 +214,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                         }
                     }
                 },
-                onInput = { /* The advertised input permission is false. */ },
+                onInput = { bytes -> RemotePhoneInput.receive(id, bytes) },
                 preview = message.optString("mode") == "desktop")
             val consent = RemoteDesktopCapture.register(context, request)
             if (consent == null) {
@@ -230,7 +230,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
             val notification = Notification.Builder(context, "remote_requests")
                 .setSmallIcon(R.drawable.ic_handover).setContentTitle("Share your screen?")
-                .setContentText("Your paired desktop is requesting a read-only screen view.")
+                .setContentText("Your paired desktop is requesting screen sharing. Review the permissions before sharing.")
                 .setContentIntent(consent).setDeleteIntent(decline).setTimeoutAfter(60_000)
                 .addAction(Notification.Action.Builder(null, "Review", consent).build())
                 .addAction(Notification.Action.Builder(null, "Decline", decline).build()).build()

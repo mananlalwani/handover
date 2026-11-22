@@ -32,6 +32,8 @@ internal object RemoteDesktopCapture {
     private var request: Request? = null
     private var consent: Intent? = null
     private var claimed = false
+    private var controlAllowed = false
+    private var mediaReady = false
     private var stopCapture: (() -> Unit)? = null
     private var answer: ((String) -> Unit)? = null
     private var preview: ((Boolean) -> Unit)? = null
@@ -40,6 +42,8 @@ internal object RemoteDesktopCapture {
         if (request != null || !validId(value.sessionId) || value.peerName.length > 100) return null
         request = value
         claimed = false
+        mediaReady = false
+        controlAllowed = false
         main.postDelayed({ expire(value) }, 60_000)
         return PendingIntent.getActivity(context, 0,
             Intent(context, RemoteDesktopConsentActivity::class.java)
@@ -55,9 +59,10 @@ internal object RemoteDesktopCapture {
         if (request === expected && consent == null && !claimed) finish(expected.sessionId, "timed-out")
     }
     @Synchronized fun pending(id: String): Request? = request?.takeIf { it.sessionId == id && !claimed }
-    @Synchronized fun approve(id: String, grant: Intent): Boolean {
+    @Synchronized fun approve(id: String, grant: Intent, control: Boolean = false): Boolean {
         if (pending(id) == null || consent != null) return false
         consent = grant
+        controlAllowed = control && RemotePhoneInputService.active != null
         return true
     }
     @Synchronized fun claim(id: String): Pair<Request, Intent>? {
@@ -82,6 +87,7 @@ internal object RemoteDesktopCapture {
         main.post { synchronized(this) { if (request?.sessionId == id) preview?.invoke(enabled) } }
     }
     fun cancel(id: String) {
+        revokeInput(id)
         main.post { synchronized(this) {
             if (request?.sessionId == id) {
                 val stop = stopCapture
@@ -94,36 +100,69 @@ internal object RemoteDesktopCapture {
         request = null
         consent = null
         claimed = false
+        controlAllowed = false
+        mediaReady = false
         stopCapture = null
         answer = null
         preview = null
         main.post { value.onState(state) }
     }
+    @Synchronized fun controlApproved(id: String): Boolean = request?.sessionId == id && claimed && controlAllowed
+    @Synchronized fun inputAllowed(id: String): Boolean = controlApproved(id) && mediaReady
+    @Synchronized fun connected(id: String) { if (request?.sessionId == id && claimed) mediaReady = true }
+    @Synchronized fun revokeInput(id: String) { if (request?.sessionId == id) { mediaReady = false; controlAllowed = false } }
     @Synchronized fun currentId(): String? = request?.sessionId
 }
 
 /** Non-exported UI: only the user can grant the Android capture permission. */
 class RemoteDesktopConsentActivity : Activity() {
     private var sessionId = ""
+    private var control: android.widget.CheckBox? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sessionId = intent.getStringExtra("session_id").orEmpty()
         val request = RemoteDesktopCapture.pending(sessionId)
         if (request == null) { finish(); return }
-        setContentView(TextView(this).apply {
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(24, 48, 24, 24)
+        }
+        layout.addView(TextView(this).apply {
             text = "Share your screen with ${request.peerName}. You can stop sharing from the notification."
             textSize = 18f
-            setPadding(24, 48, 24, 24)
         })
-        if (savedInstanceState == null) {
-            startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 81)
+        control = android.widget.CheckBox(this).apply {
+            text = "Allow taps, swipes, and navigation"
+            isEnabled = RemotePhoneInputService.active != null
         }
+        layout.addView(control)
+        layout.addView(android.widget.Button(this).apply {
+            text = "Enable phone control in Android settings"
+            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        layout.addView(android.widget.Button(this).apply {
+            text = "Choose screen to share"
+            setOnClickListener {
+                startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 81)
+            }
+        })
+        layout.addView(android.widget.Button(this).apply {
+            text = "Cancel"
+            setOnClickListener { RemoteDesktopCapture.cancel(sessionId); finish() }
+        })
+        setContentView(layout)
+    }
+    override fun onResume() {
+        super.onResume()
+        control?.isEnabled = RemotePhoneInputService.active != null
+        if (RemotePhoneInputService.active == null) control?.isChecked = false
+
     }
     @Deprecated("Activity result API used consistently with the existing native activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 81) return
-        if (resultCode == RESULT_OK && data != null && RemoteDesktopCapture.approve(sessionId, data)) {
+        if (resultCode == RESULT_OK && data != null && RemoteDesktopCapture.approve(sessionId, data, control?.isChecked == true)) {
             try {
                 startForegroundService(Intent(this, RemoteDesktopCaptureService::class.java).putExtra("session_id", sessionId))
             } catch (_: Exception) {
@@ -172,7 +211,7 @@ class RemoteDesktopCaptureService : Service() {
                 onState = { state -> main.post {
                     if (state !in setOf("connecting", "connected")) shutdown(state)
                     else if (!stopped) {
-                        if (state == "connected") mediaConnected = true
+                        if (state == "connected") { mediaConnected = true; RemoteDesktopCapture.connected(id) }
                         request.onState(state)
                     }
                 } }, onRemoteInput = { bytes ->
@@ -193,6 +232,7 @@ class RemoteDesktopCaptureService : Service() {
     private fun shutdown(state: String) {
         if (stopped) return
         stopped = true
+        sessionId?.let(RemoteDesktopCapture::revokeInput)
         val id = sessionId
         sessionId = null
         val capture = rtc
