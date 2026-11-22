@@ -208,6 +208,8 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var contactsChunkedSupported = false
     @Volatile internal var ownNonce: String? = null
     @Volatile internal var serverCommit: String? = null
+    internal val pairingLock = Any()
+    private val connectionGeneration = java.util.concurrent.atomic.AtomicLong()
     internal val nearby = NearbyDesktops(this)
     @Volatile internal var endpointNetwork: android.net.Network? = null
     @Volatile internal var qrFingerprint: String? = null
@@ -346,9 +348,12 @@ class NativeTransport(internal val context: Context) {
             qrEndpoints = emptyList()
             preferences.edit().remove(MANUAL_ENDPOINT_KEY).remove("qr_endpoints").apply()
         }
-        endpointNetwork = selected.network
-        endpoint = selected.host to selected.port
-        manualEndpoint = false
+        synchronized(pairingLock) {
+            if (!reconnect && serverFingerprint == null) return false
+            endpointNetwork = selected.network
+            endpoint = selected.host to selected.port
+            manualEndpoint = false
+        }
         if (reconnect) writerExecutor.execute { runCatching { socket?.close() } }
         startWorker()
         return true
@@ -403,14 +408,36 @@ class NativeTransport(internal val context: Context) {
         send(JSONObject().put("type", "pair_confirm").put("protocol", 1).put("code", code))
     }
 
-    fun revoke() {
-        send(JSONObject().put("type", "revoke").put("protocol", 1))
-        preferences.edit().remove(PIN_KEY).apply()
-        serverFingerprint = null
-        qrFingerprint = null
-        qrEndpoints = emptyList()
-        preferences.edit().remove("qr_endpoints").apply()
-        contactsChunkedSupported = false
+    fun revoke() = clearPairing(notifyPeer = true)
+
+    internal fun clearPairing(notifyPeer: Boolean = false) {
+        val previous = synchronized(pairingLock) {
+            connectionGeneration.incrementAndGet()
+            preferences.edit().remove(PIN_KEY).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
+                .remove("qr_endpoints").remove(PENDING_CODE_KEY).apply()
+            serverFingerprint = null
+            qrFingerprint = null
+            qrEndpoints = emptyList()
+            endpoint = null
+            endpointNetwork = null
+            manualEndpoint = false
+            pendingCode = null
+            approvalGranted = false
+            serverId = null
+            serverCommit = null
+            ownNonce = null
+            contactsChunkedSupported = false
+            socket
+        }
+        stopLaptopAudio()
+        remoteDesktop.close()
+        RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
+        releaseWakeLock()
+        if (notifyPeer) writerExecutor.execute {
+            if (socket === previous) writeNow(JSONObject().put("type", "revoke").put("protocol", 1))
+            runCatching { previous?.close() }
+        } else runCatching { previous?.close() }
+        broadcast(ACTION_REVOKED, JSONObject())
     }
 
     fun publishBattery(reading: BatteryReading) {
@@ -517,6 +544,7 @@ class NativeTransport(internal val context: Context) {
         broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "reconnecting"))
         while (running) {
             contactsChunkedSupported = false
+            val generation = connectionGeneration.get()
             val target = endpoint
             var connectingSocket: Socket? = null
             try {
@@ -540,8 +568,11 @@ class NativeTransport(internal val context: Context) {
                 ssl.tcpNoDelay = true
                 ssl.soTimeout = SOCKET_READ_TIMEOUT_MS.toInt()
                 ssl.startHandshake()
-                socket = ssl
-                rememberLastEndpoint(target.first, target.second)
+                synchronized(pairingLock) {
+                    check(generation == connectionGeneration.get()) { "Connection cancelled" }
+                    socket = ssl
+                    rememberLastEndpoint(target.first, target.second)
+                }
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
                 val input = BufferedInputStream(ssl.inputStream)
                 output = BufferedOutputStream(ssl.outputStream)
@@ -554,15 +585,25 @@ class NativeTransport(internal val context: Context) {
                         continue
                     } ?: break
                     missedPongs = 0
-                    handle(message, input)
+                    if (message.optString("type") in setOf("hello", "pair_open", "paired")) {
+                        synchronized(pairingLock) {
+                            if (generation == connectionGeneration.get()) handle(message, input)
+                        }
+                    } else if (generation == connectionGeneration.get()) handle(message, input)
+                    if (generation != connectionGeneration.get()) break
                 }
             } catch (error: Exception) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
-                if (qrEndpoints.size > 1) {
-                    val index = qrEndpoints.indexOf(target)
-                    endpoint = qrEndpoints[(index + 1).mod(qrEndpoints.size)]
+                synchronized(pairingLock) {
+                    if (generation == connectionGeneration.get()) {
+                        val candidates = qrEndpoints
+                        if (candidates.size > 1) {
+                            val index = candidates.indexOf(target)
+                            endpoint = candidates[(index + 1).mod(candidates.size)]
+                        }
+                        broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
+                    }
                 }
-                broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
             } finally {
                 runCatching { connectingSocket?.close() }
                 devUpdateRequestId = null

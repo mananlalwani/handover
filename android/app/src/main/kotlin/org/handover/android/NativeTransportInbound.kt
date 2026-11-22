@@ -212,17 +212,12 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         }
         "revoke" -> {
             stopLaptopAudio()
-            preferences.edit().remove(PIN_KEY).apply()
-            remoteDesktop.close()
-            RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
-            serverFingerprint = null
+            clearPairing()
             managedAudioServer = false
             audioControlsServer = false
             confirmedAudioStatus = null
             confirmedAudioControls = null
             releaseWakeLock()
-            broadcast(ACTION_REVOKED, JSONObject())
-            socket?.close()
         }
         "battery_request" -> sendBattery()
         "ring" -> handleAudibleCommand(message, "ring")

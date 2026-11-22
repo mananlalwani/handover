@@ -883,7 +883,7 @@ impl Window {
     pub(super) fn pairing(self: &Rc<Self>) {
         self.body.append(&text("Pair a device", "list-heading"));
         self.body.append(&text(
-            "On your phone, tap Pair desktop. Choose this computer from the nearby list, or scan the QR code below. Compare the codes and approve on both devices.",
+            "On your phone, tap Pair desktop. Choose this computer from the nearby list, or show the QR code to scan. Compare the codes and approve on both devices.",
             "card-subtitle",
         ));
         let model = self.model.borrow();
@@ -947,12 +947,17 @@ impl Window {
                 picture.set_content_fit(gtk::ContentFit::Contain);
                 picture.set_can_shrink(false);
                 picture.set_halign(gtk::Align::Start);
-                self.body.append(&text(
-                    "Scan this code in Handover on your phone",
-                    "list-heading",
+                let panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
+                panel.append(&picture);
+                panel.append(&text(
+                    "Scan in Handover on your phone, then compare the codes on both devices.",
+                    "card-subtitle",
                 ));
-                self.body.append(&picture);
-                self.body.append(&text("Then compare the codes and approve the connection on both devices. This code identifies this laptop; scanning never approves a device by itself.", "card-subtitle"));
+                self.body.append(&self.remembered_expander(
+                    "pairing-qr",
+                    "Show pairing QR code",
+                    &panel,
+                ));
             }
         }
         if model.pairing.is_empty() {

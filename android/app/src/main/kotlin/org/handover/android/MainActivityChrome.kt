@@ -13,15 +13,15 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
-internal fun MainActivity.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+internal fun android.app.Activity.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-internal fun MainActivity.cardBackground() = GradientDrawable().apply {
+internal fun android.app.Activity.cardBackground() = GradientDrawable().apply {
     setColor(Color.WHITE)
     cornerRadius = dp(18).toFloat()
     setStroke(dp(1), Color.rgb(226, 229, 236))
 }
 
-internal fun MainActivity.panel(vararg children: View) = LinearLayout(this).apply {
+internal fun android.app.Activity.panel(vararg children: View) = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(dp(16), dp(16), dp(16), dp(16))
     background = cardBackground()
@@ -37,7 +37,7 @@ internal fun MainActivity.panel(vararg children: View) = LinearLayout(this).appl
     }
 }
 
-internal fun MainActivity.sectionTitle(text: String) = TextView(this).apply {
+internal fun android.app.Activity.sectionTitle(text: String) = TextView(this).apply {
     this.text = text
     textSize = 17f
     setTextColor(Color.rgb(28, 34, 48))
@@ -45,7 +45,7 @@ internal fun MainActivity.sectionTitle(text: String) = TextView(this).apply {
     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
 }
 
-private fun MainActivity.actionButton(button: Button, prominent: Boolean) = button.apply {
+private fun android.app.Activity.actionButton(button: Button, prominent: Boolean) = button.apply {
     isAllCaps = false
     textSize = 15f
     setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -68,9 +68,9 @@ private fun MainActivity.actionButton(button: Button, prominent: Boolean) = butt
     ))
 }
 
-internal fun MainActivity.primary(button: Button) = actionButton(button, true)
+internal fun android.app.Activity.primary(button: Button) = actionButton(button, true)
 
-internal fun MainActivity.secondary(button: Button) = actionButton(button, false)
+internal fun android.app.Activity.secondary(button: Button) = actionButton(button, false)
 
 internal fun MainActivity.refreshPermissionButtons() {
     permissionButtons.forEach { (button, granted) ->
