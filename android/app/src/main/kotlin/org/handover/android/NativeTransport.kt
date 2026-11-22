@@ -14,7 +14,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.media.RingtoneManager
 import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.VibrationEffect
@@ -209,7 +208,10 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var contactsChunkedSupported = false
     @Volatile internal var ownNonce: String? = null
     @Volatile internal var serverCommit: String? = null
-    @Volatile internal var discovery: NsdManager.DiscoveryListener? = null
+    internal val nearby = NearbyDesktops(this)
+    @Volatile internal var endpointNetwork: android.net.Network? = null
+    @Volatile internal var qrFingerprint: String? = null
+    @Volatile private var qrEndpoints: List<Pair<InetAddress, Int>> = emptyList()
     @Volatile internal var endpoint: Pair<InetAddress, Int>? = null
     @Volatile internal var manualEndpoint = false
     @Volatile internal var workerStarted = false
@@ -224,6 +226,13 @@ class NativeTransport(internal val context: Context) {
     /** Reconnects to a stored endpoint after a restart when already paired. */
     fun connectToSavedEndpoint() {
         if (trustedPeerFingerprint(context) == null) return
+        preferences.getString("qr_endpoints", null)?.let { raw ->
+            PairingInvitation.parse(raw, if (BuildConfig.BUILD_TYPE == "dev") "dev" else "stable")?.let { invitation ->
+                if (invitation.fingerprint == trustedPeerFingerprint(context)) {
+                    qrEndpoints = invitation.endpoints.map { InetAddress.getByName(it.substringBeforeLast(':')) to it.substringAfterLast(':').toInt() }
+                }
+            }
+        }
         val manual = preferences.getString(MANUAL_ENDPOINT_KEY, null)
         val last = preferences.getString(LAST_ENDPOINT_KEY, null)
         val address = savedEndpointAddress(manual, last) ?: return
@@ -236,28 +245,8 @@ class NativeTransport(internal val context: Context) {
         serverFingerprint = preferences.getString(PIN_KEY, null)
         configureClipboardSync(preferences.getBoolean(CLIPBOARD_SYNC_KEY, false))
         multicastLock.acquire()
-        discovery = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) { Log.i(TAG, "LAN discovery started") }
-            override fun onDiscoveryStopped(serviceType: String) = Unit
-            override fun onServiceFound(info: NsdServiceInfo) {
-                if (info.serviceType.startsWith(SERVICE_TYPE)) {
-                    Log.i(TAG, "Handover LAN service found")
-                    nsd.resolveService(info, resolver)
-                }
-            }
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                if (serviceInfo.serviceType.startsWith(SERVICE_TYPE)) {
-                    Log.i(TAG, "LAN advertisement lost; keeping the current socket")
-                }
-            }
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.w(TAG, "LAN discovery failed: $errorCode")
-                runCatching { discovery?.let { nsd.stopServiceDiscovery(it) } }
-            }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
-        }
-        nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
         running = true
+        nearby.start()
         holdConnectionWakeLock()
         connectToSavedEndpoint()
         startWorker()
@@ -281,8 +270,7 @@ class NativeTransport(internal val context: Context) {
         }
         clipboardListener = null
         callObserver.stop()
-        discovery?.let { runCatching { nsd.stopServiceDiscovery(it) } }
-        discovery = null
+        nearby.stop()
         if (multicastLock.isHeld) multicastLock.release()
         endpoint = null
         socket?.close()
@@ -351,6 +339,35 @@ class NativeTransport(internal val context: Context) {
 
 
 
+    internal fun selectNearby(key: String, reconnect: Boolean = true): Boolean {
+        val selected = nearby.snapshot().firstOrNull { it.key == key } ?: return false
+        if (reconnect) {
+            qrFingerprint = null
+            qrEndpoints = emptyList()
+            preferences.edit().remove(MANUAL_ENDPOINT_KEY).remove("qr_endpoints").apply()
+        }
+        endpointNetwork = selected.network
+        endpoint = selected.host to selected.port
+        manualEndpoint = false
+        if (reconnect) writerExecutor.execute { runCatching { socket?.close() } }
+        startWorker()
+        return true
+    }
+    internal fun connectQr(raw: String): Boolean {
+        val invitation = PairingInvitation.parse(raw, if (BuildConfig.BUILD_TYPE == "dev") "dev" else "stable") ?: return false
+        if (serverFingerprint != null && serverFingerprint != invitation.fingerprint) return false
+        qrEndpoints = invitation.endpoints.map { address ->
+            InetAddress.getByName(address.substringBeforeLast(':')) to address.substringAfterLast(':').toInt()
+        }
+        qrFingerprint = invitation.fingerprint
+        preferences.edit().remove(MANUAL_ENDPOINT_KEY).putString("qr_endpoints", raw).apply()
+        endpointNetwork = null
+        endpoint = qrEndpoints.first()
+        manualEndpoint = true
+        writerExecutor.execute { runCatching { socket?.close() } }
+        startWorker()
+        return true
+    }
     fun connectTo(rawAddress: String): Boolean =
         applyEndpoint(rawAddress, persistManual = true, markManual = true)
 
@@ -364,6 +381,7 @@ class NativeTransport(internal val context: Context) {
         val host = runCatching { InetAddress.getByName(address.substring(0, separator)) }.getOrNull()
             ?: return false.also { Log.w(TAG, "Endpoint address invalid") }
         Log.i(TAG, "Endpoint accepted")
+        if (persistManual) { qrFingerprint = null; qrEndpoints = emptyList(); endpointNetwork = null; preferences.edit().remove("qr_endpoints").apply() }
         manualEndpoint = markManual
         endpoint = host to port
         if (persistManual) preferences.edit().putString(MANUAL_ENDPOINT_KEY, address).apply()
@@ -389,6 +407,9 @@ class NativeTransport(internal val context: Context) {
         send(JSONObject().put("type", "revoke").put("protocol", 1))
         preferences.edit().remove(PIN_KEY).apply()
         serverFingerprint = null
+        qrFingerprint = null
+        qrEndpoints = emptyList()
+        preferences.edit().remove("qr_endpoints").apply()
         contactsChunkedSupported = false
     }
 
@@ -492,25 +513,12 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal val resolver = object : NsdManager.ResolveListener {
-        override fun onServiceResolved(info: NsdServiceInfo) {
-            Log.i(TAG, "Handover LAN service resolved")
-            if (!manualEndpoint) {
-                endpoint = info.host to info.port
-                rememberLastEndpoint(info.host, info.port)
-                startWorker()
-            }
-        }
-        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-            Log.w(TAG, "LAN service resolution failed: $errorCode")
-        }
-    }
-
     internal fun connectionLoop() {
         broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "reconnecting"))
         while (running) {
             contactsChunkedSupported = false
             val target = endpoint
+            var connectingSocket: Socket? = null
             try {
                 if (target == null) {
                     Thread.sleep(RECONNECT_DELAY_MS)
@@ -523,8 +531,11 @@ class NativeTransport(internal val context: Context) {
                 ownNonce = generatePairingNonce()
                 serverCommit = null
                 socket?.close()
-                val raw = Socket().apply { connect(InetSocketAddress(target.first, target.second), 5_000) }
+                val raw = endpointNetwork?.socketFactory?.createSocket() ?: Socket()
+                connectingSocket = raw
+                raw.connect(InetSocketAddress(target.first, target.second), 5_000)
                 val ssl = sslContext().socketFactory.createSocket(raw, target.first.hostAddress, target.second, true) as SSLSocket
+                connectingSocket = ssl
                 ssl.enabledProtocols = arrayOf("TLSv1.3")
                 ssl.tcpNoDelay = true
                 ssl.soTimeout = SOCKET_READ_TIMEOUT_MS.toInt()
@@ -547,8 +558,13 @@ class NativeTransport(internal val context: Context) {
                 }
             } catch (error: Exception) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
-                // Discovery remains active; retry the resolved endpoint after a bounded delay.
+                if (qrEndpoints.size > 1) {
+                    val index = qrEndpoints.indexOf(target)
+                    endpoint = qrEndpoints[(index + 1).mod(qrEndpoints.size)]
+                }
+                broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
             } finally {
+                runCatching { connectingSocket?.close() }
                 devUpdateRequestId = null
                 remoteDesktop.close()
                 RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
@@ -703,7 +719,7 @@ class NativeTransport(internal val context: Context) {
         if (writerExecutor.isShutdown) false else { writerExecutor.execute(operation); true }
     } catch (_: java.util.concurrent.RejectedExecutionException) { false }
 
-    internal fun sslContext(pin: String? = serverFingerprint): SSLContext {
+    internal fun sslContext(pin: String? = serverFingerprint ?: qrFingerprint): SSLContext {
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
             init(identity.keyStore(), null)
         }.keyManagers
@@ -789,6 +805,7 @@ class NativeTransport(internal val context: Context) {
             failure?.let { put("failure", it) }
         }
 
+        const val ACTION_DISCOVERY = "org.handover.android.DISCOVERY"
         const val ACTION_DEV_UPDATE = "org.handover.android.DEV_UPDATE"
         const val ACTION_PAIR_REQUEST = "org.handover.android.PAIR_REQUEST"
         const val ACTION_PAIRED = "org.handover.android.PAIRED"
@@ -797,7 +814,6 @@ class NativeTransport(internal val context: Context) {
         const val ACTION_AUDIO_CONTROLS = "org.handover.android.AUDIO_CONTROLS"
         const val ACTION_CONNECTION_STATE = "org.handover.android.CONNECTION_STATE"
         const val EXTRA_JSON = "json"
-        private val SERVICE_TYPE = if (BuildConfig.BUILD_TYPE == "dev") "_handover-dev._tcp" else "_handover._tcp"
         internal const val TAG = "HandoverNative"
         internal const val PIN_KEY = "server_cert_sha256"
         internal const val PENDING_CODE_KEY = "pending_pair_code"

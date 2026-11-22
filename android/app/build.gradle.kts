@@ -64,6 +64,7 @@ android {
 }
 
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlin:kotlin-stdlib")
     implementation("androidx.core:core:1.9.0")
     implementation("io.github.webrtc-sdk:android:150.7871.01")

@@ -364,6 +364,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
                             Method::ClipboardMirrorStatus=>ServerPayload::ClipboardMirror {enabled:mirror.load(Ordering::SeqCst)},
                             Method::ClipboardHistoryList=>ServerPayload::ClipboardHistory {entries:history.lock().unwrap().clone()},
                             Method::NativePeers=>ServerPayload::NativePeers {peers:vec![handover_ipc::NativePeer{id:"phone-a".into(),name:"Pixel test".into(),fingerprint:"fixture-fingerprint".into()}]},
+                            Method::NativePairingInfo=>ServerPayload::NativePairingInfo {info:Some(handover_ipc::NativePairingInfo {fingerprint:"ab".repeat(32),endpoints:vec!["192.168.1.2:24837".into()],channel:"stable".into()})},
                             Method::NativePending=>ServerPayload::NativePending {pending:vec![handover_ipc::NativePendingPeer {id:"pending-test".into(),name:"New phone".into(),code:"12345678".into()}]},
                             Method::ContactsList=>ServerPayload::Contacts {contacts:vec![Contact {device_id:device(true).id,local_id:"alex".into(),display_name:"Alex Example".into(),phones:vec!["+1 312 555 0100".into()],emails:vec![],photo:Some(PHOTO.into())}]},
                             Method::TransfersList=>ServerPayload::TransferActivity {activities:transfer_log.lock().unwrap().clone()},
@@ -1323,6 +1324,11 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     assert!(
         matches!(received.try_recv().unwrap(),Method::NotificationDismiss {notification_id} if notification_id==note(true).id)
     );
+    // A pairing event refreshes the current requests without a user refresh.
+    ui.model.borrow_mut().pairing.clear();
+    events.send(ServerPayload::PairingChanged).unwrap();
+    spin(|| ui.model.borrow().pairing.len() == 1 && ui.pending.borrow().is_empty());
+    assert!(ui.model.borrow().pairing_info.is_some());
     // A pairing code is visible, but requires an explicit comparison before approval.
     ui.page.set(Page::Connection);
     ui.render();

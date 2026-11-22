@@ -290,6 +290,7 @@ pub(crate) fn snapshot_payload(
 
 pub(crate) fn message_from_event(event: StateEvent) -> ServerMessage {
     match event {
+        StateEvent::PairingChanged => ServerMessage::new(ServerPayload::PairingChanged),
         StateEvent::AudioStream(status) => {
             ServerMessage::new(ServerPayload::AudioStreamUpdated { status })
         }

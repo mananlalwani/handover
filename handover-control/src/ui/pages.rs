@@ -883,22 +883,10 @@ impl Window {
     pub(super) fn pairing(self: &Rc<Self>) {
         self.body.append(&text("Pair a device", "list-heading"));
         self.body.append(&text(
-            if handover_core::channel::is_dev() {
-                "On your phone, open Handover Dev → Connection and start the connection. If discovery does not find this laptop, use Manual connection with its IP address and port 24838. Compare the code below with the phone, then approve on both devices."
-            } else {
-                "On your phone, open Handover → Connection and start the connection. If discovery does not find this laptop, use Manual connection with its IP address and port 24837. Compare the code below with the phone, then approve on both devices."
-            },
+            "On your phone, tap Pair desktop. Choose this computer from the nearby list, or scan the QR code below. Compare the codes and approve on both devices.",
             "card-subtitle",
         ));
         let model = self.model.borrow();
-        if model.pairing.is_empty() {
-            self.body.append(&text("No pending pairing requests. Start the connection on your phone, then refresh requests here.", "card-subtitle"));
-        }
-        self.body.append(&self.button(
-            "Refresh pairing requests",
-            model.connected,
-            Request::Pairing,
-        ));
         for peer in &model.pairing {
             let card = card(
                 &peer.name,
@@ -924,6 +912,54 @@ impl Window {
             });
             card.append(&approve);
             self.body.append(&card);
+        }
+        if let Some(info) = &model.pairing_info
+            && !info.endpoints.is_empty()
+        {
+            let payload =
+                serde_json::json!({"type":"handover-pairing", "version":1, "channel":info.channel,
+                "fingerprint":info.fingerprint, "endpoints":info.endpoints})
+                .to_string();
+            if let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) {
+                // Render whole pixels at the displayed size so filtering cannot blur modules.
+                let scale = 4;
+                let width = (code.width() + 8) * scale;
+                let mut pixels = vec![255u8; width * width * 3];
+                for y in 0..code.width() {
+                    for x in 0..code.width() {
+                        if code[(x, y)] == qrcode::Color::Dark {
+                            for dy in 0..scale {
+                                let offset = (((y + 4) * scale + dy) * width + (x + 4) * scale) * 3;
+                                pixels[offset..offset + scale * 3].fill(0);
+                            }
+                        }
+                    }
+                }
+                let texture = gtk::gdk::MemoryTexture::new(
+                    width as i32,
+                    width as i32,
+                    gtk::gdk::MemoryFormat::R8g8b8,
+                    &glib::Bytes::from_owned(pixels),
+                    width * 3,
+                );
+                let picture = gtk::Picture::for_paintable(&texture);
+                picture.set_size_request(width as i32, width as i32);
+                picture.set_content_fit(gtk::ContentFit::Contain);
+                picture.set_can_shrink(false);
+                picture.set_halign(gtk::Align::Start);
+                self.body.append(&text(
+                    "Scan this code in Handover on your phone",
+                    "list-heading",
+                ));
+                self.body.append(&picture);
+                self.body.append(&text("Then compare the codes and approve the connection on both devices. This code identifies this laptop; scanning never approves a device by itself.", "card-subtitle"));
+            }
+        }
+        if model.pairing.is_empty() {
+            self.body.append(&text(
+                "Waiting for your phone. Pairing requests will appear here automatically.",
+                "card-subtitle",
+            ));
         }
         for peer in &model.peers {
             let card = card(&peer.name, "Trusted device");

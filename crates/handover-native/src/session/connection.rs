@@ -226,6 +226,8 @@ impl NativeBackend {
                         candidate.code =
                             comparison_code(&self.id, &nonce_hex, &peer_fp, &peer_nonce);
                         opened = true;
+                        drop(inner);
+                        (event)(StateEvent::PairingChanged);
                     }
                     Ok(Message::PairConfirm {
                         protocol: WIRE_VERSION,

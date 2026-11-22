@@ -13,6 +13,7 @@ mod errors;
 mod identity;
 mod limits;
 mod pairing;
+mod pairing_info;
 mod phone_volume;
 mod remote_capture;
 mod remote_desktop;
@@ -97,6 +98,7 @@ pub(crate) struct Candidate {
     pub(crate) created: Instant,
 }
 pub(crate) struct Runtime {
+    pub(crate) listen_port: Option<u16>,
     pub(crate) audio: BTreeMap<String, audio::AudioSession>,
     pub(crate) peers: PeerFile,
     pub(crate) pending: BTreeMap<String, Candidate>,
@@ -206,8 +208,12 @@ impl Drop for Session<'_> {
         let pending_events = {
             let mut inner = self.backend.inner.lock().unwrap();
             inner.connecting.remove(&self.peer.id);
-            inner.pending.remove(&self.peer.id);
+            let pairing_changed = inner.pending.remove(&self.peer.id).is_some();
             if !self.published {
+                drop(inner);
+                if pairing_changed {
+                    (self.event)(StateEvent::PairingChanged);
+                }
                 return;
             }
             let mut pending_events = Vec::new();
@@ -405,6 +411,7 @@ impl NativeBackend {
             downloads_v2: Arc::new(Mutex::new(downloads_v2::DownloadManager::default())),
             audio_output: Arc::new(Mutex::new(audio_output::OutputRouter::new(&directory))),
             inner: Arc::new(Mutex::new(Runtime {
+                listen_port: None,
                 audio: BTreeMap::new(),
                 peers,
                 pending: BTreeMap::new(),
@@ -1352,6 +1359,7 @@ impl NativeBackend {
         listener: TcpListener,
         event: Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) -> Result<(), NativeError> {
+        self.inner.lock().unwrap().listen_port = Some(listener.local_addr()?.port());
         // Sessions retain their pairing-time peer data. Always resolve the local
         // nickname at publication so battery, media, and disconnect events use it.
         let runtime = self.inner.clone();

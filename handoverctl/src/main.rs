@@ -1125,7 +1125,9 @@ fn print_notification_table(devices: &[Device], notifications: &[Notification]) 
 
 fn print_message(payload: ServerPayload) {
     match payload {
-        ServerPayload::RemoteDesktopSession { .. }
+        ServerPayload::PairingChanged
+        | ServerPayload::NativePairingInfo { .. }
+        | ServerPayload::RemoteDesktopSession { .. }
         | ServerPayload::RemoteDesktopSessions { .. }
         | ServerPayload::FilesystemQueued { .. }
         | ServerPayload::DeviceVolumes { .. }

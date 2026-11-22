@@ -71,7 +71,11 @@ impl Request {
 }
 pub enum Reply {
     RemoteDesktop(RemoteDesktopSession),
-    Pairing(Vec<NativePeer>, Vec<NativePendingPeer>),
+    Pairing(
+        Vec<NativePeer>,
+        Vec<NativePendingPeer>,
+        Option<handover_ipc::NativePairingInfo>,
+    ),
     RenamedDevice(Device),
     Contacts(Vec<Contact>),
     Transfers(Vec<TransferActivity>),
@@ -129,6 +133,7 @@ async fn execute(
         Request::Pairing => Ok(Reply::Pairing(
             client.native_peers().await?,
             client.native_pending().await?,
+            client.native_pairing_info().await?,
         )),
         Request::Contacts => Ok(Reply::Contacts(client.contacts().await?)),
         Request::Transfers => Ok(Reply::Transfers(client.transfer_activity().await?)),
