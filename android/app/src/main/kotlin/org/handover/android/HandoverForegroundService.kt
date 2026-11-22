@@ -52,6 +52,9 @@ class HandoverForegroundService : Service() {
         ACTION_STOP_AUDIO -> transport.setLaptopAudioStreaming(false).let { START_STICKY }
         ACTION_PAIR -> transport.approvePair(intent.getStringExtra(EXTRA_CODE).orEmpty()).let { START_STICKY }
         ACTION_REVOKE -> transport.revoke().let { START_STICKY }
+        ACTION_SEARCH_DESKTOPS -> transport.nearby.retry().let { START_STICKY }
+        ACTION_SELECT_DESKTOP -> transport.selectNearby(intent.getStringExtra("desktop").orEmpty()).let { START_STICKY }
+        ACTION_CONNECT_QR -> transport.connectQr(intent.getStringExtra("invitation").orEmpty()).let { START_STICKY }
         ACTION_CONNECT -> transport.connectTo(intent.getStringExtra(EXTRA_ADDRESS).orEmpty()).let { START_STICKY }
         ACTION_SHARE_URL -> {
             if (!transport.shareUrl(intent.getStringExtra(EXTRA_URL).orEmpty())) {
@@ -199,6 +202,11 @@ class HandoverForegroundService : Service() {
 
         const val ACTION_PAIR = "org.handover.android.PAIR"
         const val ACTION_REVOKE = "org.handover.android.REVOKE"
+        internal fun nearbyDesktops(): List<NearbyDesktop> = activeTransport?.nearby?.snapshot().orEmpty()
+        internal fun discoveryStatus(): String = activeTransport?.nearby?.status ?: "idle"
+        const val ACTION_SEARCH_DESKTOPS = "org.handover.android.SEARCH_DESKTOPS"
+        const val ACTION_SELECT_DESKTOP = "org.handover.android.SELECT_DESKTOP"
+        const val ACTION_CONNECT_QR = "org.handover.android.CONNECT_QR"
         const val ACTION_CONNECT = "org.handover.android.CONNECT"
         const val EXTRA_CODE = "code"
         const val EXTRA_ADDRESS = "address"

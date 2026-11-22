@@ -27,6 +27,10 @@ pub(crate) struct StateStore {
 impl StateStore {
     pub(crate) fn apply(&mut self, event: StateEvent) -> ApplyOutcome {
         match event {
+            StateEvent::PairingChanged => ApplyOutcome {
+                changed: true,
+                changes: Vec::new(),
+            },
             StateEvent::AudioStream(status) => ApplyOutcome {
                 changed: true,
                 changes: vec![StateChange::AudioStream(status)],

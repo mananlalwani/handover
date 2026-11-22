@@ -288,6 +288,12 @@ fn pairing_succeeds_over_real_tls() {
     let derived = exchange_openings(&harness, &mut peer, &client);
     let code = wait_pending_code(&harness, &client.fingerprint);
     assert_eq!(code, derived);
+    assert!(matches!(
+        harness.events.recv_timeout(Duration::from_secs(5)).unwrap(),
+        StateEvent::PairingChanged
+    ));
+    // Opening the ceremony never grants trust by itself.
+    assert!(harness.backend.peers().is_empty());
 
     harness.backend.approve(&client.fingerprint, &code).unwrap();
     send(

@@ -709,6 +709,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCAL_NETWORK_REQUEST && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startHandoverConnection()
         if (requestCode == CALL_PERMISSIONS_REQUEST) {
             refreshStatus()
             HandoverForegroundService.refreshCallsIfRunning()
@@ -736,10 +737,8 @@ class MainActivity : android.app.Activity() {
             ) { handleBackNavigation() }
         }
         if (savedInstanceState == null) handleShareIntent(intent)
-        HandoverForegroundService.startIfPaired(this)
-        if (android.os.Build.VERSION.SDK_INT >= 37 &&
-            checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), LOCAL_NETWORK_REQUEST)
+        if (android.os.Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED) {
+            HandoverForegroundService.startIfPaired(this)
         }
         status = TextView(this).apply {
             textSize = 14f
@@ -940,8 +939,12 @@ class MainActivity : android.app.Activity() {
             panel(sectionTitle("Pairing details"), connectionDetails, revoke),
         )
         homeConnect.setOnClickListener {
-            showPage(connectionPage)
-            if (connectionState != "connected") startHandoverConnection()
+            if (NativeTransport.trustedPeerFingerprint(this) == null) {
+                startActivity(Intent(this, PairingActivity::class.java))
+            } else {
+                showPage(connectionPage)
+                if (connectionState != "connected") startHandoverConnection()
+            }
         }
         val permissionDetails = panel(sectionTitle("Current access"), capabilitiesStatus).apply {
             visibility = View.GONE

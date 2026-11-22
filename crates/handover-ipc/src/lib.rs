@@ -133,6 +133,8 @@ pub enum Method {
     NativePeers,
     #[serde(rename = "native.pending")]
     NativePending,
+    #[serde(rename = "native.pairing_info")]
+    NativePairingInfo,
     #[serde(rename = "native.pair")]
     NativePair { id: String, code: String },
     #[serde(rename = "native.unpair")]
@@ -559,6 +561,7 @@ impl ServerMessage {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerPayload {
+    PairingChanged,
     RemoteDesktopSession {
         session: handover_core::RemoteDesktopSession,
     },
@@ -617,6 +620,9 @@ pub enum ServerPayload {
     },
     NativePending {
         pending: Vec<NativePendingPeer>,
+    },
+    NativePairingInfo {
+        info: Option<NativePairingInfo>,
     },
     NativeAccepted,
     Filesystem {
@@ -928,6 +934,13 @@ pub struct NativePeer {
     pub id: String,
     pub name: String,
     pub fingerprint: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NativePairingInfo {
+    pub fingerprint: String,
+    pub endpoints: Vec<String>,
+    pub channel: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1266,6 +1279,13 @@ impl Client {
         }
     }
 
+    pub async fn native_pairing_info(&mut self) -> Result<Option<NativePairingInfo>, IpcError> {
+        self.send(Method::NativePairingInfo).await?;
+        match self.receive().await?.payload {
+            ServerPayload::NativePairingInfo { info } => Ok(info),
+            payload => Err(unexpected(payload)),
+        }
+    }
     pub async fn native_peers(&mut self) -> Result<Vec<NativePeer>, IpcError> {
         self.send(Method::NativePeers).await?;
         match self.receive().await?.payload {

@@ -643,6 +643,18 @@ where
         Method::DevicesList => ServerPayload::Devices {
             devices: snapshot(state).devices,
         },
+        Method::NativePairingInfo => ServerPayload::NativePairingInfo {
+            info: native_backend().map(|native| handover_ipc::NativePairingInfo {
+                fingerprint: native.identity().to_owned(),
+                endpoints: native.pairing_endpoints(),
+                channel: if handover_core::channel::is_dev() {
+                    "dev"
+                } else {
+                    "stable"
+                }
+                .into(),
+            }),
+        },
         Method::NativePeers => ServerPayload::NativePeers {
             peers: native_backend().map_or_else(Vec::new, |native| {
                 native

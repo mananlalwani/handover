@@ -518,6 +518,8 @@ impl NotificationCommand {
 /// A normalized device, notification, media, share, or messaging transition.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum StateEvent {
+    /// Pairing candidates changed; clients can fetch the current ceremony state.
+    PairingChanged,
     RemoteDesktopControl {
         session_id: String,
         action: RemoteDesktopAction,

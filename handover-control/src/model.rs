@@ -25,6 +25,7 @@ pub struct Model {
     pub transfers: Vec<TransferActivity>,
     pub peers: Vec<NativePeer>,
     pub pairing: Vec<NativePendingPeer>,
+    pub pairing_info: Option<handover_ipc::NativePairingInfo>,
     pub notice: String,
 }
 impl Model {

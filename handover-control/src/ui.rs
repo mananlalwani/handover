@@ -647,6 +647,11 @@ impl Window {
                     } else {
                         None
                     };
+                    let unpaired = !model.devices.values().any(|device| device.paired);
+                    drop(model);
+                    if unpaired {
+                        self.navigate(Page::Connection);
+                    }
                 }
                 self.request(Request::Pairing);
                 self.request(Request::Contacts);
@@ -672,6 +677,12 @@ impl Window {
                 model.pairing.clear();
             }
             Event::State(payload) => {
+                if matches!(
+                    *payload,
+                    ServerPayload::PairingChanged | ServerPayload::DeviceAdded { .. }
+                ) {
+                    self.request(Request::Pairing);
+                }
                 if let ServerPayload::Filesystem { result } = payload.as_ref() {
                     self.accept_folder_result(result.clone());
                     self.schedule();
@@ -761,10 +772,11 @@ impl Window {
                     _ => true,
                 };
                 match result {
-                    Ok(Reply::Pairing(peers, pairing)) => {
+                    Ok(Reply::Pairing(peers, pairing, info)) => {
                         let mut model = self.model.borrow_mut();
                         model.peers = peers;
                         model.pairing = pairing;
+                        model.pairing_info = info;
                     }
                     Ok(Reply::RenamedDevice(device)) => {
                         let id = device.id.clone();
