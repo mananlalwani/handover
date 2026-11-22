@@ -15,9 +15,53 @@ use crate::{NativeBackend, NativeCommandError, protocol::Message};
 
 pub(crate) const MAX_SDP: usize = 30 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PhoneInput {
+    Tap {
+        x: f32,
+        y: f32,
+    },
+    Swipe {
+        x: f32,
+        y: f32,
+        end_x: f32,
+        end_y: f32,
+        duration_ms: u16,
+    },
+    Back,
+    Home,
+    Recents,
+}
+impl PhoneInput {
+    fn valid(&self) -> bool {
+        let coordinate = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
+        match *self {
+            Self::Tap { x, y } => coordinate(x) && coordinate(y),
+            Self::Swipe {
+                x,
+                y,
+                end_x,
+                end_y,
+                duration_ms,
+            } => {
+                coordinate(x)
+                    && coordinate(y)
+                    && coordinate(end_x)
+                    && coordinate(end_y)
+                    && (50..=1000).contains(&duration_ms)
+            }
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RemoteDesktopSignal {
+    Input {
+        command: PhoneInput,
+    },
     Permission {
         input: bool,
         screen: bool,
@@ -39,6 +83,7 @@ pub enum RemoteDesktopSignal {
 impl fmt::Debug for RemoteDesktopSignal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
+            Self::Input { .. } => "Input",
             Self::Permission { .. } => "Permission",
             Self::Offer { .. } => "Offer(<redacted>)",
             Self::Answer { .. } => "Answer(<redacted>)",
@@ -88,6 +133,13 @@ impl Entry {
             return false;
         }
         match signal {
+            RemoteDesktopSignal::Input { command } => {
+                outbound
+                    && self.session.target == RemoteDesktopTarget::Phone
+                    && self.session.phase == RemoteDesktopPhase::Connected
+                    && self.session.input_allowed
+                    && command.valid()
+            }
             RemoteDesktopSignal::Permission { input, screen } => {
                 // Only the controlled device can grant its own permission.
                 if outbound != (self.session.target == RemoteDesktopTarget::Computer) {
@@ -412,6 +464,37 @@ mod tests {
             started: Instant::now(),
             offer: false,
             answer: false,
+        }
+    }
+    #[test]
+    fn phone_input_needs_connected_permission_and_valid_coordinates() {
+        for allowed in [false, true] {
+            let mut entry = entry(RemoteDesktopTarget::Phone);
+            let command = RemoteDesktopSignal::Input {
+                command: PhoneInput::Tap { x: 0.5, y: 0.5 },
+            };
+            assert!(!entry.signal(&command, true));
+            assert!(entry.signal(
+                &RemoteDesktopSignal::Permission {
+                    input: allowed,
+                    screen: true
+                },
+                false
+            ));
+            assert!(!entry.signal(&command, true));
+            assert!(entry.session.connected());
+            assert_eq!(entry.signal(&command, true), allowed);
+            assert!(!entry.signal(&command, false));
+            for x in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+                assert!(!entry.signal(
+                    &RemoteDesktopSignal::Input {
+                        command: PhoneInput::Tap { x, y: 0.5 }
+                    },
+                    true
+                ));
+            }
+            entry.close(None);
+            assert!(!entry.signal(&command, true));
         }
     }
     #[test]

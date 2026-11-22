@@ -1,10 +1,18 @@
 mod connection;
 mod model;
+mod phone_viewer;
 mod remote_consent;
 mod ui;
 use adw::prelude::*;
 fn main() -> gtk::glib::ExitCode {
     let arguments: Vec<_> = std::env::args().collect();
+    if arguments.get(1).is_some_and(|arg| arg == "--phone-viewer") {
+        return if arguments.len() == 3 && matches!(arguments[2].as_str(), "view" | "control") {
+            phone_viewer::run(arguments[2] == "control")
+        } else {
+            gtk::glib::ExitCode::FAILURE
+        };
+    }
     if arguments
         .get(1)
         .is_some_and(|arg| arg == "--remote-consent" || arg == "--remote-session")

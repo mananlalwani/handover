@@ -250,6 +250,9 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                 return@post
             }
             when (signal.optString("kind")) {
+                "input" -> signal.optJSONObject("command")?.let { command ->
+                    RemotePhoneInput.receive(id, command.toString().toByteArray(Charsets.UTF_8))
+                }
                 "answer" -> RemoteDesktopCapture.receiveAnswer(id, signal.optString("sdp"))
                 "stop" -> RemoteDesktopCapture.cancel(id)
                 "mode" -> {
