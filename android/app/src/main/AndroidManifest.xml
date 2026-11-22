@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <permission
-        android:name="org.handover.android.permission.TEST_CONTROL"
+        android:name="${applicationId}.permission.TEST_CONTROL"
         android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -40,7 +40,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/backup_rules"
         android:fullBackupContent="@xml/backup_rules_legacy"
-        android:label="Handover"
+        android:label="@string/app_name"
         android:icon="@drawable/ic_handover"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
@@ -66,13 +66,13 @@
         <receiver android:name=".RemoteDesktopDeclineReceiver" android:exported="false" />
         <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" />
         <activity android:name=".RemoteDesktopConsentActivity" android:exported="false" />
-        <service android:name=".RemoteKeyboard" android:label="Handover remote keyboard"
+        <service android:name=".RemoteKeyboard" android:label="@string/remote_keyboard_label"
             android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/remote_keyboard" />
         </service>
         <service android:name=".RemotePhoneInputService" android:exported="true"
-            android:label="Handover remote control" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:label="@string/remote_phone_input_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/remote_phone_input" />
         </service>
@@ -123,7 +123,7 @@
         <receiver
             android:name=".TestNotificationReceiver"
             android:exported="true"
-            android:permission="org.handover.android.permission.TEST_CONTROL">
+            android:permission="${applicationId}.permission.TEST_CONTROL">
             <intent-filter>
                 <action android:name="org.handover.android.TEST_REPLY" />
                 <action android:name="org.handover.android.TEST_POST" />
@@ -154,7 +154,7 @@
             android:name=".HandoverDeviceAdminReceiver"
             android:description="@string/device_admin_description"
             android:exported="true"
-            android:label="Handover"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
                 android:name="android.app.device_admin"

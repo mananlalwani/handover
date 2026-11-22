@@ -18,7 +18,10 @@ use adw::prelude::*;
 
 fn main() -> gtk::glib::ExitCode {
     let application = adw::Application::builder()
-        .application_id("org.handover.Messages")
+        .application_id(handover_core::channel::application_id(
+            "org.handover.Messages",
+            "org.handover.Messages.Dev",
+        ))
         .flags(gtk::gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     application.add_main_option(

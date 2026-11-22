@@ -63,6 +63,23 @@ systemctl --user enable --now handoverd.service
 If you previously used `make install-user`, follow the
 [Arch installation guide](packaging/arch/README.md) to switch installations.
 
+### Development builds
+
+Use `./scripts/handover-dev deploy` with one USB-connected or wirelessly paired
+ADB device. It builds and installs **Handover Dev** beside Stable, preserving
+both apps' data. With multiple devices, add `--serial DEVICE`.
+
+`handover-dev build` prepares a new build without needing the phone connected.
+Open the **Handover Dev** desktop launcher to switch to its isolated backend.
+In the phone's Dev app, use **Updates → Get latest Dev build from laptop**, then
+confirm installation. This uses the paired connection and verifies the APK's
+package, version, and signing certificate. It needs no release, tag, or ADB
+connection after initial setup.
+
+Run `handover-dev stable` to restore the Stable desktop services. Dev keeps its
+own discovery service, port, socket, state, and signing key. Keep
+`~/.config/handover/dev/android.keystore` across builds so Dev can update in place.
+
 ### Android and pairing
 
 Install the signed Android APK from [Releases](https://github.com/mananlalwani/handover/releases),

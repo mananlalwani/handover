@@ -339,6 +339,7 @@ impl NativeBackend {
             },
         );
         let mut last_received = Instant::now();
+        let mut last_dev_update = None::<Instant>;
         let mut last_ping = Instant::now();
         let session_started = Instant::now();
         let mut snapshot_retry_sent = false;
@@ -1552,6 +1553,33 @@ impl NativeBackend {
                         request_id,
                         change,
                     });
+                }
+                Ok(Message::DevUpdateRequest {
+                    protocol: WIRE_VERSION,
+                    request_id,
+                    installed_version,
+                }) => {
+                    last_received = Instant::now();
+                    if handover_core::channel::is_dev() && valid_transfer_id(&request_id) {
+                        if last_dev_update
+                            .is_some_and(|last| last.elapsed() < Duration::from_secs(5))
+                        {
+                            let _ = self.queue_simple(
+                                &id,
+                                Message::DevUpdateResult {
+                                    protocol: WIRE_VERSION,
+                                    request_id,
+                                    status: "busy".into(),
+                                    version_code: 0,
+                                    commit: String::new(),
+                                    built_at: String::new(),
+                                },
+                            );
+                        } else {
+                            last_dev_update = Some(Instant::now());
+                            self.dev_update(&id, request_id, installed_version);
+                        }
+                    }
                 }
                 Ok(Message::RemoteDesktopRequest {
                     protocol: WIRE_VERSION,

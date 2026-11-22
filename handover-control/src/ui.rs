@@ -151,7 +151,10 @@ impl Window {
         }
         let window = gtk::ApplicationWindow::builder()
             .application(application)
-            .title("Handover")
+            .title(handover_core::channel::application_id(
+                "Handover",
+                "Handover Dev",
+            ))
             .default_width(1120)
             .default_height(780)
             .build();
@@ -193,7 +196,10 @@ impl Window {
         let rail = gtk::Box::new(gtk::Orientation::Vertical, 4);
         rail.set_width_request(204);
         rail.add_css_class("navigation-rail");
-        let brand = text("Handover", "brand");
+        let brand = text(
+            handover_core::channel::application_id("Handover", "Handover Dev"),
+            "brand",
+        );
         let brand_handle = gtk::WindowHandle::new();
         brand_handle.set_child(Some(&brand));
         rail.append(&brand_handle);

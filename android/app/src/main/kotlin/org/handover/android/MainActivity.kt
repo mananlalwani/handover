@@ -199,10 +199,11 @@ class MainActivity : android.app.Activity() {
         }
         val installed = packageManager.getPackageInfo(packageName, 0)
         val pending = AppUpdater.pending(this)
+        val build = if (BuildConfig.BUILD_TYPE == "dev") "\nBuilt: ${BuildConfig.BUILD_TIME}" else ""
         updateStatus.text = if (pending == null) {
-            "Installed: ${installed.versionName}\nNo verified update ready\n$githubUpdateStatus"
+            "Installed: ${installed.versionName}$build\nNo verified update ready\n$githubUpdateStatus"
         } else {
-            "Installed: ${installed.versionName}\nReady to install: ${pending.versionName.ifEmpty { pending.versionCode.toString() }}\n$githubUpdateStatus"
+            "Installed: ${installed.versionName}$build\nReady to install: ${pending.versionName.ifEmpty { pending.versionCode.toString() }}\n$githubUpdateStatus"
         }
         if (::homeConnect.isInitialized) {
             val reconnect = AppUpdater.reconnectNeeded(this)
@@ -481,6 +482,12 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun checkGitHubUpdates(button: Button) {
+        if (BuildConfig.BUILD_TYPE == "dev") {
+            githubUpdateStatus = if (HandoverForegroundService.requestDevUpdate()) HandoverForegroundService.devUpdateNotice()
+                else "Connect Handover Dev to the laptop before checking for builds, or wait for the current request."
+            refreshStatus()
+            return
+        }
         button.isEnabled = false
         githubUpdateStatus = "Checking GitHub..."
         refreshStatus()
@@ -527,6 +534,11 @@ class MainActivity : android.app.Activity() {
                 return
             }
             if (intent.action == NativeTransport.ACTION_TRANSFER_RESULT) {
+                refreshStatus()
+                return
+            }
+            if (intent.action == NativeTransport.ACTION_DEV_UPDATE) {
+                githubUpdateStatus = HandoverForegroundService.devUpdateNotice()
                 refreshStatus()
                 return
             }
@@ -664,6 +676,7 @@ class MainActivity : android.app.Activity() {
             addAction(NativeTransport.ACTION_SHARE_RECEIVED)
             addAction(NativeTransport.ACTION_TRANSFER_RESULT)
             addAction(NativeTransport.ACTION_AUDIO_STATUS)
+            addAction(NativeTransport.ACTION_DEV_UPDATE)
             addAction(NativeTransport.ACTION_AUDIO_CONTROLS)
             addAction(HandoverForegroundService.ACTION_SHARE_QUEUE_FAILED)
             addAction(NativeTransport.ACTION_REMOTE_RESULT)
@@ -1027,11 +1040,12 @@ class MainActivity : android.app.Activity() {
             setOnClickListener { scanForUpdates() }
         })
         val checkGitHub = secondary(Button(this).apply {
-            text = "Check GitHub releases"
+            text = if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases"
             setOnClickListener { checkGitHubUpdates(this) }
         })
         val updatesPage = featurePage(
-            "Updates", "Download a signed GitHub release or install an APK received from your desktop.",
+            "Updates", if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
+                else "Download a signed GitHub release or install an APK received from your desktop.",
             panel(sectionTitle("App version"), updateStatus, checkGitHub, scanUpdates, installUpdate),
             panel(sectionTitle("Security"), TextView(this).apply {
                 text = "Only a newer Handover APK signed by the same certificate is accepted. Android always asks before installing it."
@@ -1164,7 +1178,7 @@ class MainActivity : android.app.Activity() {
         val home = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
-                text = "Handover"
+                text = getString(R.string.app_name)
                 textSize = 34f
                 setTextColor(Color.rgb(24, 30, 44))
                 setTypeface(typeface, Typeface.BOLD)

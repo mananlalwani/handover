@@ -7,7 +7,10 @@ use tokio::sync::watch;
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
     let connection = zbus::connection::Builder::session()?
-        .name("org.handover.Desktop1")?
+        .name(handover_core::channel::application_id(
+            "org.handover.Desktop1",
+            "org.handover.Desktop1Dev",
+        ))?
         .build()
         .await?;
     let (shutdown, receiver) = watch::channel(false);

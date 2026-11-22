@@ -1,3 +1,5 @@
 <resources>
+    <string name="remote_phone_input_label">Handover remote control</string>
+    <string name="remote_keyboard_label">Handover remote keyboard</string>
     <string name="remote_phone_input_description">Allow a paired computer to tap, swipe, and use Back, Home, and Recents during a screen-sharing session you approve. Handover does not read accessibility window contents. Stop screen sharing to revoke control.</string>
 </resources>

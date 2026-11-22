@@ -50,7 +50,7 @@ class RemoteKeyboard : InputMethodService() {
     override fun onFinishInput() { if (active === this) active = null; super.onFinishInput() }
     override fun onDestroy() { if (active === this) active = null; super.onDestroy() }
     override fun onCreateInputView(): View = Button(this).apply {
-        text = "Handover remote keyboard · Switch keyboard"
+        text = getString(R.string.remote_keyboard_label) + " · Switch keyboard"
         setOnClickListener { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
     }
 }

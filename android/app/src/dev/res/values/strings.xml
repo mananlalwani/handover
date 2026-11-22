@@ -1,0 +1,5 @@
+<resources>
+    <string name="send_to_pc">Send to PC (Dev)</string>
+    <string name="remote_phone_input_label">Handover Dev remote control</string>
+    <string name="remote_keyboard_label">Handover Dev remote keyboard</string>
+</resources>

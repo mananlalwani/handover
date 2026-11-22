@@ -2919,3 +2919,46 @@ fn remote_input_requires_a_locally_approved_live_session_even_for_legacy_peers()
         StateEvent::RemoteInput(_) | StateEvent::RemoteDesktopControl { .. }
     )));
 }
+
+#[test]
+fn stable_peer_cannot_pull_a_development_build() {
+    assert!(!handover_core::channel::is_dev());
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    send(
+        &mut peer,
+        serde_json::json!({"type":"dev_update_request","protocol":1,
+        "request_id":"0123456789abcdef0123456789abcdef","installed_version":1}),
+    );
+    send(&mut peer, serde_json::json!({"type":"ping","protocol":1}));
+    assert_eq!(recv(&mut peer)["type"], "pong");
+}
+
+#[test]
+#[ignore = "run alone with HANDOVER_CHANNEL=dev and HANDOVER_DEV_BUILD_DIR pointing at a synthetic build"]
+fn dev_peer_pulls_the_latest_immutable_build_over_paired_tls() {
+    assert!(handover_core::channel::is_dev());
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    send(
+        &mut peer,
+        serde_json::json!({"type":"dev_update_request","protocol":1,
+        "request_id":"0123456789abcdef0123456789abcdef","installed_version":1}),
+    );
+    let header = recv(&mut peer);
+    assert_eq!(header["type"], "share_file");
+    assert_eq!(header["name"], "handover-dev.apk");
+    assert_eq!(header["size"], 17);
+    let mut bytes = [0; 17];
+    peer.tls.read_exact(&mut bytes).unwrap();
+    assert_eq!(&bytes, b"synthetic dev apk");
+    let reply = recv(&mut peer);
+    assert_eq!(reply["type"], "dev_update_result");
+    assert_eq!(reply["status"], "queued");
+    assert_eq!(reply["version_code"], 123);
+    assert_eq!(reply["commit"], "abc123");
+}

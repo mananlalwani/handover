@@ -4,6 +4,7 @@ plugins {
 
 android {
     namespace = "org.handover.android"
+    testBuildType = providers.gradleProperty("handoverTestBuildType").getOrElse("debug")
     compileSdk = 37
 
     defaultConfig {
@@ -15,7 +16,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures { buildConfig = true; resValues = true }
+    defaultConfig { resValue("string", "app_name", "Handover"); buildConfigField("String", "BUILD_TIME", "\"\"") }
     signingConfigs {
+        create("handoverDev") {
+            storeFile = file(providers.environmentVariable("HANDOVER_DEV_KEYSTORE").getOrElse("${System.getProperty("user.home")}/.config/handover/dev/android.keystore"))
+            storePassword = "android"
+            keyAlias = "handover-dev"
+            keyPassword = "android"
+        }
         val path = providers.environmentVariable("HANDOVER_ANDROID_SIGNING_FILE").orNull
         if (!path.isNullOrBlank()) {
             create("handoverRelease") {
@@ -28,6 +37,15 @@ android {
     }
 
     buildTypes {
+        create("dev") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = ".dev." + providers.environmentVariable("HANDOVER_DEV_COMMIT").getOrElse("local")
+            signingConfig = signingConfigs.getByName("handoverDev")
+            resValue("string", "app_name", "Handover Dev")
+            buildConfigField("String", "BUILD_TIME", "\"" + providers.environmentVariable("HANDOVER_DEV_BUILT_AT").getOrElse("local") + "\"")
+            matchingFallbacks += listOf("debug")
+        }
         release {
             signingConfig = signingConfigs.findByName("handoverRelease")
             isMinifyEnabled = false
@@ -35,6 +53,10 @@ android {
         }
     }
 
+    sourceSets.getByName("dev") {
+        kotlin.directories.add("src/debug/kotlin")
+        manifest.srcFile("src/debug/AndroidManifest.xml")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -50,4 +72,12 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.5.0")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test:runner:1.5.2")
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("dev")) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(providers.environmentVariable("HANDOVER_DEV_VERSION_CODE").map { it.toInt() }.orElse(1))
+        }
+    }
 }

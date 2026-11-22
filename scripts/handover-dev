@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Build and run an isolated Handover Dev installation."""
+import fcntl
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import tempfile
+import re
+
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home()/'.config'))/'handover/dev'
+DATA = Path(os.environ.get('XDG_DATA_HOME', Path.home()/'.local/share'))/'handover-dev'
+BINARIES = ('handoverd', 'handoverctl', 'handover-control', 'handover-desktop', 'handover-messages', 'handover-google-messages-helper', 'handover-google-messages-auth-probe')
+
+def run(args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, **kwargs)
+
+def workspace():
+    source = Path(__file__).resolve().parent.parent
+    if (source/'Cargo.toml').is_file(): return source
+    return Path((CONFIG/'workspace').read_text().strip())
+
+def environment():
+    env = dict(os.environ, HANDOVER_CHANNEL='dev')
+    for name, default in [('STATE', '.local/state'), ('CONFIG', '.config'), ('DATA', '.local/share'), ('CACHE', '.cache')]:
+        env[f'XDG_{name}_HOME'] = str(Path(os.environ.get(f'XDG_{name}_HOME', Path.home()/default))/'handover-dev/profile')
+    env['PATH'] = str(DATA/'current/bin') + os.pathsep + env.get('PATH', '')
+    env['HANDOVER_DEV_BUILD_DIR'] = str(DATA/'current')
+    env['HANDOVER_GMESSAGES_HELPER'] = str(DATA/'current/bin/handover-google-messages-helper')
+    return env
+
+def prepare():
+    CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
+    key = Path(os.environ.get('HANDOVER_DEV_KEYSTORE', CONFIG/'android.keystore'))
+    if not key.exists():
+        key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        run(['keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','handover-dev',
+             '-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Handover Dev','-noprompt'], stdout=subprocess.DEVNULL)
+        key.chmod(0o600)
+    return key
+
+def build():
+    root = workspace()
+    key = prepare()
+    with (CONFIG/'build.lock').open('a') as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise RuntimeError('Another Dev build is already running')
+        build_locked(root, key)
+
+def build_locked(root, key):
+    previous = int((CONFIG/'version-code').read_text()) if (CONFIG/'version-code').exists() else 0
+    code = max(previous + 1, int(time.time()) - 1577836800)
+    (CONFIG/'version-code').write_text(str(code))
+    commit = subprocess.check_output(['git','rev-parse','--short=12','HEAD'], cwd=root, text=True).strip()
+    if subprocess.check_output(['git','status','--porcelain'],cwd=root): commit += '-dirty'
+    built_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    env = dict(os.environ, HANDOVER_DEV_BUILT_AT=built_at, HANDOVER_DEV_KEYSTORE=str(key), HANDOVER_DEV_VERSION_CODE=str(code), HANDOVER_DEV_COMMIT=commit)
+    run([root/'android/gradlew','-p',root/'android','assembleDev'], env=env)
+    # Snapshot the APK before the slower desktop build. Other Gradle invocations
+    # may rebuild the same output path with different variant properties.
+    apk = tempfile.NamedTemporaryFile(prefix='handover-dev-', suffix='.apk')
+    shutil.copy2(root/'android/app/build/outputs/apk/dev/app-dev.apk', apk.name)
+    sdk = Path(os.environ.get('ANDROID_SDK_ROOT', os.environ.get('ANDROID_HOME', Path.home()/'Android/Sdk')))
+    properties = root/'android/local.properties'
+    if properties.exists() and 'ANDROID_SDK_ROOT' not in os.environ and 'ANDROID_HOME' not in os.environ:
+        for line in properties.read_text().splitlines():
+            if line.startswith('sdk.dir='): sdk = Path(line.removeprefix('sdk.dir='))
+    tools = list((sdk/'build-tools').glob('*/aapt2'))
+    if not tools: raise RuntimeError('Android SDK aapt2 is required to verify the Dev build')
+    tool = sorted(tools, key=lambda path: path.parent.name)[-1]
+    manifest = subprocess.check_output([tool,'dump','badging',apk.name],text=True)
+    identity = re.search(r"package: name='([^']+)' versionCode='([0-9]+)'", manifest)
+    if identity is None or identity.group(1) != 'org.handover.android.dev' or int(identity.group(2)) != code:
+        raise RuntimeError('Dev APK identity/version changed during the build. Retry after other Gradle tasks finish.')
+    run(['cargo','build','--locked','-p','handoverd','-p','handoverctl','-p','handover-control','-p','handover-desktop','-p','handover-messages','-p','handover-google-messages'],cwd=root)
+    destination = DATA/'builds'/f'{code}-{commit}'
+    destination.mkdir(parents=True)
+    (destination/'bin').mkdir()
+    for name in BINARIES:
+        binary = destination/'bin'/name
+        shutil.copy2(root/'target/debug'/name, binary)
+        if shutil.which('strip'): run(['strip','--strip-debug',binary])
+    shutil.copy2(apk.name, destination/'handover-dev.apk')
+    apk.close()
+    (destination/'build.json').write_text(json.dumps({'version_code':code,'commit':commit,'built_at':built_at})+'\n')
+    DATA.mkdir(parents=True, exist_ok=True)
+    temporary = DATA/f'.current-{os.getpid()}'
+    temporary.symlink_to(destination)
+    temporary.replace(DATA/'current')
+    install()
+    if subprocess.run(['systemctl','--user','is-active','--quiet','handoverd-dev.service']).returncode == 0:
+        start()
+        run(['systemctl','--user','try-restart','handover-control-dev.service'])
+    snapshots = sorted((path for path in (DATA/'builds').iterdir() if path.is_dir() and not path.is_symlink() and re.fullmatch(r'[0-9]+-[a-z0-9-]+',path.name)), key=lambda path: int(path.name.split('-')[0]), reverse=True)
+    for obsolete in snapshots[5:]: shutil.rmtree(obsolete)
+    print(f'Dev build ready: {destination}')
+
+def install():
+    root = workspace()
+    CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (CONFIG/'workspace').write_text(str(root)+'\n')
+    binary = Path.home()/'.local/bin/handover-dev'
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    if Path(__file__).resolve() != binary: shutil.copy2(__file__,binary)
+    binary.chmod(0o755)
+    units = Path(os.environ.get('XDG_DATA_HOME',Path.home()/'.local/share'))/'systemd/user'
+    units.mkdir(parents=True,exist_ok=True)
+    roots = []
+    for name, default in [('STATE', '.local/state'), ('CONFIG', '.config'), ('DATA', '.local/share'), ('CACHE', '.cache')]:
+        value = str(Path(os.environ.get(f'XDG_{name}_HOME', Path.home()/default)))
+        roots.append('Environment=' + json.dumps(f'XDG_{name}_HOME={value}'))
+    environment_lines = '\n'.join(roots)
+    for name in ('handoverd','handover-desktop','handover-control'):
+        (units/f'{name}-dev.service').write_text(f'[Unit]\nDescription=Handover Dev {name}\n\n[Service]\n{environment_lines}\nExecStart="{binary}" run {name}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n')
+    apps = units.parent/'applications';apps.mkdir(parents=True,exist_ok=True)
+    (apps/'handover-dev.desktop').write_text(f'[Desktop Entry]\nType=Application\nName=Handover Dev\nExec="{binary}" open\nIcon=applications-development\nTerminal=false\nCategories=Utility;\n')
+    run(['systemctl','--user','daemon-reload'])
+
+def start():
+    if not (DATA/'current/bin/handoverd').is_file(): raise RuntimeError('Build Dev first: handover-dev build')
+    previous = [unit for unit in ('handoverd.service','handover-desktop.service')
+        if subprocess.run(['systemctl','--user','is-active','--quiet',unit]).returncode == 0]
+    if previous:
+        (CONFIG/'previous-services.json').write_text(json.dumps(previous))
+        run(['systemctl','--user','stop',*previous])
+    try:
+        run(['systemctl','--user','restart','handoverd-dev.service','handover-desktop-dev.service'])
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            result = subprocess.run([DATA/'current/bin/handoverctl','devices'],env=environment(),
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=2)
+            if result.returncode == 0: return
+            time.sleep(.2)
+        raise RuntimeError('Dev daemon did not become ready')
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        subprocess.run(['systemctl','--user','stop','handover-control-dev.service','handover-desktop-dev.service','handoverd-dev.service'])
+        if previous: run(['systemctl','--user','start',*previous])
+        raise
+
+def stable():
+    run(['systemctl','--user','stop','handover-control-dev.service','handover-desktop-dev.service','handoverd-dev.service'])
+    snapshot = CONFIG/'previous-services.json'
+    previous = json.loads(snapshot.read_text()) if snapshot.exists() else ['handoverd.service','handover-desktop.service']
+    allowed = {'handoverd.service','handover-desktop.service'}
+    if any(unit not in allowed for unit in previous): raise RuntimeError('Invalid saved service state')
+    if previous: run(['systemctl','--user','start',*previous])
+
+def deploy(serial):
+    devices = subprocess.check_output(['adb','devices'],text=True).splitlines()[1:]
+    ready = [line.split()[0] for line in devices if len(line.split()) == 2 and line.split()[1] == 'device']
+    if serial is None:
+        if len(ready) != 1: raise RuntimeError('Choose one connected phone with --serial. Pair wireless debugging or connect USB first.')
+        serial = ready[0]
+    if serial not in ready: raise RuntimeError('Selected phone is not connected to adb.')
+    build()
+    run(['adb','-s',serial,'install','-r',DATA/'current/handover-dev.apk'])
+    start()
+    run(['adb','-s',serial,'shell','am','start','-n','org.handover.android.dev/org.handover.android.MainActivity'])
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command',choices=['prepare','build','install','deploy','start','stop','stable','open','run','status'])
+    parser.add_argument('--serial')
+    parser.add_argument('binary',nargs='?')
+    args, extra = parser.parse_known_args()
+    if args.command != 'run' and (args.binary is not None or extra): parser.error('Unexpected arguments')
+    if args.serial is not None and args.command != 'deploy': parser.error('--serial is only valid for deploy')
+    if args.command == 'prepare': prepare()
+    elif args.command == 'build': build()
+    elif args.command == 'install': install()
+    elif args.command == 'deploy': deploy(args.serial)
+    elif args.command == 'start': start()
+    elif args.command == 'stop': run(['systemctl','--user','stop','handover-control-dev.service','handover-desktop-dev.service','handoverd-dev.service'])
+    elif args.command == 'stable': stable()
+    elif args.command == 'status': run([DATA/'current/bin/handoverctl','devices'],env=environment())
+    elif args.command == 'open':
+        start()
+        graphics = [name for name in ('DISPLAY','WAYLAND_DISPLAY','XDG_CURRENT_DESKTOP') if name in os.environ]
+        if graphics: run(['systemctl','--user','import-environment',*graphics])
+        run(['systemctl','--user','start','handover-control-dev.service'])
+    elif args.command == 'run':
+        if args.binary not in BINARIES: raise RuntimeError('Unknown Dev binary')
+        os.execve(DATA/'current/bin'/args.binary,[args.binary,*extra],environment())
+
+if __name__ == '__main__':
+    try: main()
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        print(f'Handover Dev: {error}',file=sys.stderr);sys.exit(1)

@@ -314,7 +314,7 @@ internal fun NativeTransport.notifyReceived(kind: String, value: String, url: St
         }
     } else {
         val update = file?.let { AppUpdater.inspectAndRemember(context, it) }
-        builder.setContentTitle(if (update != null) "Handover update ready" else "File received from $source")
+        builder.setContentTitle(if (update != null) "${context.getString(R.string.app_name)} update ready" else "File received from $source")
             .setContentText(if (update != null) "Version ${update.versionName.ifEmpty { update.versionCode.toString() }} · tap to install" else value)
         if (file != null) {
             val intent = if (update != null) AppUpdater.installIntent(context, update) else {
