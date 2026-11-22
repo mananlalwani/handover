@@ -80,6 +80,31 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var lastAudioRequestId: String? = null
     @Volatile internal var audioRequestNotice = ""
     @Volatile internal var remoteDesktopHostSupported = false
+    @Volatile internal var devUpdateRequestId: String? = null
+    @Volatile internal var devUpdateNotice = ""
+    internal fun requestDevUpdate(): Boolean {
+        if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || devUpdateRequestId != null) return false
+        val expected = socket ?: return false
+        @Suppress("DEPRECATION")
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        devUpdateRequestId = id
+        devUpdateNotice = "Requesting the latest Dev build from your laptop…"
+        val queued = enqueue {
+            if (socket === expected && serverFingerprint != null && !expected.isClosed) writeNow(JSONObject()
+                .put("type", "dev_update_request").put("protocol", 1).put("request_id", id).put("installed_version", code))
+        }
+        if (!queued) { devUpdateRequestId = null; return false }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (devUpdateRequestId == id) {
+                devUpdateRequestId = null
+                devUpdateNotice = "No Dev build response. Check the laptop connection."
+                broadcast(ACTION_DEV_UPDATE, JSONObject())
+            }
+        }, 30_000)
+        return true
+    }
     internal val remoteDesktop = RemoteDesktopTransport(this, context)
     internal val laptopAudio = LaptopAudioReceiver(this)
     internal val realtimeAudio = LaptopRealtimeAudio(context,
@@ -524,6 +549,7 @@ class NativeTransport(internal val context: Context) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
                 // Discovery remains active; retry the resolved endpoint after a bounded delay.
             } finally {
+                devUpdateRequestId = null
                 remoteDesktop.close()
                 RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
                 fileTransfers.closeSession(socket)
@@ -763,6 +789,7 @@ class NativeTransport(internal val context: Context) {
             failure?.let { put("failure", it) }
         }
 
+        const val ACTION_DEV_UPDATE = "org.handover.android.DEV_UPDATE"
         const val ACTION_PAIR_REQUEST = "org.handover.android.PAIR_REQUEST"
         const val ACTION_PAIRED = "org.handover.android.PAIRED"
         const val ACTION_REVOKED = "org.handover.android.REVOKED"
@@ -770,7 +797,7 @@ class NativeTransport(internal val context: Context) {
         const val ACTION_AUDIO_CONTROLS = "org.handover.android.AUDIO_CONTROLS"
         const val ACTION_CONNECTION_STATE = "org.handover.android.CONNECTION_STATE"
         const val EXTRA_JSON = "json"
-        private const val SERVICE_TYPE = "_handover._tcp"
+        private val SERVICE_TYPE = if (BuildConfig.BUILD_TYPE == "dev") "_handover-dev._tcp" else "_handover._tcp"
         internal const val TAG = "HandoverNative"
         internal const val PIN_KEY = "server_cert_sha256"
         internal const val PENDING_CODE_KEY = "pending_pair_code"

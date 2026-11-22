@@ -24,7 +24,10 @@ fn main() -> gtk::glib::ExitCode {
         };
     }
     let application = adw::Application::builder()
-        .application_id("org.handover.Control")
+        .application_id(handover_core::channel::application_id(
+            "org.handover.Control",
+            "org.handover.Control.Dev",
+        ))
         .build();
     let controller = std::rc::Rc::new(std::cell::RefCell::new(None::<std::rc::Rc<ui::Window>>));
     application.connect_activate(move |app| {

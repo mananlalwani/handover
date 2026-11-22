@@ -17,7 +17,11 @@ pub(crate) fn advertise(port: u16, id: &str) -> Result<ServiceDaemon, NativeErro
 pub(crate) fn discovery_service(port: u16, id: &str) -> Result<ServiceInfo, NativeError> {
     let name = format!("Handover-{}", &id[..12]);
     Ok(ServiceInfo::new(
-        "_handover._tcp.local.",
+        if handover_core::channel::is_dev() {
+            "_handover-dev._tcp.local."
+        } else {
+            "_handover._tcp.local."
+        },
         &name,
         &format!("{}.local.", name.to_lowercase()),
         "",

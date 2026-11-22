@@ -27,7 +27,7 @@ class UpdateInstalledReceiver : BroadcastReceiver() {
         manager.notify(NOTIFICATION_ID, android.app.Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setColor(0xffff9800.toInt())
-            .setContentTitle("Reconnect Handover")
+            .setContentTitle("Reconnect ${context.getString(R.string.app_name)}")
             .setContentText("Update installed. Tap to restore the Linux connection.")
             .setContentIntent(open)
             .setAutoCancel(true)

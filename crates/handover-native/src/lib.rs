@@ -5,6 +5,7 @@ mod audio_controls;
 mod audio_output;
 mod audio_rtc;
 mod contacts;
+mod dev_updates;
 mod discovery;
 mod downloads;
 mod downloads_v2;
@@ -1318,7 +1319,14 @@ impl NativeBackend {
     }
 
     pub fn run(self, event: Arc<dyn Fn(StateEvent) + Send + Sync>) -> Result<(), NativeError> {
-        self.run_on_port(LISTEN_PORT, event)
+        self.run_on_port(
+            if handover_core::channel::is_dev() {
+                24838
+            } else {
+                LISTEN_PORT
+            },
+            event,
+        )
     }
 
     /// Runs the advertised listener on an explicit port. Debug smoke tests use

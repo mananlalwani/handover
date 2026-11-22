@@ -39,6 +39,19 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         return
     }
     when (message.optString("type")) {
+        "dev_update_result" -> {
+            if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || message.optString("request_id") != devUpdateRequestId) return
+            devUpdateRequestId = null
+            val commit = message.optString("commit").take(64).filter { it.isLetterOrDigit() || it == '-' }
+            val built = message.optString("built_at").take(32).filter { it.isDigit() || it in "TZ:-" }
+            devUpdateNotice = when (message.optString("status")) {
+                "busy" -> "Please wait a few seconds before checking again."
+                "current" -> "Dev build is up to date · $commit · $built"
+                "queued" -> "Requested build $commit · $built. Install becomes available after APK verification."
+                else -> "No Dev build is available on the laptop. Run handover-dev build there."
+            }
+            broadcast(NativeTransport.ACTION_DEV_UPDATE, JSONObject())
+        }
         "remote_desktop_request" -> remoteDesktop.request(message)
         "remote_desktop_signal" -> remoteDesktop.signal(message)
         "audio_stream_result" -> {

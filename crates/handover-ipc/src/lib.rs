@@ -1017,7 +1017,11 @@ pub fn runtime_directory() -> Result<PathBuf, IpcError> {
     if !directory.is_absolute() {
         return Err(IpcError::RelativeRuntimeDirectory(directory));
     }
-    Ok(directory.join(SOCKET_DIRECTORY))
+    Ok(directory.join(if handover_core::channel::is_dev() {
+        "handover-dev"
+    } else {
+        SOCKET_DIRECTORY
+    }))
 }
 
 pub fn socket_path() -> Result<PathBuf, IpcError> {

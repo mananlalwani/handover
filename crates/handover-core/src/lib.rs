@@ -916,3 +916,5 @@ mod tests {
         assert!(!json.contains(r#""backend""#));
     }
 }
+
+pub mod channel;

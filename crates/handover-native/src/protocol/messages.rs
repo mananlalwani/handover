@@ -104,6 +104,19 @@ pub(crate) struct WireFileEntry {
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Message {
+    DevUpdateRequest {
+        protocol: u32,
+        request_id: String,
+        installed_version: u32,
+    },
+    DevUpdateResult {
+        protocol: u32,
+        request_id: String,
+        status: String,
+        version_code: u32,
+        commit: String,
+        built_at: String,
+    },
     RemoteDesktopRequest {
         protocol: u32,
         session_id: String,
@@ -689,7 +702,9 @@ fn is_true(value: &bool) -> bool {
 impl Message {
     pub(crate) fn version(&self) -> u32 {
         match self {
-            Self::RemoteDesktopRequest { protocol, .. }
+            Self::DevUpdateRequest { protocol, .. }
+            | Self::DevUpdateResult { protocol, .. }
+            | Self::RemoteDesktopRequest { protocol, .. }
             | Self::RemoteDesktopSignal { protocol, .. }
             | Self::AudioControlsRequest { protocol, .. }
             | Self::AudioControlsResult { protocol, .. }
