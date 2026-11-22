@@ -11,7 +11,7 @@ use rtc::rtp_transceiver::rtp_sender::{
     RTCPFeedback, RTCRtpCodec, RTCRtpCodecParameters, RtpCodecKind,
 };
 use rtc::shared::marshal::Marshal;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
@@ -66,7 +66,11 @@ impl NativeBackend {
             return Err(NativeCommandError::RemoteDesktopUnavailable);
         }
         let available = std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|directory| directory.join("gst-launch-1.0").is_file())
+            std::env::split_paths(&path).any(|directory| {
+                directory.join("gst-launch-1.0").is_file()
+                    && std::env::split_paths(&path)
+                        .any(|directory| directory.join("handover-control").is_file())
+            })
         });
         if !available {
             return Err(NativeCommandError::RemoteDesktopUnavailable);
@@ -82,6 +86,7 @@ impl NativeBackend {
         std::thread::Builder::new()
             .name("handover-screen-view".into())
             .spawn(move || {
+                let _lifetime = endpoint.closed.clone();
                 let id = endpoint.session.session_id.clone();
                 let result = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
@@ -217,13 +222,60 @@ async fn receive(
         .await?
         .ok_or("missing video track")?;
     let mut child = tokio::process::Command::new("gst-launch-1.0")
-        .args(decoder_arguments("autovideosink"))
+        .args(viewer_decoder_arguments())
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
     let mut input = child.stdin.take().ok_or("missing decoder input")?;
+    let control = backend.remote_desktop_sessions().iter().any(|session| {
+        session.session_id == id
+            && session.device_id.as_str() == format!("native:{peer}")
+            && session.input_allowed
+    });
+    let mut viewer = tokio::process::Command::new("handover-control")
+        .args(["--phone-viewer", if control { "control" } else { "view" }])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut decoded = child.stdout.take().ok_or("missing decoded video")?;
+    let mut display = viewer.stdin.take().ok_or("missing viewer input")?;
+    let mut commands = viewer.stdout.take().ok_or("missing viewer commands")?;
+    let mut workers = tokio::task::JoinSet::<Result<(), Error>>::new();
+    workers.spawn(async move {
+        tokio::io::copy(&mut decoded, &mut display).await?;
+        Ok(())
+    });
+    let backend = backend.clone();
+    let (owner, session) = (peer.to_owned(), id.to_owned());
+    workers.spawn(async move {
+        loop {
+            let mut line = Vec::new();
+            loop {
+                let byte = match commands.read_u8().await {
+                    Ok(byte) => byte,
+                    Err(_) => return Ok(()),
+                };
+                if byte == b'\n' {
+                    break;
+                }
+                if line.len() >= 1024 {
+                    return Err("oversized viewer command".into());
+                }
+                line.push(byte);
+            }
+            let command = serde_json::from_slice::<crate::remote_desktop::PhoneInput>(&line)?;
+            // The authoritative broker checks the peer, session, phase and permission again.
+            backend.send_remote_desktop_signal(
+                &owner,
+                &session,
+                RemoteDesktopSignal::Input { command },
+            )?;
+        }
+    });
     let mut keyframes = tokio::time::interval(Duration::from_secs(2));
     keyframes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let ssrc = track
@@ -235,6 +287,8 @@ async fn receive(
     let mut packet = vec![0u8; 65535];
     let result = loop {
         tokio::select! {
+            _ = viewer.wait() => break Ok(()),
+            _ = workers.join_next() => break Err("viewer pipe ended".into()),
             status = child.wait() => break match status {
                 Ok(status) if status.success() => Ok(()),
                 _ => Err("decoder ended".into()),
@@ -261,9 +315,30 @@ async fn receive(
             },
         }
     };
+    workers.abort_all();
+    let _ = viewer.kill().await;
+    let _ = viewer.wait().await;
     let _ = child.kill().await;
     let _ = child.wait().await;
     result
+}
+
+fn viewer_decoder_arguments() -> Vec<&'static str> {
+    let mut args = decoder_arguments("fdsink");
+    let caps = args
+        .iter()
+        .position(|arg| *arg == "video/x-raw,format=RGB")
+        .unwrap();
+    args.splice(
+        caps..=caps,
+        [
+            "videoscale",
+            "!",
+            "video/x-raw,format=RGB,width=360,height=640",
+        ],
+    );
+    args.push("fd=1");
+    args
 }
 
 fn decoder_arguments(sink: &str) -> Vec<&str> {
@@ -355,6 +430,37 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(status.success());
+        let mut viewer_decoder = tokio::process::Command::new("gst-launch-1.0")
+            .args(viewer_decoder_arguments())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut input = viewer_decoder.stdin.take().unwrap();
+        input
+            .write_all(&(packet.len() as u16).to_be_bytes())
+            .await
+            .unwrap();
+        input.write_all(&packet).await.unwrap();
+        input.shutdown().await.unwrap();
+        drop(input);
+        let output =
+            tokio::time::timeout(Duration::from_secs(10), viewer_decoder.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 360 * 640 * 3);
+        assert!(
+            output
+                .stdout
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .all(|pixel| pixel[0] < 30 && pixel[1] < 30 && pixel[2] > 200)
+        );
         let rgb = std::fs::read(decoded).unwrap();
         assert_eq!(rgb.len(), 128 * 96 * 3);
         assert!(
