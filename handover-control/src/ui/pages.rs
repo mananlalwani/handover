@@ -883,14 +883,22 @@ impl Window {
     pub(super) fn pairing(self: &Rc<Self>) {
         self.body.append(&text("Pair a device", "list-heading"));
         self.body.append(&text(
-            "Open Handover on your phone, then connect to this computer.",
+            if handover_core::channel::is_dev() {
+                "On your phone, open Handover Dev → Connection and start the connection. If discovery does not find this laptop, use Manual connection with its IP address and port 24838. Compare the code below with the phone, then approve on both devices."
+            } else {
+                "On your phone, open Handover → Connection and start the connection. If discovery does not find this laptop, use Manual connection with its IP address and port 24837. Compare the code below with the phone, then approve on both devices."
+            },
             "card-subtitle",
         ));
         let model = self.model.borrow();
         if model.pairing.is_empty() {
-            self.body
-                .append(&text("No pending pairing requests.", "card-subtitle"));
+            self.body.append(&text("No pending pairing requests. Start the connection on your phone, then refresh requests here.", "card-subtitle"));
         }
+        self.body.append(&self.button(
+            "Refresh pairing requests",
+            model.connected,
+            Request::Pairing,
+        ));
         for peer in &model.pairing {
             let card = card(
                 &peer.name,
