@@ -208,9 +208,9 @@ class MainActivity : android.app.Activity() {
         if (::homeConnect.isInitialized) {
             val reconnect = AppUpdater.reconnectNeeded(this)
             homeConnect.text = when {
-                reconnect -> "Reconnect after update"
                 connectionState == "connected" -> "Connection settings"
                 NativeTransport.trustedPeerFingerprint(this) == null -> "Pair desktop"
+                reconnect -> "Reconnect after update"
                 else -> "Connect to desktop"
             }
             homeConnect.backgroundTintList = android.content.res.ColorStateList.valueOf(
@@ -690,7 +690,7 @@ class MainActivity : android.app.Activity() {
         AppUpdater.scanDownloads(this)
         refreshStatus()
         NativeTransport.pendingPairingCode(this)?.let(::showPairDialog)
-        if (AppUpdater.reconnectNeeded(this) && !reconnectPromptShown) {
+        if (AppUpdater.reconnectNeeded(this) && NativeTransport.trustedPeerFingerprint(this) != null && !reconnectPromptShown) {
             reconnectPromptShown = true
             AlertDialog.Builder(this).setTitle("Reconnect Handover")
                 .setMessage("The update was installed successfully. Reconnect to your already-paired Linux desktop now?")
@@ -786,7 +786,7 @@ class MainActivity : android.app.Activity() {
             setOnClickListener { startService(Intent(this@MainActivity, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE)) }
         }
         val address = EditText(this).apply {
-            hint = "Linux address:port if discovery is blocked"
+            hint = if (BuildConfig.BUILD_TYPE == "dev") "Laptop IP:24838" else "Laptop IP:24837"
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
@@ -934,13 +934,14 @@ class MainActivity : android.app.Activity() {
         refreshPermissionButtons()
 
         val connectionPage = featurePage(
-            "Connection", "Connect this phone to your trusted Linux desktop.",
+            "Connection", "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address and port. 3. Compare the pairing code on both screens and approve on each device.",
             panel(sectionTitle("Handover service"), start),
             panel(sectionTitle("Manual connection"), address, manualConnect),
             panel(sectionTitle("Pairing details"), connectionDetails, revoke),
         )
         homeConnect.setOnClickListener {
-            if (connectionState == "connected") showPage(connectionPage) else startHandoverConnection()
+            showPage(connectionPage)
+            if (connectionState != "connected") startHandoverConnection()
         }
         val permissionDetails = panel(sectionTitle("Current access"), capabilitiesStatus).apply {
             visibility = View.GONE

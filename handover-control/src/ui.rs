@@ -230,14 +230,7 @@ impl Window {
             tab.add_css_class("nav-button");
             let label = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             label.append(&gtk::Image::from_icon_name(icon));
-            label.append(&text(
-                if page == Page::Connection {
-                    "Device settings"
-                } else {
-                    page.name()
-                },
-                "nav-label",
-            ));
+            label.append(&text(page.name(), "nav-label"));
             tab.set_child(Some(&label));
             tab.update_property(&[gtk::accessible::Property::Label(page.name())]);
             navigation.append(&tab);
