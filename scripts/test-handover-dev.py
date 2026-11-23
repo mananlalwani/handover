@@ -11,6 +11,19 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class DevWorkflowTest(unittest.TestCase):
     def load(self): return runpy.run_path(str(ROOT/'scripts/handover-dev'),run_name='handover_dev_test')
+    def test_installer_places_launcher_in_the_xdg_application_directory(self):
+        module = self.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = root/'data'
+            with patch.dict(module['install'].__globals__, {'CONFIG':root/'config','run':Mock()}), \
+                patch.dict(os.environ, {'XDG_DATA_HOME':str(data)}), patch('pathlib.Path.home',return_value=root):
+                module['install']()
+            launcher = data/'applications/handover-dev.desktop'
+            self.assertTrue(launcher.is_file(), 'App menus search the XDG applications directory')
+            self.assertIn('Name=Handover Dev', launcher.read_text())
+            self.assertTrue((data/'systemd/user/handoverd-dev.service').is_file())
+
     def test_profile_paths_and_build_feed_do_not_use_stable_state(self):
         module = self.load()
         env = module['environment']()

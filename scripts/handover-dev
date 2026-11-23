@@ -116,7 +116,7 @@ def install():
     environment_lines = '\n'.join(roots)
     for name in ('handoverd','handover-desktop','handover-control'):
         (units/f'{name}-dev.service').write_text(f'[Unit]\nDescription=Handover Dev {name}\n\n[Service]\n{environment_lines}\nExecStart="{binary}" run {name}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n')
-    apps = units.parent/'applications';apps.mkdir(parents=True,exist_ok=True)
+    apps = units.parent.parent/'applications';apps.mkdir(parents=True,exist_ok=True)
     (apps/'handover-dev.desktop').write_text(f'[Desktop Entry]\nType=Application\nName=Handover Dev\nExec="{binary}" open\nIcon=applications-development\nTerminal=false\nCategories=Utility;\n')
     run(['systemctl','--user','daemon-reload'])
 
