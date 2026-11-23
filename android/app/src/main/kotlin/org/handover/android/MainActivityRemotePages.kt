@@ -15,8 +15,10 @@ private fun MainActivity.remoteSessionPage(presentation: Boolean): View = featur
     if (presentation) "Presentation remote" else "Remote desktop",
     if (presentation) "Slides and pointer controls with an optional screen preview." else "View and control your Linux desktop from your phone.",
     panel(sectionTitle("Screen sharing"), TextView(this).apply {
-        text = "Approve each session on your computer and choose the screen to share. Keyboard and pointer control require separate approval."
-    }, secondary(Button(this).apply {
+        text = "Choose the screen and approve the session on your computer. Allow control there when you want to use the keyboard or touchpad."
+        textSize = 15f
+        setTextColor(Color.rgb(92, 99, 116))
+    }, primary(Button(this).apply {
         text = if (presentation) "Start presentation remote" else "Connect to desktop"
         setOnClickListener {
             startActivity(android.content.Intent(this@remoteSessionPage, RemoteDesktopViewerActivity::class.java)

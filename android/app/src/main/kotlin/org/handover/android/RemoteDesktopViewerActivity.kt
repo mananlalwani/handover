@@ -2,6 +2,8 @@ package org.handover.android
 
 import android.app.Activity
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
@@ -40,36 +42,58 @@ class RemoteDesktopViewerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
         }
-        content.addView(TextView(this).apply { text = "Remote desktop"; textSize = 24f })
-        status = TextView(this).apply { textSize = 16f; setPadding(0, dp(12), 0, dp(12)) }
-        content.addView(status)
-        content.addView(Button(this).apply { text = "Stop sharing"; setOnClickListener { finish() } })
-        modeButton = Button(this).apply {
-            setOnClickListener { changeMode(!presentation, if (presentation) true else false) }
+        fun section(child: View) {
+            content.addView(child, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        content.addView(modeButton)
-        previewButton = Button(this).apply { setOnClickListener { changeMode(presentation, !preview) } }
-        content.addView(previewButton)
+        content.setBackgroundColor(Color.rgb(238, 241, 247))
+        content.addView(secondary(Button(this).apply {
+            text = "‹ Handover"
+            contentDescription = "Back to Handover"
+            background = null
+            setOnClickListener { finish() }
+        }), LinearLayout.LayoutParams(-2, -2))
+        content.addView(TextView(this).apply {
+            text = if (presentation) "Presentation remote" else "Remote desktop"
+            textSize = 28f
+            setTextColor(Color.rgb(24, 30, 44))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(16))
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        })
+        status = description("")
+        modeButton = secondary(Button(this).apply {
+            setOnClickListener { changeMode(!presentation, if (presentation) true else false) }
+        })
+        previewButton = secondary(Button(this).apply { setOnClickListener { changeMode(presentation, !preview) } })
+        section(panel(sectionTitle("Session"), status, modeButton, previewButton,
+            secondary(Button(this).apply { text = "Stop sharing"; setOnClickListener { finish() } })))
         egl = EglBase.create()
         renderer = SurfaceViewRenderer(this).apply {
             init(egl!!.eglBaseContext, null)
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
             setEnableHardwareScaler(true)
         }
-        content.addView(renderer, LinearLayout.LayoutParams(-1, dp(250)))
+        renderer?.setBackgroundColor(Color.rgb(24, 30, 44))
+        content.addView(renderer, LinearLayout.LayoutParams(-1, dp(250)).apply { topMargin = dp(16) })
         slides = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(row(control("Previous") { presentation("previous") }, control("Next") { presentation("next") }))
             addView(row(control("Start slides") { presentation("start") }, control("Exit slides") { presentation("stop") }))
             addView(row(control("Fullscreen") { presentation("fullscreen") }, control("Blank slide") { presentation("blank") }))
         }
-        content.addView(slides)
-        content.addView(TextView(this).apply { text = "Touchpad · Drag to move, tap to click, two fingers to scroll"; textSize = 16f })
+        val slideCard = panel(sectionTitle("Slides"), slides)
+        slideCard.tag = "slide-controls"
+        section(slideCard)
         var x = 0f
         var y = 0f
         var moved = false
         val pad = View(this).apply {
-            setBackgroundColor(android.graphics.Color.rgb(220, 224, 230))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(238, 241, 247))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(226, 229, 236))
+            }
+            minimumHeight = dp(180)
             contentDescription = "Remote touchpad"
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
@@ -100,15 +124,31 @@ class RemoteDesktopViewerActivity : Activity() {
             }
         }
         controls.add(pad)
-        content.addView(pad, LinearLayout.LayoutParams(-1, dp(180)))
-        content.addView(row(control("Left click") { input("click", button = 1) }, control("Right click") { input("click", button = 3) }))
+        section(panel(sectionTitle("Touchpad"),
+            description("Drag to move, tap to click. Use two fingers to scroll."), pad,
+            row(control("Left click") { input("click", button = 1) }, control("Right click") { input("click", button = 3) })))
         val text = EditText(this).apply { hint = "Type on computer"; maxLines = 4 }
         controls.add(text)
-        content.addView(text)
-        content.addView(control("Send text") {
+        section(panel(sectionTitle("Keyboard"), text, control("Send text") {
             if (input("type", text = text.text.toString())) text.text.clear()
-        })
-        setContentView(ScrollView(this).apply { addView(content) })
+        }))
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(238, 241, 247))
+            addView(content)
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+            insets
+        }
+        setContentView(scroll)
+        androidx.core.view.WindowInsetsControllerCompat(window, scroll).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         updateMode()
         enableControl(false)
         transport = HandoverForegroundService.desktopTransport()
@@ -141,7 +181,7 @@ class RemoteDesktopViewerActivity : Activity() {
         modeButton.text = if (presentation) "Switch to desktop" else "Switch to presentation"
         previewButton.text = if (preview) "Hide screen preview" else "Show screen preview"
         renderer?.visibility = if (preview) View.VISIBLE else View.GONE
-        slides.visibility = if (presentation) View.VISIBLE else View.GONE
+        (slides.parent as View).visibility = if (presentation) View.VISIBLE else View.GONE
     }
 
     private fun input(action: String, dx: Int = 0, dy: Int = 0, button: Int = 0, text: String? = null): Boolean {
@@ -158,14 +198,21 @@ class RemoteDesktopViewerActivity : Activity() {
             .put("delta_x", 0).put("delta_y", 0)) }
     }
 
-    private fun control(label: String, action: () -> Unit): Button = Button(this).apply {
+    private fun control(label: String, action: () -> Unit): Button = secondary(Button(this).apply {
         text = label
         setOnClickListener { action() }
         controls.add(this)
+    })
+    private fun description(value: String) = TextView(this).apply {
+        text = value
+        textSize = 15f
+        setTextColor(Color.rgb(92, 99, 116))
     }
     private fun row(vararg children: View) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        children.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        children.forEachIndexed { index, child ->
+            addView(child, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(8) })
+        }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
