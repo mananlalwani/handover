@@ -168,7 +168,9 @@ unavailable. They include:
   packet loss.
 
 Samples are cleared at stream replacement and receiver observations are cleared
-on interruption. Slow control clients are disconnected when critical state
+on interruption. A recovered local WebRTC path restores Streaming only when the
+phone still reports playback. Phone standby, focus loss, and output suspension
+remain in effect across local transport recovery. Slow control clients are disconnected when critical state
 cannot fit the bounded queue; reconnecting rebuilds their view from current
 state. Neither network RTT nor jitter-buffer measurements include Bluetooth,
 DAC, headphone buffering, or total audible delay. Those remain unmeasured.

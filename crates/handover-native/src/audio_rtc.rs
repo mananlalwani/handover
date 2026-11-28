@@ -231,7 +231,7 @@ async fn stream(
             _ => states.changed().await?,
         }
     }
-    backend.audio_transport_connected(peer, id);
+    backend.audio_transport_connected(peer, id, event);
     let payload_type = sender
         .get_parameters()
         .await?
@@ -343,9 +343,12 @@ async fn stream(
                     RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed => return Err("connection ended".into()),
                     RTCPeerConnectionState::Disconnected => {
                         disconnected = Some(Instant::now());
-                        backend.audio_receiver_state(peer, id, crate::protocol::AudioReceiverState::Reconnecting, event);
+                        backend.audio_transport_disconnected(peer, id, event);
                     },
-                    RTCPeerConnectionState::Connected => disconnected = None,
+                    RTCPeerConnectionState::Connected => {
+                        disconnected = None;
+                        backend.audio_transport_connected(peer, id, event);
+                    },
                     _ => {},
                 }
             }

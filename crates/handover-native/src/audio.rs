@@ -37,6 +37,8 @@ pub(crate) struct AudioSession {
     failure: Option<AudioStreamFailure>,
     diagnostics: Option<AudioStreamDiagnostics>,
     transport_connected: bool,
+    transport_reconnecting: bool,
+    receiver_playing: bool,
     playing_since: Option<Instant>,
 }
 impl AudioSession {
@@ -59,6 +61,8 @@ impl AudioSession {
             failure: None,
             diagnostics: None,
             transport_connected: false,
+            transport_reconnecting: false,
+            receiver_playing: false,
             playing_since: None,
         }
     }
@@ -94,6 +98,8 @@ impl AudioSession {
         self.rtc = None;
         self.startup = None;
         self.transport_connected = false;
+        self.transport_reconnecting = false;
+        self.receiver_playing = false;
         self.ready = false;
         self.generation += 1;
         self.revision += 1;
@@ -291,6 +297,8 @@ impl NativeBackend {
             a.failure = None;
             a.diagnostics = None;
             a.transport_connected = false;
+            a.transport_reconnecting = false;
+            a.receiver_playing = false;
             a.playing_since = None;
             a.id.clone_from(&id);
             a.phase = AudioStreamPhase::Starting;
@@ -472,25 +480,68 @@ impl NativeBackend {
             if let Some(rtc) = &a.rtc {
                 rtc.receiver_ready();
             }
-            a.phase = AudioStreamPhase::Streaming;
-            a.playing_since = Some(Instant::now());
-            a.failure = None;
+            a.receiver_playing = true;
+            if a.transport_reconnecting {
+                a.phase = AudioStreamPhase::Reconnecting;
+                a.playing_since = None;
+                a.failure = Some(AudioStreamFailure::Disconnected);
+            } else {
+                a.phase = AudioStreamPhase::Streaming;
+                a.playing_since = Some(Instant::now());
+                a.failure = None;
+            }
             a.revision += 1;
             a.finish_startup();
         }
         self.publish_audio(peer, event);
     }
-    pub(crate) fn audio_transport_connected(&self, peer: &str, id: &str) {
-        let mut inner = self.inner.lock().unwrap();
-        if let Some(a) = inner.audio.get_mut(peer)
-            && a.id == id
-            && a.enabled
+    pub(crate) fn audio_transport_disconnected(&self, peer: &str, id: &str, event: &Event) {
         {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(audio) = inner.audio.get_mut(peer) else {
+                return;
+            };
+            if audio.id != id || id.is_empty() || !audio.enabled {
+                return;
+            }
+            audio.transport_connected = false;
+            audio.transport_reconnecting = true;
+            if let Some(diagnostics) = &mut audio.diagnostics {
+                diagnostics.receiver = None;
+            }
+            audio.reset_stable_retries();
+            audio.playing_since = None;
+            if audio.receiver_playing || audio.phase == AudioStreamPhase::Starting {
+                audio.phase = AudioStreamPhase::Reconnecting;
+                audio.failure = Some(AudioStreamFailure::Disconnected);
+            }
+            audio.revision += 1;
+        }
+        self.publish_audio(peer, event);
+    }
+
+    pub(crate) fn audio_transport_connected(&self, peer: &str, id: &str, event: &Event) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(a) = inner.audio.get_mut(peer) else {
+                return;
+            };
+            if a.id != id || id.is_empty() || !a.enabled {
+                return;
+            }
             a.transport_connected = true;
+            if a.transport_reconnecting && a.receiver_playing {
+                a.phase = AudioStreamPhase::Streaming;
+                a.failure = None;
+                a.playing_since = Some(Instant::now());
+            }
+            a.transport_reconnecting = false;
+            a.revision += 1;
             if a.phase == AudioStreamPhase::Suspended {
                 a.finish_startup();
             }
         }
+        self.publish_audio(peer, event);
     }
 
     pub(crate) fn audio_receiver_state(
@@ -528,6 +579,7 @@ impl NativeBackend {
                     return;
                 }
                 audio.reset_stable_retries();
+                audio.receiver_playing = false;
                 audio.phase = AudioStreamPhase::Standby;
                 audio.failure = None;
                 audio.playing_since = None;
@@ -549,6 +601,7 @@ impl NativeBackend {
                 return;
             }
             a.reset_stable_retries();
+            a.receiver_playing = false;
             a.playing_since = None;
             a.phase = if matches!(
                 state,
@@ -609,6 +662,8 @@ impl NativeBackend {
         a.phase = phase;
         a.diagnostics = None;
         a.transport_connected = false;
+        a.transport_reconnecting = false;
+        a.receiver_playing = false;
         a.playing_since = None;
         a.revision += 1;
     }
@@ -1102,7 +1157,7 @@ mod tests {
             .clone()
             .unwrap();
         assert!(!*startup.0.lock().unwrap());
-        backend.audio_transport_connected("phone", &id);
+        backend.audio_transport_connected("phone", &id, &event);
         assert!(*startup.0.lock().unwrap());
         assert_eq!(
             backend.audio_streams()[0].state,
@@ -1112,6 +1167,103 @@ mod tests {
         backend.audio_receiver_state("phone", &id, AudioReceiverState::Playing, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
     }
+    #[test]
+    fn recovered_local_transport_restores_confirmed_playback() {
+        let (_directory, backend, event) = audio_fixture();
+        backend.start_audio("phone", event.clone()).unwrap();
+        let id = backend.inner.lock().unwrap().audio["phone"].id.clone();
+        backend
+            .inner
+            .lock()
+            .unwrap()
+            .audio
+            .get_mut("phone")
+            .unwrap()
+            .rtc = Some(crate::audio_rtc::RtcControl::new().0);
+        backend.audio_transport_connected("phone", &id, &event);
+        backend.audio_playing("phone", &id, &event);
+        backend.audio_transport_disconnected("phone", &id, &event);
+        assert_eq!(
+            backend.audio_streams()[0].state,
+            AudioStreamPhase::Reconnecting
+        );
+        backend.audio_transport_connected("phone", &id, &event);
+        assert_eq!(
+            backend.audio_streams()[0].state,
+            AudioStreamPhase::Streaming
+        );
+        assert_eq!(backend.audio_streams()[0].failure, None);
+        backend.stop_all_audio();
+    }
+
+    #[test]
+    fn local_recovery_preserves_phone_suspension_and_standby() {
+        for state in [
+            AudioReceiverState::Suspended,
+            AudioReceiverState::Reconnecting,
+            AudioReceiverState::OutputSuspended,
+            AudioReceiverState::Standby,
+        ] {
+            let (_directory, backend, event) = audio_fixture();
+            backend.start_audio("phone", event.clone()).unwrap();
+            let id = backend.inner.lock().unwrap().audio["phone"].id.clone();
+            backend
+                .inner
+                .lock()
+                .unwrap()
+                .audio
+                .get_mut("phone")
+                .unwrap()
+                .rtc = Some(crate::audio_rtc::RtcControl::new().0);
+            backend.set_silence_standby_support("phone", true);
+            backend.audio_playing("phone", &id, &event);
+            backend.audio_transport_disconnected("phone", &id, &event);
+            backend.audio_receiver_state("phone", &id, state, &event);
+            let suspended = backend.audio_streams()[0].clone();
+            backend.audio_transport_connected("phone", &id, &event);
+            assert_eq!(
+                backend.audio_streams()[0].state,
+                suspended.state,
+                "{state:?}"
+            );
+            assert_eq!(
+                backend.audio_streams()[0].failure,
+                suspended.failure,
+                "{state:?}"
+            );
+            backend.stop_all_audio();
+            backend.audio_transport_connected("phone", &id, &event);
+            assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
+        }
+    }
+
+    #[test]
+    fn phone_playing_during_local_outage_waits_for_local_recovery() {
+        let (_directory, backend, event) = audio_fixture();
+        backend.start_audio("phone", event.clone()).unwrap();
+        let id = backend.inner.lock().unwrap().audio["phone"].id.clone();
+        backend
+            .inner
+            .lock()
+            .unwrap()
+            .audio
+            .get_mut("phone")
+            .unwrap()
+            .rtc = Some(crate::audio_rtc::RtcControl::new().0);
+        backend.audio_transport_disconnected("phone", &id, &event);
+        backend.audio_playing("phone", &id, &event);
+        assert_eq!(
+            backend.audio_streams()[0].state,
+            AudioStreamPhase::Reconnecting
+        );
+        backend.audio_transport_connected("phone", &id, &event);
+        assert_eq!(
+            backend.audio_streams()[0].state,
+            AudioStreamPhase::Streaming
+        );
+        backend.stop_all_audio();
+    }
+
     #[test]
     fn rejected_profile_change_keeps_the_running_profile_unchanged() {
         let (_directory, backend, event) = audio_fixture();
