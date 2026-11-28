@@ -119,7 +119,13 @@ handoverctl audio profile "Phone" low-delay
 | --- | --- | --- | --- | --- |
 | Balanced, the default | 96 kbit/s | 20 ms | 10 ms | 60 ms |
 | Music | 160 kbit/s | 20 ms | 10 ms | 100 ms |
-| Low delay | 64 kbit/s | 10 ms | 5 ms | 30 ms |
+| Low delay | 64 kbit/s | 5 ms | 5 ms | 30 ms |
+
+Low delay sends 200 packets per second instead of 100 with the earlier 10 ms
+configuration. This reduces frame accumulation by up to 5 ms and halves the
+audio duration held by a full three-packet capture queue, at the cost of more
+packet-processing work and network headers. Actual audible improvement is not
+measured. Receiver buffering and Bluetooth delay remain separate.
 
 Low delay uses Opus's restricted low-delay mode and requests faster adaptive
 jitter-buffer acceleration on Android. These are configuration choices, not

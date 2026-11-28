@@ -92,7 +92,7 @@ fn opus_codec() -> RTCRtpCodecParameters {
             mime_type: "audio/opus".to_owned(),
             clock_rate: 48000,
             channels: 2,
-            sdp_fmtp_line: "minptime=10;useinbandfec=1;stereo=1".to_owned(),
+            sdp_fmtp_line: "minptime=5;useinbandfec=1;stereo=1".to_owned(),
             rtcp_feedback: vec![],
         },
         payload_type: 111,
@@ -404,7 +404,7 @@ impl EncoderSettings {
             },
             AudioProfile::LowDelay => Self {
                 bitrate: 64_000,
-                packet_ms: 10,
+                packet_ms: 5,
                 capture_ms: 5,
                 stale_ms: 30,
                 application: opus::Application::LowDelay,
