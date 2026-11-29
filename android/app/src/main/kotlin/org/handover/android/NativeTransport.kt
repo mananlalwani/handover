@@ -190,6 +190,9 @@ class NativeTransport(internal val context: Context) {
     internal val fileRequestTemps = java.util.concurrent.ConcurrentHashMap.newKeySet<java.io.File>()
     internal val fileRequestSlots = java.util.concurrent.Semaphore(8)
     internal val fileRequestTimeout = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "handover-file-timeout").apply { isDaemon = true } }
+    private val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
+        Thread(r, "handover-connection-timeout").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
     internal val transferExpiry = Executors.newSingleThreadScheduledExecutor()
     internal val pendingTransfers = ConcurrentHashMap<String, PendingTransfer>()
     internal val preferences = context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE)
@@ -296,6 +299,7 @@ class NativeTransport(internal val context: Context) {
         }.apply { name = "handover-file-cleanup"; isDaemon = true; start() }
         fileRequestWorkers.shutdownNow()
         fileRequestTimeout.shutdownNow()
+        connectionTimeout.shutdownNow()
         writerExecutor.shutdownNow()
         failPendingTransfers(TRANSFER_DISCONNECTED)
         transferExpiry.shutdownNow()
@@ -564,6 +568,7 @@ class NativeTransport(internal val context: Context) {
             val generation = connectionGeneration.get()
             val target = endpoint
             var connectingSocket: Socket? = null
+            var setupDeadline: ConnectionSetupDeadline? = null
             try {
                 if (target == null) {
                     Thread.sleep(RECONNECT_DELAY_MS)
@@ -578,6 +583,7 @@ class NativeTransport(internal val context: Context) {
                 socket?.close()
                 val raw = endpointNetwork?.socketFactory?.createSocket() ?: Socket()
                 connectingSocket = raw
+                setupDeadline = ConnectionSetupDeadline(raw, connectionTimeout, PAIRING_TIMEOUT_MS)
                 raw.connect(InetSocketAddress(target.first, target.second), 5_000)
                 val ssl = sslContext().socketFactory.createSocket(raw, target.first.hostAddress, target.second, true) as SSLSocket
                 connectingSocket = ssl
@@ -598,11 +604,7 @@ class NativeTransport(internal val context: Context) {
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
                 val input = BufferedInputStream(ssl.inputStream)
                 var missedPongs = 0
-                val pairingStarted = android.os.SystemClock.elapsedRealtime()
                 while (!ssl.isClosed) {
-                    if (serverFingerprint == null &&
-                        android.os.SystemClock.elapsedRealtime() - pairingStarted > PAIRING_TIMEOUT_MS
-                    ) break
                     val message = try { read(input) } catch (_: SocketTimeoutException) {
                         if (++missedPongs > 1) break
                         sendPairing(JSONObject().put("type", "ping").put("protocol", 1))
@@ -613,7 +615,12 @@ class NativeTransport(internal val context: Context) {
                     if (!ownsOutput(session, requirePaired = false)) break
                     if (type in setOf("hello", "pair_open", "paired")) {
                         synchronized(pairingLock) {
-                            if (ownsOutput(session, requirePaired = false)) handle(message, input)
+                            if (ownsOutput(session, requirePaired = false)) {
+                                if (type == "paired" && message.optInt("protocol", -1) == 1 &&
+                                    (approvalGranted || serverFingerprint != null)
+                                ) setupDeadline.complete()
+                                handle(message, input)
+                            }
                         }
                     } else if (type in setOf("ping", "pong") || ownsOutput(session)) {
                         handle(message, input)
@@ -633,6 +640,7 @@ class NativeTransport(internal val context: Context) {
                     }
                 }
             } finally {
+                setupDeadline?.close()
                 runCatching { connectingSocket?.close() }
                 devUpdateRequestId = null
                 remoteDesktop.close()
@@ -890,26 +898,64 @@ class NativeTransport(internal val context: Context) {
     }
 
     companion object {
-        /** Reject deeply nested JSON before the platform parser recurses. */
+        private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+        /** Scan strict JSON tokens so platform extensions cannot hide nesting. */
         internal fun jsonNestingWithin(payload: ByteArray, maxDepth: Int = 64): Boolean {
+            if (maxDepth < 1) return false
+            val containers = ByteArray(minOf(maxDepth, payload.size))
             var depth = 0
-            var quoted = false
-            var escaped = false
-            for (byte in payload) {
-                when {
-                    escaped -> escaped = false
-                    quoted && byte == '\\'.code.toByte() -> escaped = true
-                    byte == '"'.code.toByte() -> quoted = !quoted
-                    quoted -> Unit
-                    byte == '{'.code.toByte() || byte == '['.code.toByte() -> {
-                        if (++depth > maxDepth) return false
+            var index = 0
+            while (index < payload.size) {
+                when (val byte = payload[index].toInt()) {
+                    9, 10, 13, 32, ','.code, ':'.code -> index++
+                    '"'.code -> {
+                        index++
+                        var closed = false
+                        while (index < payload.size) {
+                            val character = payload[index++].toInt() and 0xff
+                            if (character == '"'.code) { closed = true; break }
+                            if (character < 32) return false
+                            if (character == '\\'.code) {
+                                if (index >= payload.size) return false
+                                when (payload[index++].toInt()) {
+                                    '"'.code, '\\'.code, '/'.code, 'b'.code, 'f'.code, 'n'.code, 'r'.code, 't'.code -> Unit
+                                    'u'.code -> {
+                                        if (payload.size - index < 4) return false
+                                        repeat(4) {
+                                            val hex = payload[index++].toInt()
+                                            if (hex !in '0'.code..'9'.code && hex !in 'a'.code..'f'.code && hex !in 'A'.code..'F'.code) return false
+                                        }
+                                    }
+                                    else -> return false
+                                }
+                            }
+                        }
+                        if (!closed) return false
                     }
-                    byte == '}'.code.toByte() || byte == ']'.code.toByte() -> {
-                        if (--depth < 0) return false
+                    '{'.code, '['.code -> {
+                        if (depth >= containers.size) return false
+                        containers[depth++] = payload[index++]
+                    }
+                    '}'.code, ']'.code -> {
+                        val opening = if (byte == '}'.code) '{'.code else '['.code
+                        if (depth == 0 || containers[--depth].toInt() != opening) return false
+                        index++
+                    }
+                    else -> {
+                        val start = index
+                        while (index < payload.size) {
+                            when (payload[index].toInt()) {
+                                9, 10, 13, 32, ','.code, ':'.code, '{'.code, '['.code, '}'.code, ']'.code -> break
+                                else -> index++
+                            }
+                        }
+                        val token = String(payload, start, index - start, Charsets.UTF_8)
+                        if (token != "true" && token != "false" && token != "null" && !JSON_NUMBER.matches(token)) return false
                     }
                 }
             }
-            return !quoted && depth == 0
+            return depth == 0
         }
 
         internal fun isWithinRemoteInputBounds(deltaX: Int, deltaY: Int): Boolean =
