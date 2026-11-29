@@ -16,6 +16,7 @@ use openssl::ssl::{SslAcceptor, SslMethod, SslVerifyMode, SslVersion};
 use sha2::{Digest, Sha256};
 use tracing::warn;
 
+use super::ConnectionStream;
 use crate::identity::{fingerprint, validate_peer_certificate};
 use crate::limits::*;
 use crate::pairing::{comparison_code, parse_nonce};
@@ -32,12 +33,10 @@ impl NativeBackend {
         stream: TcpStream,
         event: &Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) -> Result<(), NativeError> {
-        // TLS and the first hello are unauthenticated. Keep each socket read
-        // bounded while the admission controls cap concurrent attempts.
-        // Small control frames must not stall the chunk request window behind delayed ACKs.
+        // One deadline covers TLS and the first frame, including reads
+        // OpenSSL makes internally while assembling a TLS record.
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(PREAUTH_READ_TIMEOUT))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        let stream = ConnectionStream::new(stream, Instant::now() + CONNECTION_SETUP_TIMEOUT);
         let mut builder = SslAcceptor::mozilla_modern_v5(SslMethod::tls())?;
         builder.set_min_proto_version(Some(SslVersion::TLS1_3))?;
         builder.set_certificate(&self.certificate)?;
@@ -54,8 +53,6 @@ impl NativeBackend {
                 return Err(NativeError::InvalidFrame);
             }
         };
-        tls.get_ref()
-            .set_read_timeout(Some(Duration::from_secs(2)))?;
         let cert = tls
             .ssl()
             .peer_certificate()
@@ -63,6 +60,7 @@ impl NativeBackend {
         validate_peer_certificate(&cert)?;
         let peer_fp = fingerprint(&cert)?;
         let hello = read_frame(&mut tls)?;
+        tls.get_mut().finish_setup()?;
         if let Message::AudioReceive { stream_id, .. } = hello {
             return self.handle_audio(tls, &peer_fp, &stream_id, event);
         }
@@ -286,7 +284,9 @@ impl NativeBackend {
                 return Err(NativeError::InvalidFrame);
             }
             peer.nickname = inner.peers.peers.get(&id).and_then(|p| p.nickname.clone());
-            inner.active.insert(id.clone(), tls.get_ref().try_clone()?);
+            inner
+                .active
+                .insert(id.clone(), tls.get_ref().socket().try_clone()?);
             inner.peers.peers.insert(id.clone(), peer.clone());
             session.published = true;
             device(

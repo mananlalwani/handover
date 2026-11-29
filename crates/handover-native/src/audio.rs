@@ -784,7 +784,7 @@ impl NativeBackend {
     }
     pub(crate) fn handle_audio(
         &self,
-        mut tls: SslStream<TcpStream>,
+        mut tls: SslStream<crate::session::ConnectionStream>,
         peer: &str,
         id: &str,
         event: &Event,
@@ -808,7 +808,7 @@ impl NativeBackend {
             {
                 return Err(NativeError::InvalidFrame);
             }
-            audio.socket = Some(tls.get_ref().try_clone()?);
+            audio.socket = Some(tls.get_ref().socket().try_clone()?);
         }
         let result = self.stream_pcm(&mut tls);
         if let Err(error) = &result {
@@ -869,9 +869,13 @@ impl NativeBackend {
         self.audio_output.lock().unwrap().shutdown();
     }
 
-    fn stream_pcm(&self, tls: &mut SslStream<TcpStream>) -> Result<(), NativeError> {
-        tls.get_ref().set_nodelay(true)?;
+    fn stream_pcm(
+        &self,
+        tls: &mut SslStream<crate::session::ConnectionStream>,
+    ) -> Result<(), NativeError> {
+        tls.get_ref().socket().set_nodelay(true)?;
         tls.get_ref()
+            .socket()
             .set_write_timeout(Some(Duration::from_secs(1)))?;
         let output = crate::audio_output::OutputRouter::acquire(&self.audio_output)?;
         // Capture the owned phone output, independently of hardware mute.

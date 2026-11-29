@@ -19,7 +19,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     private data class Session(val socket: SSLSocket, val output: BufferedOutputStream, val fingerprint: String?, val access: PhoneFilesAccess)
     private data class Handle(val id: String, val path: String, val name: String, val size: Long,
         val version: String, val stream: InputStream, val channel: FileChannel?, val temp: File?, val session: Session, val reserved: Long,
-        @Volatile var lastUse: Long = System.nanoTime(), val lock: Any = Any(), var reads: Int = 0)
+        @Volatile var lastUse: Long = System.nanoTime(), val readCountLock: Any = Any(), var reads: Int = 0)
     private data class Snapshot(val id: String, val path: String, val entries: List<PhoneFileEntry>, val session: Session,
         val bytes: Long, @Volatile var lastUse: Long = System.nanoTime())
 
@@ -120,7 +120,12 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                 try {
                     preparingActive()
                     source = session.access.open(path, cancellation) { preparingActive() }
-                    prep.source.set(source)
+                    synchronized(preparing) {
+                        if (prep.cancelled.get() || preparing[id] !== prep) {
+                            throw IOException("preparation cancelled")
+                        }
+                        prep.source.set(source)
+                    }
                     if (source.name != parts.last()) throw IllegalArgumentException()
                     val initialSize = source.size
                     if (initialSize != null && initialSize > MAX_BYTES) throw TooLarge()
@@ -172,8 +177,20 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                     val fileName = source.name
                     val readyStream: InputStream
                     val readyChannel: FileChannel?
-                    if (temp != null) { source.close(); source = null; readyStream = FileInputStream(temp!!); readyChannel = (readyStream as FileInputStream).channel }
-                    else { channel!!.position(0); readyStream = source.input; readyChannel = channel; source = null }
+                    if (temp != null) {
+                        source.close()
+                        source = null
+                        val fileStream = FileInputStream(temp!!)
+                        synchronized(preparing) {
+                            if (prep.cancelled.get() || preparing[id] !== prep) {
+                                runCatching { fileStream.close() }
+                                throw IOException("preparation cancelled")
+                            }
+                            prep.source.set(fileStream)
+                        }
+                        readyStream = fileStream
+                        readyChannel = fileStream.channel
+                    } else { channel!!.position(0); readyStream = source.input; readyChannel = channel; source = null }
                     val handle = Handle(id,path,fileName,total,version,readyStream,readyChannel,temp,session,prep.reserved)
                     preparingActive()
                     synchronized(preparing) {
@@ -181,10 +198,10 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                         val prior = handles.putIfAbsent(id,handle)
                         if (prior != null) { runCatching { readyStream.close() }; throw IOException("duplicate transfer") }
                         preparing.remove(id,prep)
+                        prep.source.set(null)
                         handedOff = true
                     }
                     prep.timeout?.cancel(false)
-                    prep.source.set(null)
                     scheduleExpiry(handle)
                     send(session, JSONObject().put("type","file_info_v2").put("protocol",1).put("transfer_id",id)
                         .put("name",handle.name).put("size",total).put("version",version))
@@ -197,7 +214,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                         is SocketTimeoutException -> fail(session,id,"interrupted")
                         else -> fail(session,id, if (e.message == "storage") "storage" else "unavailable")
                     }
-                } finally { preparing.remove(id,prep); prep.timeout?.cancel(false); prep.source.set(null); runCatching { source?.close() }; if (!handedOff) { synchronized(this) { stagedBytes = (stagedBytes - prep.reserved).coerceAtLeast(0); if (prep.stagedHandle) stagedHandles-- }; temp?.delete();resourceSlots.release() } }
+                } finally { preparing.remove(id,prep); prep.timeout?.cancel(false); if (!handedOff) runCatching { prep.source.getAndSet(null)?.close() }; runCatching { source?.close() }; if (!handedOff) { synchronized(this) { stagedBytes = (stagedBytes - prep.reserved).coerceAtLeast(0); if (prep.stagedHandle) stagedHandles-- }; temp?.delete();resourceSlots.release() } }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) { preparing.remove(id,prep); prep.timeout?.cancel(false);resourceSlots.release();fail(session,id,"unavailable") }
     }
@@ -206,14 +223,17 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
         val off=integer(m,"offset") ?: run { fail(h.session,id,"invalid_resource"); return }
         val amount=integer(m,"size") ?: run { fail(h.session,id,"invalid_resource"); return }
         if (amount !in 1..32768 || off > h.size || amount > h.size-off) { fail(h.session,id,"invalid_resource"); return }
-        synchronized(h.lock) { if (h.reads >= 4) { fail(h.session,id,"unavailable"); return }; h.reads++ }
+        synchronized(h.readCountLock) { if (h.reads >= 4) { fail(h.session,id,"unavailable"); return }; h.reads++ }
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(120)
         h.lastUse=System.nanoTime()
         try { transport.fileRequestWorkers.execute {
             try {
                 active(h.session,deadline)
                 val data=ByteArray(amount.toInt())
-                synchronized(h.lock) {
+                // Control messages never wait on storage I/O. Removing the
+                // handle prevents another read; an outstanding read may still
+                // receive this one close when the provider returns.
+                synchronized(h.readCountLock) {
                     if (handles[id] !== h) return@execute
                     h.channel?.position(off)
                     var done=0
@@ -226,8 +246,8 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                 if (handles[id] === h) send(h.session,JSONObject().put("type","file_chunk_v2").put("protocol",1)
                     .put("transfer_id",id).put("offset",off).put("data",Base64.encodeToString(data,Base64.NO_WRAP)))
             } catch (e: Exception) { if(handles[id]===h) fail(h.session,id,if(e is SecurityException) "permission_required" else if(e is Changed) "source_changed" else "interrupted") }
-            finally { synchronized(h.lock) { h.reads-- } }
-        } } catch (_: java.util.concurrent.RejectedExecutionException) { synchronized(h.lock){h.reads--}; fail(h.session,id,"unavailable") }
+            finally { synchronized(h.readCountLock) { h.reads-- } }
+        } } catch (_: java.util.concurrent.RejectedExecutionException) { synchronized(h.readCountLock){h.reads--}; fail(h.session,id,"unavailable") }
     }
     private fun integer(m: JSONObject,key:String):Long? = when(val value=m.opt(key)) {
         is Int -> value.toLong().takeIf { it >= 0 }
@@ -248,9 +268,13 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     }
     private fun closeHandle(id:String) {
         expiry.remove(id)?.cancel(false)
-        synchronized(preparing) { preparing.remove(id) }?.let { prep ->
-            prep.cancelled.set(true);prep.timeout?.cancel(false)
-            clean { prep.cancellation.cancel();runCatching {prep.source.getAndSet(null)?.close()} }
+        val cancelled = synchronized(preparing) {
+            preparing.remove(id)?.also { it.cancelled.set(true) }
+        }
+        cancelled?.let { prep ->
+            prep.timeout?.cancel(false)
+            val owned = prep.source.getAndSet(null)
+            clean { prep.cancellation.cancel();runCatching {owned?.close()} }
         }
         handles.remove(id)?.let { handle -> clean { dispose(handle) } }
     }
@@ -319,7 +343,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     }
     private fun listingFailure(id:String,path:String,reason:String)=JSONObject().put("type","filesystem_failure").put("protocol",1).put("request_id",id).put("path",path).put("reason",reason)
     private fun expireSnapshots(){val cutoff=System.nanoTime()-TimeUnit.MINUTES.toNanos(5); val expired=snapshots.values.filter{it.lastUse<cutoff}; expired.forEach{snapshots.remove(it.id);snapshotBytes-=it.bytes}}
-    private fun expireHandles(){val cutoff=System.nanoTime()-TimeUnit.SECONDS.toNanos(120); handles.values.filter{it.lastUse<cutoff}.forEach{if(handles.remove(it.id,it))dispose(it)}}
+    private fun expireHandles(){val cutoff=System.nanoTime()-TimeUnit.SECONDS.toNanos(120); handles.values.filter{it.lastUse<cutoff}.forEach{if(handles.remove(it.id,it))clean{dispose(it)}}}
     fun closeSession(socket:SSLSocket?) {
         preparing.entries.filter{socket==null || it.value.session.socket===socket}.forEach{closeHandle(it.key)}
         handles.values.filter{socket==null || it.session.socket===socket}.forEach{closeHandle(it.id)}

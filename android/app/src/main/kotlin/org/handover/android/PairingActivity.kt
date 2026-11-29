@@ -22,6 +22,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 
 /** The normal onboarding path, shared by Stable and Dev. */
 class PairingActivity : Activity() {
+    private val statePendingQr = "pairing.pending_qr"
+    private val stateConnecting = "pairing.connecting"
     private lateinit var status: TextView
     private lateinit var devices: LinearLayout
     private lateinit var progress: ProgressBar
@@ -50,6 +52,8 @@ class PairingActivity : Activity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        pendingQr = state?.getString(statePendingQr)
+        connecting = state?.getBoolean(stateConnecting) ?: false
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(32))
@@ -108,8 +112,20 @@ class PairingActivity : Activity() {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
         }
-        begin()
+        if (state == null || pendingQr != null) {
+            // begin() applies the permission gate and consumes the invitation.
+            begin()
+        } else {
+            refresh()
+        }
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(statePendingQr, pendingQr)
+        outState.putBoolean(stateConnecting, connecting)
+        super.onSaveInstanceState(outState)
+    }
+
     private fun begin() {
         if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED) {
             status.text = "Allow local network access to connect to your computer."

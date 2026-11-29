@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -39,11 +39,11 @@ jobs:
             sudo python3 scripts/test-package-runtime.py --disposable-environment \
               --archive "$archive" --previous-archive "$RUNNER_TEMP/handover-0.4.0.tar.gz"
           done
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/*.tar.gz
-          generate_release_notes: false
-          fail_on_unmatched_files: true
+          name: linux-release
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-24.04
@@ -87,8 +87,45 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk \
             "dist/handover-android-${version}.apk"
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/handover-android-*.apk
-          generate_release_notes: false
-          fail_on_unmatched_files: true
+          name: android-release
+          path: dist/*.apk
+          if-no-files-found: error
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/handover-release.jks"
+
+  publish:
+    needs: [linux, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish the complete release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
+          expected="handover-${version}-x86_64-unknown-linux-gnu.tar.gz handover-android-${version}.apk"
+          for asset in $expected; do
+            test -s "dist/$asset"
+          done
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' >/tmp/draft 2>/dev/null; then
+            test "$(cat /tmp/draft)" = "true"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name' >/tmp/assets
+          for asset in $expected; do
+            grep -Fxq "$asset" /tmp/assets
+          done
+          gh release edit "$TAG" --draft=false

@@ -196,6 +196,8 @@ Singleton {
 
     function removeConversation(conversationId) {
         conversations = conversations.filter(existing => !sameConversationId(existing.id, conversationId));
+        typingStates = typingStates.filter(state => !sameConversationId(state.conversation_id, conversationId));
+        readStates = readStates.filter(state => !sameConversationId(state.conversation_id, conversationId));
         const key = conversationKey(conversationId);
         const messages = Object.assign({}, conversationMessages);
         delete messages[key];
@@ -1363,6 +1365,8 @@ Singleton {
             messagingAccounts = messagingAccounts.filter(existing => existing.id !== message.account_id);
             conversations = conversations.filter(existing =>
                 existing.id.account_id !== message.account_id);
+            typingStates = typingStates.filter(state => state.conversation_id.account_id !== message.account_id);
+            readStates = readStates.filter(state => state.conversation_id.account_id !== message.account_id);
             outgoingOperations = outgoingOperations.filter(operation =>
                 operation.conversation_id.account_id !== message.account_id);
             conversationMessages = dropAccountEntries(conversationMessages, message.account_id);

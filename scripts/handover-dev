@@ -87,17 +87,41 @@ def build_locked(root, key):
     shutil.copy2(apk.name, destination/'handover-dev.apk')
     apk.close()
     (destination/'build.json').write_text(json.dumps({'version_code':code,'commit':commit,'built_at':built_at})+'\n')
-    DATA.mkdir(parents=True, exist_ok=True)
-    temporary = DATA/f'.current-{os.getpid()}'
-    temporary.symlink_to(destination)
-    temporary.replace(DATA/'current')
-    install()
-    if subprocess.run(['systemctl','--user','is-active','--quiet','handoverd-dev.service']).returncode == 0:
-        start()
-        run(['systemctl','--user','try-restart','handover-control-dev.service'])
+    activate_build(destination)
     snapshots = sorted((path for path in (DATA/'builds').iterdir() if path.is_dir() and not path.is_symlink() and re.fullmatch(r'[0-9]+-[a-z0-9-]+',path.name)), key=lambda path: int(path.name.split('-')[0]), reverse=True)
     for obsolete in snapshots[5:]: shutil.rmtree(obsolete)
     print(f'Dev build ready: {destination}')
+
+def activate_build(destination):
+    current = DATA / "current"
+    previous = current.resolve() if current.is_symlink() else None
+    dev_was_active = (
+        subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", "handoverd-dev.service"]
+        ).returncode
+        == 0
+    )
+
+    DATA.mkdir(parents=True, exist_ok=True)
+    temporary = DATA / f".current-{os.getpid()}"
+    temporary.symlink_to(destination)
+    temporary.replace(current)
+    try:
+        install()
+        if dev_was_active:
+            start()
+            run(["systemctl", "--user", "try-restart", "handover-control-dev.service"])
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        if dev_was_active and previous is not None:
+            rollback = DATA / f".current-rollback-{os.getpid()}"
+            rollback.symlink_to(previous)
+            rollback.replace(current)
+            try:
+                start()
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                pass
+        raise
+
 
 def install():
     root = workspace()
