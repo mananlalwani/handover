@@ -180,10 +180,13 @@ back to its origin.
 
 Native transfers also carry HTML and URI clipboard data. Image and other
 file-backed clipboard items up to 10 MiB use the authenticated file stream and
-retain their MIME type. On Android, tap "Send file to desktop" to choose one
-file, or share a file or URL from another app to Handover. The phone must be
-connected to its paired desktop. On Android 15 and newer, Handover checks that
-the app offering a file had read access to it; older Android versions use the
+retain their MIME type. On Android, tap "Send files to desktop" and select one
+or more files in the picker. You can select up to 32 files, with a limit of
+100 MiB per file. Review the filenames and destination, then tap Send once for
+the selection. Files are sent individually, in selection order. You can also
+share files or a URL from another app to Handover. The phone must be connected
+to its paired desktop. On Android 15 and newer, Handover checks that the app
+offering a file had read access to it; older Android versions use the
 Handover picker for files rather than trusting another app's file grant. Check
 Activity > Recent transfers for the receiver's result. A queued transfer is not
 a delivery confirmation.
