@@ -22,14 +22,10 @@ use webrtc::peer_connection::{
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
-fn executable(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|path| path.join(name).is_file()))
-}
 pub(crate) fn available() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && executable("handover-control")
-        && executable("gst-launch-1.0")
+        && crate::remote_desktop::handover_control_path().is_some()
+        && crate::remote_desktop::executable_on_path("gst-launch-1.0")
 }
 pub(crate) fn start(backend: NativeBackend, peer: String, endpoint: RemoteDesktopEndpoint) {
     let id = endpoint.session.session_id.clone();
@@ -100,7 +96,9 @@ async fn run(
         .get(peer)
         .map(|peer| peer.display_name().to_owned())
         .ok_or("peer removed")?;
-    let mut consent = tokio::process::Command::new("handover-control")
+    let control_bin =
+        crate::remote_desktop::handover_control_path().ok_or("handover-control unavailable")?;
+    let mut consent = tokio::process::Command::new(&control_bin)
         .args(["--remote-consent", &name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -144,7 +142,7 @@ async fn run(
             return Err(error);
         }
     };
-    let mut indicator = match tokio::process::Command::new("handover-control")
+    let mut indicator = match tokio::process::Command::new(&control_bin)
         .args(["--remote-session", &name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

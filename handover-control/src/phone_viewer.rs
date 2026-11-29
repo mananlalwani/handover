@@ -1,6 +1,5 @@
 use adw::prelude::*;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
 
 fn point(picture: &gtk::Picture, x: f64, y: f64) -> Option<(f64, f64)> {
     let texture = picture.paintable()?;
@@ -202,11 +201,12 @@ pub(crate) fn run(control: bool) -> gtk::glib::ExitCode {
         content.append(&stop);
         window.set_content(Some(&content));
         let (frames, receiver) = async_channel::bounded(1);
-        let input = Arc::new(Mutex::new(std::io::stdin()));
         std::thread::spawn(move || {
-            let mut input = input.lock().unwrap();
-            while let Ok(bytes) = png_frame(&mut *input) {
-                if frames.send_blocking(bytes).is_err() { break; }
+            let mut input = std::io::stdin().lock();
+            while let Ok(bytes) = png_frame(&mut input) {
+                if frames.send_blocking(bytes).is_err() {
+                    break;
+                }
             }
         });
         let weak = window.downgrade();
