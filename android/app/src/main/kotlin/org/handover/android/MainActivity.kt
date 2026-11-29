@@ -1214,7 +1214,6 @@ class MainActivity : android.app.Activity() {
                         startActivityForResult(DesktopShare.filePickerIntent(), pickFileRequest)
                     }
                 }),
-                description("Select up to ${DesktopShare.MAX_FILES} files. Each file can be at most 100 MiB."),
                 secondary(Button(this@MainActivity).apply {
                     text = "Send current clipboard to Linux"
                     setOnClickListener { HandoverForegroundService.sendClipboard() }
