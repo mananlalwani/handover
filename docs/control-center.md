@@ -89,7 +89,7 @@ under the selected phone's shared root. Open a folder or enter a relative path.
 Changing phones resets the folder location. Opening the tab does not request a
 listing; choose a folder or enter a path to browse.
 
-In the Android app's Remote desktop page, select Share all phone storage and
+In the Android app's Files & commands page, select Share all phone storage and
 allow all-files access in Android settings once. On Android 11 or newer, the
 Linux root listing then shows Internal storage and any mounted removable
 volumes. Browse Downloads, DCIM, documents, and other shared-storage folders

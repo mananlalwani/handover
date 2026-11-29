@@ -38,7 +38,7 @@ phone's gallery and file manager.
 
 ## Requested phone downloads
 
-Install the matching Android build. In Remote desktop, select Share all phone
+Install the matching Android build. In Files & commands, select Share all phone
 storage and allow Android's all-files permission. On Linux, verify Internal
 storage and mounted SD or USB volumes appear. Browse Downloads and DCIM. Stop
 sharing, and separately revoke the system permission, then confirm new requests

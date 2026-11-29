@@ -15,6 +15,13 @@ import android.widget.TextView
 
 internal fun android.app.Activity.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+internal fun android.app.Activity.description(value: String) = TextView(this).apply {
+    text = value
+    textSize = 15f
+    setTextColor(Color.rgb(92, 99, 116))
+    setLineSpacing(dp(3).toFloat(), 1f)
+}
+
 internal fun android.app.Activity.cardBackground() = GradientDrawable().apply {
     setColor(Color.WHITE)
     cornerRadius = dp(18).toFloat()
