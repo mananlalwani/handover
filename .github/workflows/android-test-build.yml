@@ -57,7 +57,7 @@ jobs:
         run: |
           apk=app/build/outputs/apk/dev/app-dev.apk
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt" dump badging "$apk" | grep -Fx "package: name='org.handover.android.dev' versionCode='$HANDOVER_DEV_VERSION_CODE'"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt" dump badging "$apk" | python3 ../scripts/android-workflow-validation.py package org.handover.android.dev "$HANDOVER_DEV_VERSION_CODE"
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --print-certs "$apk" | grep -F 'Signer #1 certificate'
       - name: Upload signed Dev APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

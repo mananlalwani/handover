@@ -1,7 +1,7 @@
 # Toolchain image for Handover CI jobs that need GTK, GStreamer and a
 # disposable desktop stack. Publishing it keeps hosted runners from
 # spending minutes in apt-get against a degraded package mirror.
-FROM ubuntu:24.04@sha256:sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 ENV DEBIAN_FRONTEND=noninteractive
 

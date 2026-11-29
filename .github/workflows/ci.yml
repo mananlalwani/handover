@@ -108,6 +108,10 @@ jobs:
         run: python3 scripts/test-install-from-dist.py
       - name: Test the isolated Dev build workflow
         run: python3 scripts/test-handover-dev.py
+      - name: Test Android workflow validation and signing migration safeguards
+        run: |
+          python3 scripts/test-android-workflow-validation.py
+          python3 scripts/test-migrate-android-signing.py
       - run: cargo test --locked --manifest-path third_party/ukey2/Cargo.toml -p ukey2_rs --features test_rustcrypto
 
   rust-msrv:
@@ -214,8 +218,9 @@ jobs:
             adb shell input keyevent 82
             ./gradlew assembleDebug
             adb install -r app/build/outputs/apk/debug/app-debug.apk
+            appops_mode="$(python3 ../scripts/android-workflow-validation.py appops '${{ matrix.storage_permission }}')"
             for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              if adb shell cmd appops set --uid org.handover.android MANAGE_EXTERNAL_STORAGE ${{ matrix.storage_permission }}; then
+              if adb shell cmd appops set --uid org.handover.android MANAGE_EXTERNAL_STORAGE "$appops_mode"; then
                 break
               fi
               test "$attempt" -lt 10

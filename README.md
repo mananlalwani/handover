@@ -98,18 +98,32 @@ Android can update installed Dev builds. This CI key must remain separate from
 the local Dev keystore and the production release key.
 
 The production Android job uses a GitHub Actions environment named
-`android-release` with required reviewers. The repository currently keeps these
-four production values as repository secrets:
+`android-release` with required reviewers. Store these four production values
+as secrets in that environment, and remove any repository copies:
 
 - `HANDOVER_ANDROID_KEYSTORE_B64`
 - `HANDOVER_ANDROID_STORE_PASSWORD`
 - `HANDOVER_ANDROID_KEY_ALIAS`
 - `HANDOVER_ANDROID_KEY_PASSWORD`
 
-The environment gate applies before the job starts. For stricter separation,
-move the four values to environment secrets with the same names and remove the
-repository copies. Refresh their creation dates after any deliberate rotation.
-Keep them separate from `HANDOVER_DEV_KEYSTORE_B64`.
+Repository secrets are available to jobs that omit the environment, so keeping
+repository copies bypasses its review gate. Keep the production values separate
+from `HANDOVER_DEV_KEYSTORE_B64`.
+
+To migrate existing repository values without knowing or printing them, run the
+manual `Migrate Android signing secrets` workflow from a reviewed commit and
+approve its `android-release` job. It encrypts the existing values to the
+environment's public key and uploads only ciphertext. Then run:
+
+```sh
+python3 scripts/migrate-android-signing.py install --run-id RUN_ID --commit FULL_COMMIT_SHA
+```
+
+The local command requires repository administration access through GitHub CLI.
+It verifies the workflow run and destination key, installs all four environment
+secrets, checks that they exist, then removes the repository copies. It preserves
+the existing Android signing identity. The migration is incomplete until this
+command succeeds. Remove the migration workflow after the move.
 
 Release assets include `SHA256SUMS` and a GitHub build provenance attestation
 for the Linux archive and Android APK. After downloading an artifact and
