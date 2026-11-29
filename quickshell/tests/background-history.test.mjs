@@ -25,13 +25,14 @@ function service() {
         listAssembly: null,
         historyRequests: {}, exhaustiveHistoryLoads: {}, historyFocus: null,
         messagingAccounts: [], conversations: [], outgoingOperations: [],
+        typingStates: [], readStates: [],
         automaticHistoryNext: null, conversationMessages: {}, conversationCursors: {},
         sendRequest: (type, fields) => { requests.push({type, fields}); return true; },
         historyProgress: () => {}, automaticHistoryPageTimer: { restart() {} },
         console, lastError: '', finishPending() {}, nativePending: false, pendingMessaging: null,
         finishRequest(request) { request.done = true; },
     });
-    vm.runInContext(['utf8ByteLength','expectedReply','sameConversationId','conversationKey','dropAccountEntries','stopHistoryLoad','loadHistory','loadAllHistory','setHistoryFocus','isLoadingAllHistory','replaceMessages','handleLine'].map(extract).join('\n'), context);
+    vm.runInContext(['utf8ByteLength','expectedReply','sameConversationId','conversationKey','dropAccountEntries','stopHistoryLoad','loadHistory','loadAllHistory','setHistoryFocus','isLoadingAllHistory','replaceMessages','removeConversation','handleLine'].map(extract).join('\n'), context);
     return { context, requests };
 }
 test('automatic loading waits for the current page, then stops when focus moves', () => {
@@ -98,6 +99,7 @@ test('removing an account drops that account\'s cached threads', () => {
     c.messagingAccounts = [{id:'fixture'}, {id:'other'}];
     c.conversations = [{id:thread}, {id:other}];
     c.outgoingOperations = [{conversation_id:thread}, {conversation_id:other}];
+    c.typingStates = c.readStates = [{ conversation_id: thread }, { conversation_id: other }];
     c.handleLine(JSON.stringify({protocol:1,type:'account_removed',account_id:'fixture'}));
     assert.deepEqual(Object.keys(c.conversationMessages), ['other:thread']);
     assert.deepEqual(Object.keys(c.conversationCursors), ['other:thread']);
@@ -110,4 +112,21 @@ test('removing an account drops that account\'s cached threads', () => {
     assert.equal(c.conversations[0].id.account_id, 'other');
     assert.equal(c.outgoingOperations.length, 1);
     assert.equal(c.outgoingOperations[0].conversation_id.account_id, 'other');
+    for (const states of [c.typingStates, c.readStates]) {
+        assert.equal(states.length, 1);
+        assert.deepEqual(states[0].conversation_id, other);
+    }
+});
+
+test('removing one conversation clears only its typing and read indicators', () => {
+    const { context: c } = service();
+    const other = { ...thread, local_id: 'other' };
+    c.conversations = [{ id: thread }, { id: other }];
+    c.typingStates = c.readStates = [{ conversation_id: thread }, { conversation_id: other }];
+    c.handleLine(JSON.stringify({ protocol: 1, type: 'conversation_removed', conversation_id: thread }));
+    assert.equal(c.conversations.length, 1);
+    for (const states of [c.typingStates, c.readStates]) {
+        assert.equal(states.length, 1);
+        assert.deepEqual(states[0].conversation_id, other);
+    }
 });

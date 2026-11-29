@@ -202,12 +202,25 @@ pub(crate) struct Session<'a> {
 
 impl Drop for Session<'_> {
     fn drop(&mut self) {
+        self.publish_disconnect();
+        // Keep this peer's admission reserved until the old session's last
+        // update is visible. A replacement may publish immediately on admission.
+        self.backend
+            .inner
+            .lock()
+            .unwrap()
+            .connecting
+            .remove(&self.peer.id);
+    }
+}
+
+impl Session<'_> {
+    fn publish_disconnect(&self) {
         // Events are collected under the lock and emitted after it drops:
         // callbacks may call back into the backend (screensaver refresh does),
         // and emitting under the lock would deadlock the session thread.
         let pending_events = {
             let mut inner = self.backend.inner.lock().unwrap();
-            inner.connecting.remove(&self.peer.id);
             let pairing_changed = inner.pending.remove(&self.peer.id).is_some();
             if !self.published {
                 drop(inner);
@@ -1704,6 +1717,53 @@ mod tests {
         release_source(&mut inner, source);
         assert!(!admit_source(&mut inner, source, now));
         assert!(admit_source(&mut inner, source, now + ATTEMPT_WINDOW));
+    }
+
+    #[test]
+    fn peer_slot_is_held_until_disconnect_publication_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = NativeBackend::open(dir.path().join("native")).unwrap();
+        let peer = Peer {
+            id: "phone".into(),
+            name: "Phone".into(),
+            fingerprint: "phone".into(),
+            nickname: None,
+            file_downloads: false,
+            files_v2: false,
+            volume_control: false,
+            screen_capture: false,
+        };
+        {
+            let mut inner = backend.inner.lock().unwrap();
+            inner.connecting.insert(peer.id.clone());
+            inner.peers.peers.insert(peer.id.clone(), peer.clone());
+        }
+        let runtime = backend.inner.clone();
+        let (device, updates) = std::sync::mpsc::channel();
+        let event: EventSink = Arc::new(move |update| {
+            if let StateEvent::Device(DeviceEvent::Updated(offline)) = update {
+                // The daemon callback must be able to look at the backend,
+                // but a replacement cannot claim its identity slot yet.
+                assert!(!offline.connected);
+                assert!(!runtime.lock().unwrap().connecting.insert("phone".into()));
+                device.send(offline.id).unwrap();
+            }
+        });
+        drop(Session {
+            backend: &backend,
+            peer,
+            event: &event,
+            published: true,
+        });
+        assert_eq!(updates.try_recv().unwrap(), DeviceId::new("native:phone"));
+        assert!(
+            backend
+                .inner
+                .lock()
+                .unwrap()
+                .connecting
+                .insert("phone".into())
+        );
     }
 
     #[test]

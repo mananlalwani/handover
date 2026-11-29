@@ -39,5 +39,5 @@ internal fun MainActivity.featurePage(
         sections.forEach { section ->
             addView(section, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
         }
-    }
+    }.also { activity.registerPage("feature:$title", it) }
 }

@@ -89,4 +89,45 @@ class DevWorkflowTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError): module['start']()
             self.assertEqual(calls[-1], ['systemctl','--user','start','handoverd.service','handover-desktop.service'])
 
+    def test_failed_active_rebuild_restores_dev_snapshot_and_saved_stable_state(self):
+        module = self.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = root/'data'; data.mkdir()
+            builds = data/'builds'; builds.mkdir()
+            previous = builds/'old'; previous.mkdir()
+            replacement = builds/'new'; replacement.mkdir()
+            (data/'current').symlink_to(previous)
+            config = root/'config'; config.mkdir()
+            saved_stable = config/'previous-services.json'
+            saved_stable.write_text('["handoverd.service"]')
+            starts = []
+            def start():
+                starts.append((data/'current').resolve())
+                if len(starts) == 1:
+                    raise RuntimeError('synthetic Dev restart failure')
+            with patch.dict(module['activate_build'].__globals__, {
+                'DATA': data, 'install': Mock(), 'start': start, 'run': Mock()
+            }), patch('subprocess.run', return_value=SimpleNamespace(returncode=0)):
+                with self.assertRaisesRegex(RuntimeError, 'synthetic Dev restart failure'):
+                    module['activate_build'](replacement)
+            self.assertEqual((data/'current').resolve(), previous)
+            self.assertEqual(starts, [replacement, previous])
+            self.assertEqual(saved_stable.read_text(), '["handoverd.service"]')
+
+    def test_first_build_does_not_attempt_active_dev_recovery(self):
+        module = self.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = root/'data'
+            destination = root/'build'
+            destination.mkdir()
+            start = Mock()
+            with patch.dict(module['activate_build'].__globals__, {
+                'DATA': data, 'install': Mock(), 'start': start, 'run': Mock()
+            }), patch('subprocess.run', return_value=SimpleNamespace(returncode=3)):
+                module['activate_build'](destination)
+            self.assertEqual((data/'current').resolve(), destination)
+            start.assert_not_called()
+
 if __name__ == '__main__': unittest.main()

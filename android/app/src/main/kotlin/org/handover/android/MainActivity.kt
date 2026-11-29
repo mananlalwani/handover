@@ -53,8 +53,12 @@ class MainActivity : android.app.Activity() {
     private lateinit var homeConnect: Button
     internal var pageScroll: ScrollView? = null
     internal val pagePositions = java.util.WeakHashMap<View, Int>()
+    internal val pagesByKey = linkedMapOf<String, View>()
+    private val pageKeys = java.util.WeakHashMap<View, String>()
     internal lateinit var pageHost: LinearLayout
     internal var homePage: View? = null
+    private var restoredPageKey: String? = null
+    private var restoredPageScrollY: Int = 0
     private var shownPairCode: String? = null
     private var pairDialog: AlertDialog? = null
     private var testCounter = 1
@@ -731,6 +735,8 @@ class MainActivity : android.app.Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoredPageKey = savedInstanceState?.getString(STATE_PAGE_KEY)
+        restoredPageScrollY = savedInstanceState?.getInt(STATE_PAGE_SCROLL_Y) ?: 0
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -1231,12 +1237,18 @@ class MainActivity : android.app.Activity() {
             ))
         }
         homePage = home
+        registerPage("home", home)
         pageHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isFocusableInTouchMode = true
             setPadding(dp(20), dp(20), dp(20), dp(32))
         }
-        showPage(home)
+        if (restoredPageKey == "feature:Notifications") openNotificationForwarding()
+        val initialPage = restoredPageKey?.let(pagesByKey::get) ?: home
+        if (initialPage !== home && restoredPageScrollY > 0) {
+            pagePositions[initialPage] = restoredPageScrollY
+        }
+        showPage(initialPage)
 
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
@@ -1261,6 +1273,21 @@ class MainActivity : android.app.Activity() {
             insets
         }
         setContentView(content)
+        if (savedInstanceState != null) {
+            pageScroll?.post { pageScroll?.scrollTo(0, restoredPageScrollY) }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val activePage = if (::pageHost.isInitialized && pageHost.childCount > 0) pageHost.getChildAt(0) else null
+        outState.putString(STATE_PAGE_KEY, activePage?.let(pageKeys::get) ?: "home")
+        outState.putInt(STATE_PAGE_SCROLL_Y, pageScroll?.scrollY ?: 0)
+        super.onSaveInstanceState(outState)
+    }
+
+    internal fun registerPage(key: String, page: View) {
+        pageKeys[page] = key
+        pagesByKey[key] = page
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -1329,6 +1356,8 @@ class MainActivity : android.app.Activity() {
     }
 
     companion object {
+        private const val STATE_PAGE_KEY = "main.selected_page"
+        private const val STATE_PAGE_SCROLL_Y = "main.page_scroll_y"
         internal const val LOCAL_NETWORK_REQUEST = 42
         internal const val POST_NOTIFICATIONS_REQUEST = 43
         internal const val CALL_PERMISSIONS_REQUEST = 45

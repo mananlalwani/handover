@@ -70,6 +70,36 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun recreationRestoresTheSelectedPageAndItsScrollPosition() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val entry = views(activity.pageHost).filterIsInstance<TextView>()
+                    .first { it.text.toString() == "Permissions" }
+                (entry.parent as View).performClick()
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity -> activity.pageScroll!!.scrollTo(0, 240) }
+            instrumentation.waitForIdleSync()
+            var priorScroll = 0
+            scenario.onActivity { activity ->
+                assertTrue(views(activity.pageHost).filterIsInstance<TextView>()
+                    .any { it.text.toString() == "Permissions" && androidx.core.view.ViewCompat.isAccessibilityHeading(it) })
+                priorScroll = activity.pageScroll!!.scrollY
+                assertTrue("The selected page has scrollable content", priorScroll > 0)
+            }
+
+            scenario.recreate()
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity ->
+                assertTrue(views(activity.pageHost).filterIsInstance<TextView>()
+                    .any { it.text.toString() == "Permissions" && androidx.core.view.ViewCompat.isAccessibilityHeading(it) })
+                assertEquals(priorScroll, activity.pageScroll!!.scrollY)
+            }
+        }
+    }
+
+    @Test
     @androidx.test.filters.SdkSuppress(minSdkVersion = 30)
     fun leavingNotificationSearchClosesTheKeyboard() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
