@@ -41,5 +41,6 @@ storage use a bounded aggregate quota with free-space reserve.
 Linux file browsing toward a phone is opt-in per peer. Notifications, media,
 audio, files, clipboard, and device commands are accepted only on an authenticated
 session. Release assets have a published checksum and build provenance
-attestation. The Android production signing key is available only through the
-protected `android-release` environment; Dev CI uses a separate key and package.
+attestation. Android production signing values must exist only in the protected
+`android-release` environment. Repository copies bypass its review gate and must
+be removed after migration. Dev CI uses a separate key and package.
