@@ -57,13 +57,17 @@ class HandoverForegroundService : Service() {
         ACTION_CONNECT_QR -> transport.connectQr(intent.getStringExtra("invitation").orEmpty()).let { START_STICKY }
         ACTION_CONNECT -> transport.connectTo(intent.getStringExtra(EXTRA_ADDRESS).orEmpty()).let { START_STICKY }
         ACTION_SHARE_URL -> {
-            if (!transport.shareUrl(intent.getStringExtra(EXTRA_URL).orEmpty())) {
+            if (!transport.shareUrl(intent.getStringExtra(EXTRA_URL).orEmpty(),
+                    intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty())) {
                 sendBroadcast(Intent(ACTION_SHARE_QUEUE_FAILED).setPackage(packageName))
             }
             START_STICKY
         }
         ACTION_SHARE_FILE -> {
-            if (intent.getParcelableExtra<Uri>(EXTRA_URI)?.let { transport.shareFile(it) } != true) {
+            if (intent.getParcelableExtra<Uri>(EXTRA_URI)?.let {
+                    transport.shareFile(it, intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty(),
+                        intent.getStringExtra(EXTRA_NAME).orEmpty())
+                } != true) {
                 sendBroadcast(Intent(ACTION_SHARE_QUEUE_FAILED).setPackage(packageName))
             }
             START_STICKY
@@ -210,6 +214,8 @@ class HandoverForegroundService : Service() {
         const val ACTION_CONNECT = "org.handover.android.CONNECT"
         const val EXTRA_CODE = "code"
         const val EXTRA_ADDRESS = "address"
+        internal const val EXTRA_EXPECTED_PEER = "expected_peer"
+        internal const val EXTRA_NAME = "confirmed_name"
         const val ACTION_SHARE_URL = "org.handover.android.SHARE_URL"
         const val ACTION_SHARE_FILE = "org.handover.android.SHARE_FILE"
         const val ACTION_SHARE_QUEUE_FAILED = "org.handover.android.SHARE_QUEUE_FAILED"

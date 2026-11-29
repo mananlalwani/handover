@@ -182,8 +182,11 @@ Native transfers also carry HTML and URI clipboard data. Image and other
 file-backed clipboard items up to 10 MiB use the authenticated file stream and
 retain their MIME type. On Android, tap "Send file to desktop" to choose one
 file, or share a file or URL from another app to Handover. The phone must be
-connected to its paired desktop. Check Activity > Recent transfers for the
-receiver's result. A queued transfer is not a delivery confirmation.
+connected to its paired desktop. On Android 15 and newer, Handover checks that
+the app offering a file had read access to it; older Android versions use the
+Handover picker for files rather than trusting another app's file grant. Check
+Activity > Recent transfers for the receiver's result. A queued transfer is not
+a delivery confirmation.
 
 To browse phone files entirely from Linux, select Share all phone storage in the
 Android app's Remote desktop page and allow all-files access once. This mode
@@ -199,6 +202,20 @@ Android protects other apps' private data and system files even with this
 permission. See [Android's all-files access rules](https://developer.android.com/training/data-storage/manage-all-files).
 Share one folder instead offers narrower access. Stop sharing disables remote
 file access in either mode. Both apps need requested-download support.
+
+The reverse direction is off by default. Linux desktop file names are not
+listed to a paired phone until the user opts in. Choose a dedicated directory
+for that pairing:
+
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse"
+printf '%s\n' "$HOME/Public" > "${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse/PEER_FINGERPRINT.root"
+```
+
+`PEER_FINGERPRINT` is the 64-character SHA-256 fingerprint for that phone from
+`handoverctl native peers`. Handover will not list outside the chosen root, and
+it does not follow symlinks while serving listings. Remove the file to turn the
+direction off.
 
 The Android app also provides presentation controls, a pointer pad, and Linux
 volume controls. These commands report acceptance of the request; they do not
@@ -223,12 +240,22 @@ reports an active call. Stop using laptop disarms it. See the
   utility or the setting is unavailable. Completed downloads are not
   automatically deleted; the aggregate receive quota bounds transfers still in
   progress. Older builds' private receive cache remains in Handover state.
+- Android received files have a separate aggregate cap of 128 files or 2 GiB,
+  including files still arriving, and Handover keeps 256 MiB of free space.
+  Enforce this same reserve on both platforms for complete downloads.
 - Google Messages authentication stays inside the native helper and desktop
   credential store. It does not enter
   Handover's normalized state. Never put login bundles in command arguments,
   shell history, logs, or committed files.
 - Handover logs identifiers, counts, and state transitions, not message bodies,
   notification text, URLs, tokens, keys, or file contents.
+- On the phone, Handover refuses notification actions and replies while the
+  device is locked. It also hides actions that require device authentication
+  and never treats a displayed action differently from an executed one.
+- Linux desktop file browsing is per-peer and disabled until a root file exists
+  under `handover/desktop-browse` in the user configuration directory.
+- Release assets have a published `SHA256SUMS` file and a GitHub build
+  provenance attestation. Verify both before installing a download.
 
 ## Troubleshooting
 

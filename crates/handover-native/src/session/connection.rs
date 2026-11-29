@@ -138,8 +138,10 @@ impl NativeBackend {
             if !known {
                 inner
                     .pending
-                    .retain(|_, candidate| candidate.created.elapsed() < Duration::from_secs(120));
-                if inner.pending.len() >= MAX_SESSIONS {
+                    .retain(|_, candidate| candidate.created.elapsed() < PAIRING_TIMEOUT);
+                // Pairing must not occupy the full listener pool. Initial
+                // TLS admission still has a separate, short deadline.
+                if inner.pending.len() >= MAX_PENDING_PAIRINGS {
                     inner.connecting.remove(&id);
                     return Err(NativeError::InvalidFrame);
                 }
@@ -175,6 +177,16 @@ impl NativeBackend {
             published: false,
         };
         if !known {
+            let deadline = self
+                .inner
+                .lock()
+                .unwrap()
+                .pending
+                .get(&id)
+                .ok_or(NativeError::InvalidFrame)?
+                .created
+                + PAIRING_TIMEOUT;
+            tls.get_mut().start_pairing(deadline);
             // Created after the session guard so a failed opening write
             // still releases the identity slot for a fresh ceremony.
             write_frame(
@@ -193,13 +205,10 @@ impl NativeBackend {
             // through local IPC, the phone by repeating the code it
             // displayed. Pairing completes only when the local approval and
             // the matching phone confirmation meet within one ceremony.
-            let started = Instant::now();
             let mut opened = false;
             let mut phone_confirmed = false;
             loop {
-                if started.elapsed() > Duration::from_secs(120) {
-                    return Err(NativeError::InvalidFrame);
-                }
+                tls.get_ref().remaining_time()?;
                 match read_frame(&mut tls) {
                     Ok(Message::PairOpen {
                         protocol: WIRE_VERSION,
@@ -263,6 +272,7 @@ impl NativeBackend {
                 }
                 let mut inner = self.inner.lock().unwrap();
                 if phone_confirmed && inner.pending.get(&id).is_some_and(|p| p.approved) {
+                    tls.get_mut().finish_setup()?;
                     let mut peers = inner.peers.clone();
                     peers.peers.insert(id.clone(), peer.clone());
                     self.save_peers(&peers)?;
@@ -883,7 +893,7 @@ impl NativeBackend {
                     if !valid_transfer_id(&request_id) {
                         return Err(NativeError::InvalidFrame);
                     }
-                    let response = match list_local_directory(&path) {
+                    let response = match list_local_directory(&id, &path) {
                         Ok(entries) => Message::FilesystemEntries {
                             protocol: WIRE_VERSION,
                             request_id,

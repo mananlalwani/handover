@@ -121,7 +121,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             }
         }
         "audio_stop" -> stopLaptopAudio(message.optString("stream_id"))
-        "ping" -> send(JSONObject().put("type", "pong").put("protocol", 1))
+        "ping" -> sendPairing(JSONObject().put("type", "pong").put("protocol", 1))
         "pong" -> Unit
         "filesystem_list" -> {
             if (serverFingerprint == null) return
@@ -169,7 +169,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             serverCommit = commit
             approvalGranted = false
             val nonce = ownNonce ?: return
-            send(JSONObject().put("type", "pair_open").put("protocol", 1).put("nonce", nonce))
+            sendPairing(JSONObject().put("type", "pair_open").put("protocol", 1).put("nonce", nonce))
         }
         "pair_open" -> {
             if (serverFingerprint != null) return
@@ -219,7 +219,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             confirmedAudioControls = null
             releaseWakeLock()
         }
-        "battery_request" -> sendBattery()
+        "battery_request" -> if (pairedOutput() != null) sendBattery()
         "ring" -> handleAudibleCommand(message, "ring")
         "user_ping" -> handleAudibleCommand(message, "ping")
         "keep_awake" -> {

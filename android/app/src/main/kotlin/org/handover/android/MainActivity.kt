@@ -63,6 +63,7 @@ class MainActivity : android.app.Activity() {
     private var pairDialog: AlertDialog? = null
     private var testCounter = 1
     private var reconnectPromptShown = false
+    private val checkingShare = java.util.concurrent.atomic.AtomicBoolean()
     internal var sharedFolderStatus: TextView? = null
     internal fun refreshSharedFolderStatus() {
         val prefs = getSharedPreferences("handover_native_peers", MODE_PRIVATE)
@@ -742,7 +743,11 @@ class MainActivity : android.app.Activity() {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
             ) { handleBackNavigation() }
         }
-        if (savedInstanceState == null) handleShareIntent(intent)
+        if (savedInstanceState == null) handleShareIntent(intent) { uri ->
+            android.os.Build.VERSION.SDK_INT >= 35 && initialCaller.checkContentUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
         if (android.os.Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED) {
             HandoverForegroundService.startIfPaired(this)
         }
@@ -1292,7 +1297,11 @@ class MainActivity : android.app.Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleShareIntent(intent)
+        if (intent != null) handleShareIntent(intent) { uri ->
+            android.os.Build.VERSION.SDK_INT >= 35 && currentCaller.checkContentUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -1319,13 +1328,33 @@ class MainActivity : android.app.Activity() {
     private fun confirmShare(share: DesktopShare) {
         if (!canSendToDesktop()) return
         val target = NativeTransport.trustedPeerFingerprint(this) ?: return
-        val description = when (share) {
-            is DesktopShare.Files -> if (share.uris.size == 1) "Send this file" else "Send ${share.uris.size} files"
-            is DesktopShare.Url -> "Send this link"
+        when (share) {
+            is DesktopShare.Url -> showShareConfirmation(share, target, emptyList(), share.value)
+            is DesktopShare.Files -> {
+                if (!checkingShare.compareAndSet(false, true)) return
+                Thread({
+                    val names = runCatching {
+                        share.uris.map { NativeTransport.shareDisplayName(contentResolver, it) ?: error("Invalid name") }
+                    }.getOrNull()
+                    runOnUiThread {
+                        checkingShare.set(false)
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (names == null) {
+                            android.widget.Toast.makeText(this, "Could not read the selected file names.",
+                                android.widget.Toast.LENGTH_LONG).show()
+                        } else {
+                            showShareConfirmation(share, target, names, names.joinToString("\n"))
+                        }
+                    }
+                }, "handover-share-confirmation").start()
+            }
         }
+    }
+
+    private fun showShareConfirmation(share: DesktopShare, target: String, names: List<String>, items: String) {
         AlertDialog.Builder(this)
             .setTitle(R.string.send_to_pc)
-            .setMessage("$description to paired desktop $target?")
+            .setMessage("Send to paired desktop $target?\n\n$items")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send") { _, _ ->
                 if (!canSendToDesktop()) return@setPositiveButton
@@ -1335,24 +1364,24 @@ class MainActivity : android.app.Activity() {
                         android.widget.Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                // Each file keeps its own transfer ID and eventual result.
-                // Pass the URI grant to the service for asynchronous streaming.
-                share.serviceIntents(this).forEach { service ->
-                    startForegroundService(service)
-                }
+                share.serviceIntents(this, target, names).forEach(::startForegroundService)
             }.show()
     }
 
-    private fun handleShareIntent(intent: Intent) {
+    private fun handleShareIntent(intent: Intent, callerCanRead: (Uri) -> Boolean) {
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val share = DesktopShare.fromIntent(intent)
-        if (share == null) {
-            android.widget.Toast.makeText(this,
-                "Share a web link or up to 32 files. Each file must be no larger than 100 MiB.",
-                android.widget.Toast.LENGTH_LONG).show()
+        val refusal = when {
+            share == null -> "Share a web link or up to 32 files. Each file must be no larger than 100 MiB."
+            share is DesktopShare.Files && !share.uris.all { runCatching { callerCanRead(it) }.getOrDefault(false) } ->
+                "Handover could not verify that this app can access the files. Choose them in Handover instead."
+            else -> null
+        }
+        if (refusal != null) {
+            android.widget.Toast.makeText(this, refusal, android.widget.Toast.LENGTH_LONG).show()
             return
         }
-        confirmShare(share)
+        confirmShare(requireNotNull(share))
     }
 
     companion object {

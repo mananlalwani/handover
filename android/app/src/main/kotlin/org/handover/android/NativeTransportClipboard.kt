@@ -131,36 +131,24 @@ internal fun NativeTransport.sendClipboardPayload(clip: android.content.ClipData
         (uri?.toByteArray(Charsets.UTF_8)?.size ?: 0)
     if (richSize > 48 * 1024 || (html?.toByteArray(Charsets.UTF_8)?.size ?: 0) > 32 * 1024 ||
         (uri?.toByteArray(Charsets.UTF_8)?.size ?: 0) > 32 * 1024) return false
-    send(JSONObject().put("type", "clipboard_post").put("protocol", 1).put("text", text).apply {
+    return send(JSONObject().put("type", "clipboard_post").put("protocol", 1).put("text", text).apply {
         if (!html.isNullOrEmpty()) put("html", html)
         if (!uri.isNullOrEmpty()) put("uri", uri)
     })
-    return true
 }
 
 internal fun NativeTransport.sendClipboardFile(uri: Uri, mime: String): Boolean {
-    if (serverFingerprint == null || socket?.isClosed != false || output == null) return false
+    val session = pairedOutput() ?: return false
     val metadata = runCatching { fileMetadata(context.contentResolver, uri, null) }.getOrNull() ?: return false
     if (metadata.second > 10 * 1024 * 1024) return false
     return enqueue {
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val transferId = UUID.randomUUID().toString().replace("-", "")
-                writeNow(JSONObject().put("type", "clipboard_file").put("protocol", 1)
-                    .put("transfer_id", transferId)
-                    .put("name", metadata.first).put("size", metadata.second).put("mime", mime))
-                val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                var remaining = metadata.second
-                while (remaining > 0) {
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                    if (count <= 0) throw java.io.EOFException("clipboard changed while reading")
-                    synchronized(outputLock) { output?.write(buffer, 0, count) ?: throw java.io.IOException("disconnected") }
-                    remaining -= count
-                }
-                synchronized(outputLock) { output?.flush() ?: throw java.io.IOException("disconnected") }
-            } ?: throw java.io.FileNotFoundException(uri.toString())
+            if (!ownsOutput(session)) return@enqueue
+            val transferId = UUID.randomUUID().toString().replace("-", "")
+            streamOutboundFile(session, uri, metadata.second, JSONObject().put("type", "clipboard_file").put("protocol", 1)
+                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second).put("mime", mime))
         } catch (_: Exception) {
-            socket?.close()
+            runCatching(session.socket::close)
         }
     }
 }

@@ -541,7 +541,7 @@ impl NativeBackend {
         let mut inner = self.inner.lock().unwrap();
         inner
             .pending
-            .retain(|_, candidate| candidate.created.elapsed() < Duration::from_secs(120));
+            .retain(|_, candidate| candidate.created.elapsed() < PAIRING_TIMEOUT);
         inner
             .pending
             .values()
@@ -556,7 +556,7 @@ impl NativeBackend {
         let mut inner = self.inner.lock().unwrap();
         inner
             .pending
-            .retain(|_, candidate| candidate.created.elapsed() < Duration::from_secs(120));
+            .retain(|_, candidate| candidate.created.elapsed() < PAIRING_TIMEOUT);
         let candidate = inner
             .pending
             .get_mut(id)

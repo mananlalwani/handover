@@ -43,55 +43,62 @@ import org.handover.android.NativeTransport.Companion.transferDeadlineExpired
 import org.handover.android.NativeTransport.Companion.uniqueDestination
 
 /** Sends a URL to the one explicitly paired desktop. */
-fun NativeTransport.shareUrl(url: String): Boolean {
-    if (serverFingerprint == null || socket?.isClosed != false || output == null || !isValidShareUrl(url)) return false
+internal fun NativeTransport.shareUrl(url: String, expectedPeer: String): Boolean {
+    val session = pairedOutput()?.takeIf { it.fingerprint == expectedPeer } ?: return false
+    if (!isValidShareUrl(url)) return false
     val transferId = registerTransfer("url", url, Uri.parse(url)) ?: return false
-    return if (enqueue {
-        announceAccepted(transferId)
-        writeNow(JSONObject().put("type", "share_url").put("protocol", 1)
-            .put("transfer_id", transferId).put("url", url))
-    }) true else {
-        completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
-        false
-    }
+    return enqueue {
+        try {
+            withPairedOutput(session) { stream ->
+                write(stream, JSONObject().put("type", "share_url").put("protocol", 1)
+                    .put("transfer_id", transferId).put("url", url))
+            }
+            announceAccepted(transferId)
+        } catch (_: Exception) {
+            completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
+            runCatching(session.socket::close)
+        }
+    }.also { if (!it) completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED) }
 }
 
-/**
- * Streams a content URI after its JSON header. The operation is serialized
- * with every other writer so raw bytes can never be mistaken for a frame.
- */
-fun NativeTransport.shareFile(uri: Uri, requestedName: String? = null): Boolean {
-    if (serverFingerprint == null || socket?.isClosed != false || output == null) return false
-    val metadata = runCatching { fileMetadata(context.contentResolver, uri, requestedName) }.getOrNull() ?: return false
+internal fun NativeTransport.shareFile(uri: Uri, expectedPeer: String, expectedName: String): Boolean {
+    val session = pairedOutput()?.takeIf { it.fingerprint == expectedPeer } ?: return false
+    val metadata = runCatching { fileMetadata(context.contentResolver, uri, null) }.getOrNull() ?: return false
+    if (metadata.first != expectedName) return false
     val transferId = registerTransfer("file", metadata.first, uri) ?: return false
     return enqueue {
-        announceAccepted(transferId)
         try {
-            val resolver = context.contentResolver
-            resolver.openInputStream(uri)?.use { input ->
-                writeNow(JSONObject().put("type", "share_file").put("protocol", 1)
-                    .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second))
-                val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                var remaining = metadata.second
-                while (remaining > 0) {
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                    if (count < 0) throw java.io.EOFException("file changed while sharing")
-                    if (count == 0) continue
-                    synchronized(outputLock) { output?.write(buffer, 0, count) ?: throw java.io.IOException("disconnected") }
-                    remaining -= count
-                }
-                synchronized(outputLock) { output?.flush() ?: throw java.io.IOException("disconnected") }
-            } ?: throw java.io.FileNotFoundException(uri.toString())
+            if (!ownsOutput(session)) throw java.io.IOException("Connection changed")
+            announceAccepted(transferId)
+            streamOutboundFile(session, uri, metadata.second, JSONObject().put("type", "share_file").put("protocol", 1)
+                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second))
         } catch (error: Exception) {
-            // A partial raw stream cannot be resynchronized as JSON. Drop
-            // the authenticated session so the receiver deletes its temp.
+            // A partial raw stream cannot be resynchronized as JSON. Only
+            // disconnect the session that owned this file.
             Log.w(TAG, "native file share failed: ${error.javaClass.simpleName}")
             completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
-            socket?.close()
+            runCatching(session.socket::close)
         }
-    }.also { accepted ->
-        if (!accepted) completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
-    }
+    }.also { if (!it) completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED) }
+}
+
+/** Serialize the frame and its bytes on the writer, never switching streams. */
+internal fun NativeTransport.streamOutboundFile(
+    session: NativeTransport.OutputSession, uri: Uri, size: Long, header: JSONObject,
+) {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        withPairedOutput(session) { write(it, header) }
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var remaining = size
+        while (remaining > 0) {
+            if (!ownsOutput(session)) throw java.io.IOException("Connection changed")
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (count <= 0) throw EOFException("file changed while sharing")
+            withPairedOutput(session) { it.write(buffer, 0, count) }
+            remaining -= count
+        }
+        withPairedOutput(session) { it.flush() }
+    } ?: throw java.io.FileNotFoundException()
 }
 
 /** Request a directory listing from the paired Linux daemon. The daemon
@@ -121,6 +128,24 @@ fun NativeTransport.requestLinuxCommands(): Boolean {
     return true
 }
 internal fun NativeTransport.receiveFile(input: BufferedInputStream, transferId: String, name: String, size: Long) {
+    receiveWithinQuota(transferId, size, ReceivedDownloadQuota.Destination.DOWNLOADS) {
+        receiveRegularFile(input, transferId, name, size)
+    }
+}
+
+private inline fun NativeTransport.receiveWithinQuota(
+    transferId: String, size: Long, destination: ReceivedDownloadQuota.Destination, receive: () -> Unit,
+) {
+    val reservation = runCatching { receivedDownloadQuota.reserve(size, destination) }.getOrNull()
+    if (reservation == null) {
+        // The announced raw bytes cannot be skipped as if they were frames.
+        sendTransferFailureAndClose(transferId, TRANSFER_STORAGE)
+        return
+    }
+    reservation.use { receive() }
+}
+
+private fun NativeTransport.receiveRegularFile(input: BufferedInputStream, transferId: String, name: String, size: Long) {
     if (Build.VERSION.SDK_INT >= 29) {
         receivePublicDownload(input, transferId, name, size)
         return
@@ -197,6 +222,14 @@ internal fun NativeTransport.receiveClipboardFile(
     size: Long,
     mime: String,
 ) {
+    receiveWithinQuota(transferId, size, ReceivedDownloadQuota.Destination.CLIPBOARD) {
+        receiveClipboardFileWithinQuota(input, transferId, name, size, mime)
+    }
+}
+
+private fun NativeTransport.receiveClipboardFileWithinQuota(
+    input: BufferedInputStream, transferId: String, name: String, size: Long, mime: String,
+) {
     if (Build.VERSION.SDK_INT < 29) {
         sendTransferFailureAndClose(transferId, TRANSFER_STORAGE)
         return
@@ -247,7 +280,7 @@ internal fun NativeTransport.receiveClipboardFile(
 }
 
 @SuppressLint("NewApi")
-internal fun NativeTransport.receivePublicDownload(
+private fun NativeTransport.receivePublicDownload(
     input: BufferedInputStream, transferId: String, name: String, size: Long,
 ) {
     val values = ContentValues().apply {
@@ -338,16 +371,20 @@ internal fun NativeTransport.sendTransferResult(transferId: String, status: Stri
     val result = JSONObject().put("type", "share_result").put("protocol", 1)
         .put("transfer_id", transferId).put("status", status)
     reason?.let { result.put("reason", it) }
-    if (!enqueue { writeNow(result) }) socket?.close()
+    val session = pairedOutput() ?: return
+    if (!sendTo(session, result)) runCatching(session.socket::close)
 }
 
 internal fun NativeTransport.sendTransferFailureAndClose(transferId: String, reason: String) {
+    val session = pairedOutput() ?: return
     if (isTransferId(transferId)) {
         val result = JSONObject().put("type", "share_result").put("protocol", 1)
             .put("transfer_id", transferId).put("status", "failed").put("reason", reason)
-        runCatching { writerExecutor.submit { writeNow(result) }.get(2, TimeUnit.SECONDS) }
+        runCatching {
+            writerExecutor.submit { withPairedOutput(session) { write(it, result) } }.get(2, TimeUnit.SECONDS)
+        }
     }
-    socket?.close()
+    runCatching(session.socket::close)
 }
 
 internal fun NativeTransport.registerTransfer(kind: String, name: String, uri: Uri?, requestedId: String? = null): String? {
