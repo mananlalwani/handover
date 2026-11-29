@@ -97,19 +97,19 @@ Save the base64 output as the repository Actions secret
 Android can update installed Dev builds. This CI key must remain separate from
 the local Dev keystore and the production release key.
 
-Before running a production release, create a GitHub Actions environment named
-`android-release` in **Settings → Environments**. Add the desired protection
-rules there, such as required reviewers and allowed deployment tags, then add
-these environment secrets:
+The production Android job uses a GitHub Actions environment named
+`android-release` with required reviewers. The repository currently keeps these
+four production values as repository secrets:
 
 - `HANDOVER_ANDROID_KEYSTORE_B64`
 - `HANDOVER_ANDROID_STORE_PASSWORD`
 - `HANDOVER_ANDROID_KEY_ALIAS`
 - `HANDOVER_ANDROID_KEY_PASSWORD`
 
-The Android release job reads those secrets only after the `android-release`
-environment permits the deployment. Keep all four production values out of
-repository secrets and separate from `HANDOVER_DEV_KEYSTORE_B64`.
+The environment gate applies before the job starts. For stricter separation,
+move the four values to environment secrets with the same names and remove the
+repository copies. Refresh their creation dates after any deliberate rotation.
+Keep them separate from `HANDOVER_DEV_KEYSTORE_B64`.
 
 Release assets include `SHA256SUMS` and a GitHub build provenance attestation
 for the Linux archive and Android APK. After downloading an artifact and
