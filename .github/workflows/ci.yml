@@ -211,51 +211,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           force-avd-creation: false
-          script: |
-            set -eu
-            cd android
-            adb shell settings put secure show_ime_with_hard_keyboard 1
-            adb shell input keyevent 82
-            ./gradlew assembleDebug
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            appops_mode="$(python3 ../scripts/android-workflow-validation.py appops '${{ matrix.storage_permission }}')"
-            for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              if adb shell cmd appops set --uid org.handover.android MANAGE_EXTERNAL_STORAGE "$appops_mode"; then
-                break
-              fi
-              test "$attempt" -lt 10
-              sleep 1
-            done
-            ./gradlew connectedDebugAndroidTest
-            python3 - "${{ matrix.storage_permission }}" <<'PY'
-            import glob
-            import sys
-            import xml.etree.ElementTree as ElementTree
-
-            permission = sys.argv[1]
-            suites = {}
-            for path in glob.glob('app/build/outputs/androidTest-results/connected/debug/TEST-*.xml'):
-                for suite in ElementTree.parse(path).getroot().iter('testsuite'):
-                    suites[suite.get('name')] = suite
-            required = {
-                'org.handover.android.PhoneStorageInstrumentedTest': (
-                    'deniedPermissionRejectsListingsAndDownloads' if permission == 'denied'
-                    else 'grantedPermissionServesVolumesAndOriginalBytesAndStopSharingRevokesAccess'
-                ),
-            }
-            if permission == 'granted':
-                required['org.handover.android.PhoneFileTransfersInstrumentedTest'] = (
-                    'pagedSnapshotReturnsEveryEntryBeyondLegacyLimit'
-                )
-            for name, required_test in required.items():
-                suite = suites.get(name)
-                if suite is None:
-                    raise SystemExit(f'missing test suite {name}')
-                cases = [case for case in suite.findall('testcase')
-                         if case.get('name', '').startswith(required_test)]
-                if not cases or any(case.find('skipped') is not None for case in cases):
-                    raise SystemExit(f'{name} did not run {required_test}')
-            PY
+          script: bash scripts/test-android-framework.sh ${{ matrix.storage_permission }}
 
   quickshell:
     runs-on: ubuntu-latest

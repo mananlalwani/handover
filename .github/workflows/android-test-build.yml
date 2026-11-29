@@ -53,12 +53,12 @@ jobs:
           echo "HANDOVER_DEV_VERSION_CODE=$code" >> "$GITHUB_ENV"
       - name: Build Dev APK and run Android checks
         run: ./gradlew :app:assembleDev :app:lintDev :app:testDebugUnitTest
-      - name: Check Dev package and signing identity
+      - name: Check Dev package and APK signature
         run: |
           apk=app/build/outputs/apk/dev/app-dev.apk
           test -s "$apk"
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt" dump badging "$apk" | python3 ../scripts/android-workflow-validation.py package org.handover.android.dev "$HANDOVER_DEV_VERSION_CODE"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --print-certs "$apk" | grep -F 'Signer #1 certificate'
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose --print-certs "$apk"
       - name: Upload signed Dev APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
