@@ -47,6 +47,7 @@ jobs:
 
   android:
     runs-on: ubuntu-24.04
+    environment: android-release
     defaults:
       run:
         working-directory: android
