@@ -1,15 +1,27 @@
 package org.handover.android
 
 import android.content.ComponentName
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
 @RunWith(AndroidJUnit4::class)
 class DesktopShareInstrumentedTest {
@@ -21,6 +33,104 @@ class DesktopShareInstrumentedTest {
 
     private fun multiple(uris: List<Uri>) = Intent(Intent.ACTION_SEND_MULTIPLE)
         .setType("image/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+
+    private fun picked(uris: List<Uri>) = Intent().apply {
+        clipData = ClipData.newRawUri("Selected files", uris.first()).apply {
+            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+        }
+    }
+
+    @Test fun filePickerAllowsMultipleOpenableFilesAndSingleResultsStillWork() {
+        val picker = DesktopShare.filePickerIntent()
+        assertEquals(Intent.ACTION_GET_CONTENT, picker.action)
+        assertEquals("*/*", picker.type)
+        assertTrue(picker.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(picker.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertTrue(picker.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(listOf(photo), DesktopShare.fromPickerResult(Intent().setData(photo))!!.uris)
+        assertEquals(listOf(photo), DesktopShare.fromPickerResult(picked(listOf(photo)))!!.uris)
+        assertNull(DesktopShare.fromPickerResult(null))
+        assertNull(DesktopShare.fromPickerResult(Intent()))
+    }
+
+    @Test fun pickerBatchRetainsEverySelectionWithoutRepeatingTheDataUri() {
+        val second = Uri.parse("content://files.example/document/2")
+        val result = picked(listOf(photo, second)).setData(photo)
+        val share = DesktopShare.fromPickerResult(result)!!
+        assertEquals(listOf(photo, second), share.uris)
+        val names = listOf("photo.jpg", "notes.txt")
+        val services = share.serviceIntents(context, "paired-desktop", names)
+        services.forEachIndexed { index, service ->
+            assertEquals(share.uris[index], service.getParcelableExtra<Uri>(HandoverForegroundService.EXTRA_URI))
+            assertEquals(share.uris[index], service.clipData!!.getItemAt(0).uri)
+            assertTrue(service.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals("paired-desktop", service.getStringExtra(HandoverForegroundService.EXTRA_EXPECTED_PEER))
+            assertEquals(names[index], service.getStringExtra(HandoverForegroundService.EXTRA_NAME))
+        }
+    }
+
+    @Test fun invalidOrOversizedPickerBatchIsRejectedAsAWhole() {
+        assertNotNull(DesktopShare.fromPickerResult(picked(List(32) { photo })))
+        assertNull(DesktopShare.fromPickerResult(picked(List(33) { photo })))
+        assertNull(DesktopShare.fromPickerResult(picked(listOf(photo, Uri.parse("file:///private")))))
+        assertNull(DesktopShare.fromPickerResult(Intent().setData(Uri.parse("content:///missing-authority"))))
+        val mixed = picked(listOf(photo)).apply { clipData!!.addItem(ClipData.Item("text without a file")) }
+        assertNull(DesktopShare.fromPickerResult(mixed.setData(photo)))
+    }
+
+    @Test fun selectedFilesKeepSeparateTransferIdsAndUninterleavedContents() {
+        val directory = File(context.filesDir, "updates/multi-file-${UUID.randomUUID()}")
+        val history = context.getSharedPreferences("handover_transfers", Context.MODE_PRIVATE)
+        val previous = history.getString("records", null)
+        val transport = NativeTransport(context)
+        val socket = SSLContext.getDefault().socketFactory.createSocket() as SSLSocket
+        val output = ByteArrayOutputStream()
+        val bodies = listOf("notes from the phone".toByteArray(), ByteArray(50_000) { (it % 251).toByte() }, byteArrayOf())
+        val names = listOf("notes.txt", "photo.bin", "empty.txt")
+        try {
+            assertTrue(directory.mkdirs())
+            val uris = names.mapIndexed { index, name ->
+                val file = File(directory, name).apply { writeBytes(bodies[index]) }
+                FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+            }
+            val share = DesktopShare.fromPickerResult(picked(uris))!!
+            transport.attachOutput(socket, BufferedOutputStream(output), "paired-desktop")
+            transport.serverFingerprint = "paired-desktop"
+            share.serviceIntents(context, "paired-desktop", names).forEach { service ->
+                assertTrue(transport.shareFile(
+                    service.getParcelableExtra<Uri>(HandoverForegroundService.EXTRA_URI)!!,
+                    service.getStringExtra(HandoverForegroundService.EXTRA_EXPECTED_PEER)!!,
+                    service.getStringExtra(HandoverForegroundService.EXTRA_NAME)!!,
+                ))
+            }
+            transport.writerExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            val input = DataInputStream(ByteArrayInputStream(output.toByteArray()))
+            val ids = mutableSetOf<String>()
+            names.forEachIndexed { index, name ->
+                val length = input.readInt()
+                assertTrue(length in 1..65_536)
+                val header = ByteArray(length).also(input::readFully)
+                val frame = JSONObject(header.toString(Charsets.UTF_8))
+                assertEquals("share_file", frame.getString("type"))
+                assertEquals(name, frame.getString("name"))
+                assertEquals(bodies[index].size.toLong(), frame.getLong("size"))
+                val id = frame.getString("transfer_id")
+                assertTrue(NativeTransport.isTransferId(id))
+                assertTrue("Each file needs a distinct transfer ID", ids.add(id))
+                val body = ByteArray(bodies[index].size).also(input::readFully)
+                assertArrayEquals(bodies[index], body)
+            }
+            assertEquals(-1, input.read())
+            assertEquals("Completion still requires a result from the desktop", ids, transport.pendingTransfers.keys.toSet())
+        } finally {
+            transport.stop()
+            socket.close()
+            directory.deleteRecursively()
+            history.edit().apply {
+                if (previous == null) remove("records") else putString("records", previous)
+            }.commit()
+        }
+    }
 
     @Test fun sharesheetHasOneNamedTargetForSingleAndMultipleFilesAndLinks() {
         for (intent in listOf(single(photo), multiple(listOf(photo)),

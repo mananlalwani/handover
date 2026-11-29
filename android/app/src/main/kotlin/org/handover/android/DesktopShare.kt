@@ -29,7 +29,30 @@ internal sealed class DesktopShare {
     companion object {
         // Match the transport's bounded set of pending transfers. A partly
         // invalid batch is rejected before any file is submitted.
-        private const val MAX_FILES = 32
+        const val MAX_FILES = 32
+
+        fun filePickerIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+
+        fun fromPickerResult(intent: Intent?): Files? {
+            if (intent == null) return null
+            return try {
+                val clip = intent.clipData
+                val uris = if (clip != null) {
+                    if (clip.itemCount !in 1..MAX_FILES) return null
+                    (0 until clip.itemCount).map { index -> clip.getItemAt(index).uri ?: return null }
+                } else {
+                    intent.data?.let(::listOf)
+                }
+                files(uris)
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         @Suppress("DEPRECATION")
         fun fromIntent(intent: Intent): DesktopShare? = try {

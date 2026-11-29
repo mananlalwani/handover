@@ -1208,15 +1208,13 @@ class MainActivity : android.app.Activity() {
             addView(panel(
                 sectionTitle("Send to desktop"),
                 primary(Button(this@MainActivity).apply {
-                    text = "Send file to desktop"
+                    text = "Send files to desktop"
                     setOnClickListener {
                         if (!canSendToDesktop()) return@setOnClickListener
-                        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
-                            type = "*/*"
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                        }, pickFileRequest)
+                        startActivityForResult(DesktopShare.filePickerIntent(), pickFileRequest)
                     }
                 }),
+                description("Select up to ${DesktopShare.MAX_FILES} files. Each file can be at most 100 MiB."),
                 secondary(Button(this@MainActivity).apply {
                     text = "Send current clipboard to Linux"
                     setOnClickListener { HandoverForegroundService.sendClipboard() }
@@ -1308,8 +1306,14 @@ class MainActivity : android.app.Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickSharedFolderRequest) { acceptSharedFolderResult(resultCode, data); return }
         if (requestCode != pickFileRequest || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        sendFileWithConfirmation(uri)
+        val share = DesktopShare.fromPickerResult(data)
+        if (share == null) {
+            android.widget.Toast.makeText(this,
+                "Choose between 1 and ${DesktopShare.MAX_FILES} readable files to send.",
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        confirmShare(share)
     }
 
     private fun canSendToDesktop(): Boolean {
@@ -1319,10 +1323,6 @@ class MainActivity : android.app.Activity() {
             if (paired) "Connect to the desktop before sending" else "Pair a desktop before sending",
             android.widget.Toast.LENGTH_LONG).show()
         return false
-    }
-
-    private fun sendFileWithConfirmation(uri: Uri) {
-        confirmShare(DesktopShare.Files(listOf(uri)))
     }
 
     private fun confirmShare(share: DesktopShare) {
@@ -1353,7 +1353,9 @@ class MainActivity : android.app.Activity() {
 
     private fun showShareConfirmation(share: DesktopShare, target: String, names: List<String>, items: String) {
         AlertDialog.Builder(this)
-            .setTitle(R.string.send_to_pc)
+            .setTitle(if (share is DesktopShare.Files && share.uris.size > 1) {
+                "Send ${share.uris.size} files to desktop?"
+            } else getString(R.string.send_to_pc))
             .setMessage("Send to paired desktop $target?\n\n$items")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send") { _, _ ->
