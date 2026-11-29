@@ -189,7 +189,7 @@ Activity > Recent transfers for the receiver's result. A queued transfer is not
 a delivery confirmation.
 
 To browse phone files entirely from Linux, select Share all phone storage in the
-Android app's Remote desktop page and allow all-files access once. This mode
+Android app's Files & commands page and allow all-files access once. This mode
 requires Android 11 or newer. Linux's Files > On phone view then lists Internal
 storage and mounted removable volumes, including Downloads, photos, and
 documents. Download files or whole folders, or select several entries together.

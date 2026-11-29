@@ -1,9 +1,10 @@
 package org.handover.android
 
 import android.app.Activity
-import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
@@ -11,6 +12,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
@@ -41,40 +46,68 @@ class RemoteDesktopViewerActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
+            setBackgroundColor(Color.rgb(238, 241, 247))
         }
         fun section(child: View) {
             content.addView(child, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        content.setBackgroundColor(Color.rgb(238, 241, 247))
-        content.addView(secondary(Button(this).apply {
-            text = "‹ Handover"
-            contentDescription = "Back to Handover"
-            background = null
-            setOnClickListener { finish() }
-        }), LinearLayout.LayoutParams(-2, -2))
-        content.addView(TextView(this).apply {
-            text = if (presentation) "Presentation remote" else "Remote desktop"
-            textSize = 28f
-            setTextColor(Color.rgb(24, 30, 44))
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(10), 0, dp(16))
-            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-        })
+        content.addView(
+            secondary(
+                Button(this).apply {
+                    text = "‹ Handover"
+                    contentDescription = "Back to Handover"
+                    background = null
+                    setOnClickListener { finish() }
+                },
+            ),
+            LinearLayout.LayoutParams(-2, -2),
+        )
+        content.addView(
+            TextView(this).apply {
+                text = if (presentation) "Presentation remote" else "Remote desktop"
+                textSize = 28f
+                setTextColor(Color.rgb(24, 30, 44))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(10), 0, dp(16))
+                ViewCompat.setAccessibilityHeading(this, true)
+            },
+        )
         status = description("")
-        modeButton = secondary(Button(this).apply {
-            setOnClickListener { changeMode(!presentation, if (presentation) true else false) }
-        })
-        previewButton = secondary(Button(this).apply { setOnClickListener { changeMode(presentation, !preview) } })
-        section(panel(sectionTitle("Session"), status, modeButton, previewButton,
-            secondary(Button(this).apply { text = "Stop sharing"; setOnClickListener { finish() } })))
+        modeButton = secondary(
+            Button(this).apply {
+                setOnClickListener { changeMode(!presentation, presentation) }
+            },
+        )
+        previewButton = secondary(
+            Button(this).apply {
+                setOnClickListener { changeMode(presentation, !preview) }
+            },
+        )
+        section(
+            panel(
+                sectionTitle("Session"),
+                status,
+                modeButton,
+                previewButton,
+                secondary(
+                    Button(this).apply {
+                        text = "Stop sharing"
+                        setOnClickListener { finish() }
+                    },
+                ),
+            ),
+        )
         egl = EglBase.create()
         renderer = SurfaceViewRenderer(this).apply {
             init(egl!!.eglBaseContext, null)
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
             setEnableHardwareScaler(true)
+            setBackgroundColor(Color.rgb(24, 30, 44))
         }
-        renderer?.setBackgroundColor(Color.rgb(24, 30, 44))
-        content.addView(renderer, LinearLayout.LayoutParams(-1, dp(250)).apply { topMargin = dp(16) })
+        content.addView(
+            renderer,
+            LinearLayout.LayoutParams(-1, dp(250)).apply { topMargin = dp(16) },
+        )
         slides = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(row(control("Previous") { presentation("previous") }, control("Next") { presentation("next") }))
@@ -88,7 +121,7 @@ class RemoteDesktopViewerActivity : Activity() {
         var y = 0f
         var moved = false
         val pad = View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 setColor(Color.rgb(238, 241, 247))
                 cornerRadius = dp(12).toFloat()
                 setStroke(dp(1), Color.rgb(226, 229, 236))
@@ -99,21 +132,32 @@ class RemoteDesktopViewerActivity : Activity() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                         view.parent.requestDisallowInterceptTouchEvent(true)
-                        x = event.x; y = event.y
+                        x = event.x
+                        y = event.y
                         moved = event.pointerCount > 1
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = ((event.x - x) / resources.displayMetrics.density).toInt().coerceIn(-2000, 2000)
-                        val dy = ((event.y - y) / resources.displayMetrics.density).toInt().coerceIn(-2000, 2000)
+                        val dx = ((event.x - x) / resources.displayMetrics.density)
+                            .toInt()
+                            .coerceIn(-2000, 2000)
+                        val dy = ((event.y - y) / resources.displayMetrics.density)
+                            .toInt()
+                            .coerceIn(-2000, 2000)
                         if (dx != 0 || dy != 0) {
                             moved = true
-                            input(if (event.pointerCount > 1) "scroll" else "move", dx, if (event.pointerCount > 1) (dy / 6).coerceIn(-20, 20) else dy)
-                            x = event.x; y = event.y
+                            val action = if (event.pointerCount > 1) "scroll" else "move"
+                            val scaledDy = if (event.pointerCount > 1) (dy / 6).coerceIn(-20, 20) else dy
+                            input(action, dx, scaledDy)
+                            x = event.x
+                            y = event.y
                         }
                     }
                     MotionEvent.ACTION_UP -> {
                         view.parent.requestDisallowInterceptTouchEvent(false)
-                        if (!moved) { input("click", button = 1); view.performClick() }
+                        if (!moved) {
+                            input("click", button = 1)
+                            view.performClick()
+                        }
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         view.parent.requestDisallowInterceptTouchEvent(false)
@@ -124,35 +168,57 @@ class RemoteDesktopViewerActivity : Activity() {
             }
         }
         controls.add(pad)
-        section(panel(sectionTitle("Touchpad"),
-            description("Drag to move, tap to click. Use two fingers to scroll."), pad,
-            row(control("Left click") { input("click", button = 1) }, control("Right click") { input("click", button = 3) })))
-        val text = EditText(this).apply { hint = "Type on computer"; maxLines = 4 }
+        section(
+            panel(
+                sectionTitle("Touchpad"),
+                description("Drag to move, tap to click. Use two fingers to scroll."),
+                pad,
+                row(
+                    control("Left click") { input("click", button = 1) },
+                    control("Right click") { input("click", button = 3) },
+                ),
+            ),
+        )
+        val text = EditText(this).apply {
+            hint = "Type on computer"
+            maxLines = 4
+        }
         controls.add(text)
-        section(panel(sectionTitle("Keyboard"), text, control("Send text") {
-            if (input("type", text = text.text.toString())) text.text.clear()
-        }))
+        section(
+            panel(
+                sectionTitle("Keyboard"),
+                text,
+                control("Send text") {
+                    if (input("type", text = text.text.toString())) text.text.clear()
+                },
+            ),
+        )
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.rgb(238, 241, 247))
             addView(content)
         }
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
-            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
-            val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
             insets
         }
         setContentView(scroll)
-        androidx.core.view.WindowInsetsControllerCompat(window, scroll).apply {
+        WindowInsetsControllerCompat(window, scroll).apply {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
         }
         updateMode()
         enableControl(false)
         transport = HandoverForegroundService.desktopTransport()
-        val sink = VideoSink { frame -> synchronized(rendering) { if (!released) renderer?.onFrame(frame) } }
+        val sink = VideoSink { frame ->
+            synchronized(rendering) {
+                if (!released) renderer?.onFrame(frame)
+            }
+        }
         session = transport?.beginViewer(if (presentation) "presentation" else "desktop", sink) { message, allowed ->
             status.text = message
             enableControl(allowed)
@@ -166,7 +232,10 @@ class RemoteDesktopViewerActivity : Activity() {
 
     private fun enableControl(allowed: Boolean) {
         canControl = allowed
-        controls.forEach { it.isEnabled = allowed; it.alpha = if (allowed) 1f else .45f }
+        controls.forEach {
+            it.isEnabled = allowed
+            it.alpha = if (allowed) 1f else 0.45f
+        }
     }
 
     private fun changeMode(presenting: Boolean, showPreview: Boolean) {
@@ -184,41 +253,68 @@ class RemoteDesktopViewerActivity : Activity() {
         (slides.parent as View).visibility = if (presentation) View.VISIBLE else View.GONE
     }
 
-    private fun input(action: String, dx: Int = 0, dy: Int = 0, button: Int = 0, text: String? = null): Boolean {
+    private fun input(
+        action: String,
+        dx: Int = 0,
+        dy: Int = 0,
+        button: Int = 0,
+        text: String? = null,
+    ): Boolean {
         if (!canControl || (text?.toByteArray(Charsets.UTF_8)?.size ?: 0) > 512) return false
         val id = session ?: return false
-        return transport?.viewerInput(id, JSONObject().put("type", "remote_input_control")
-            .put("action", action).put("delta_x", dx).put("delta_y", dy).put("button", button)
-            .apply { if (text != null) put("text", text) }) == true
+        return transport?.viewerInput(
+            id,
+            JSONObject()
+                .put("type", "remote_input_control")
+                .put("action", action)
+                .put("delta_x", dx)
+                .put("delta_y", dy)
+                .put("button", button)
+                .apply { if (text != null) put("text", text) },
+        ) == true
     }
 
     private fun presentation(action: String) {
         if (!canControl) return
-        session?.let { transport?.viewerInput(it, JSONObject().put("type", "presentation_control").put("action", action)
-            .put("delta_x", 0).put("delta_y", 0)) }
+        session?.let {
+            transport?.viewerInput(
+                it,
+                JSONObject()
+                    .put("type", "presentation_control")
+                    .put("action", action)
+                    .put("delta_x", 0)
+                    .put("delta_y", 0),
+            )
+        }
     }
 
-    private fun control(label: String, action: () -> Unit): Button = secondary(Button(this).apply {
-        text = label
-        setOnClickListener { action() }
-        controls.add(this)
-    })
-    private fun description(value: String) = TextView(this).apply {
-        text = value
-        textSize = 15f
-        setTextColor(Color.rgb(92, 99, 116))
-    }
+    private fun control(label: String, action: () -> Unit): Button = secondary(
+        Button(this).apply {
+            text = label
+            setOnClickListener { action() }
+            controls.add(this)
+        },
+    )
+
     private fun row(vararg children: View) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         children.forEachIndexed { index, child ->
-            addView(child, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(8) })
+            addView(
+                child,
+                LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = dp(8)
+                },
+            )
         }
     }
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         session?.let { transport?.endViewer(it) }
-        synchronized(rendering) { released = true; renderer?.release(); renderer = null }
+        synchronized(rendering) {
+            released = true
+            renderer?.release()
+            renderer = null
+        }
         egl?.release()
         egl = null
         super.onDestroy()

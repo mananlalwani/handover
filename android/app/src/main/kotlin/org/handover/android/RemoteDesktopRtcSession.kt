@@ -2,8 +2,31 @@ package org.handover.android
 
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
-import org.webrtc.*
+import android.os.Handler
+import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.Display
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
+import org.webrtc.ScreenCapturerAndroid
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSink
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -23,39 +46,72 @@ internal class RemoteDesktopRtcSession private constructor(
         private const val MAX_INPUT = 4096
         private const val MAX_BUFFERED = 64 * 1024
 
-        fun sender(context: Context, sessionId: String, consent: Intent,
-            onLocalDescription: (String, String) -> Unit, onState: (String) -> Unit,
-            onRemoteInput: (ByteArray) -> Unit) = RemoteDesktopRtcSession(
-                context, sessionId, true, consent, null, onLocalDescription, onState, onRemoteInput)
+        fun sender(
+            context: Context,
+            sessionId: String,
+            consent: Intent,
+            onLocalDescription: (String, String) -> Unit,
+            onState: (String) -> Unit,
+            onRemoteInput: (ByteArray) -> Unit,
+        ) = RemoteDesktopRtcSession(
+            context,
+            sessionId,
+            true,
+            consent,
+            null,
+            onLocalDescription,
+            onState,
+            onRemoteInput,
+        )
 
-        fun receiver(context: Context, sessionId: String, sink: VideoSink,
-            onLocalDescription: (String, String) -> Unit, onState: (String) -> Unit,
-            onRemoteInput: (ByteArray) -> Unit) = RemoteDesktopRtcSession(
-                context, sessionId, false, null, sink, onLocalDescription, onState, onRemoteInput)
+        fun receiver(
+            context: Context,
+            sessionId: String,
+            sink: VideoSink,
+            onLocalDescription: (String, String) -> Unit,
+            onState: (String) -> Unit,
+            onRemoteInput: (ByteArray) -> Unit,
+        ) = RemoteDesktopRtcSession(
+            context,
+            sessionId,
+            false,
+            null,
+            sink,
+            onLocalDescription,
+            onState,
+            onRemoteInput,
+        )
 
         internal fun validDescription(type: String, sdp: String): Boolean =
-            type in setOf("offer", "answer") && sdp.startsWith("v=0") && sdp.length <= MAX_SDP &&
+            type in setOf("offer", "answer") &&
+                sdp.startsWith("v=0") &&
+                sdp.length <= MAX_SDP &&
                 sdp.all { it == '\r' || it == '\n' || it.code in 32..126 }
     }
 
     private val closed = AtomicBoolean(false)
     private val lock = Any()
     private val egl = EglBase.create()
-    private val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+    private val displays = context.getSystemService(DisplayManager::class.java)
+
     private fun captureSize(): Pair<Int, Int> {
-        val metrics = android.util.DisplayMetrics()
+        val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
-        displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.getRealMetrics(metrics)
+        displays.getDisplay(Display.DEFAULT_DISPLAY)?.getRealMetrics(metrics)
         require(metrics.widthPixels > 0 && metrics.heightPixels > 0)
         val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
-        return maxOf(2, (metrics.widthPixels * scale).toInt() / 2 * 2) to maxOf(2, (metrics.heightPixels * scale).toInt() / 2 * 2)
+        val width = maxOf(2, (metrics.widthPixels * scale).toInt() / 2 * 2)
+        val height = maxOf(2, (metrics.heightPixels * scale).toInt() / 2 * 2)
+        return width to height
     }
-    private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+
+    private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) = Unit
         override fun onDisplayRemoved(id: Int) = Unit
+
         override fun onDisplayChanged(id: Int) {
             synchronized(lock) {
-                if (!closed.get() && id == android.view.Display.DEFAULT_DISPLAY) {
+                if (!closed.get() && id == Display.DEFAULT_DISPLAY) {
                     runCatching {
                         val (width, height) = captureSize()
                         capturer?.changeCaptureFormat(width, height, 15)
@@ -64,6 +120,7 @@ internal class RemoteDesktopRtcSession private constructor(
             }
         }
     }
+
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
     private var capturer: ScreenCapturerAndroid? = null
@@ -76,67 +133,98 @@ internal class RemoteDesktopRtcSession private constructor(
 
     init {
         require(sessionId.isNotBlank() && sessionId.length <= 128)
-        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions
-            .builder(context.applicationContext).createInitializationOptions())
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions
+                .builder(context.applicationContext)
+                .createInitializationOptions(),
+        )
         factory = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(if (sender) egl.eglBaseContext else null))
+            .setVideoDecoderFactory(
+                DefaultVideoDecoderFactory(if (sender) egl.eglBaseContext else null),
+            )
             .createPeerConnectionFactory()
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
-        peer = requireNotNull(factory.createPeerConnection(config, object : PeerConnection.Observer {
-            override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-                if (!closed.get()) onState(when (state) {
-                    PeerConnection.IceConnectionState.CONNECTED,
-                    PeerConnection.IceConnectionState.COMPLETED -> "connected"
-                    PeerConnection.IceConnectionState.FAILED -> "failed"
-                    PeerConnection.IceConnectionState.DISCONNECTED -> "disconnected"
-                    else -> "connecting"
-                })
-            }
-            override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-                if (state == PeerConnection.IceGatheringState.COMPLETE) publishLocal()
-            }
-            override fun onIceCandidate(candidate: IceCandidate) = Unit // Non-trickle SDP includes gathered candidates.
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
-            override fun onAddStream(stream: MediaStream) = Unit
-            override fun onRemoveStream(stream: MediaStream) = Unit
-            override fun onDataChannel(data: DataChannel) = attach(data)
-            override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
-                val video = receiver.track() as? VideoTrack ?: return
-                synchronized(lock) {
-                    if (!closed.get() && sink != null) {
-                        remoteTrack?.removeSink(sink)
-                        remoteTrack = video
-                        video.addSink(sink)
+        peer = requireNotNull(
+            factory.createPeerConnection(
+                config,
+                object : PeerConnection.Observer {
+                    override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+
+                    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                        if (!closed.get()) {
+                            onState(
+                                when (state) {
+                                    PeerConnection.IceConnectionState.CONNECTED,
+                                    PeerConnection.IceConnectionState.COMPLETED,
+                                    -> "connected"
+                                    PeerConnection.IceConnectionState.FAILED -> "failed"
+                                    PeerConnection.IceConnectionState.DISCONNECTED -> "disconnected"
+                                    else -> "connecting"
+                                },
+                            )
+                        }
                     }
-                }
-            }
-        }))
+
+                    override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+
+                    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                        if (state == PeerConnection.IceGatheringState.COMPLETE) publishLocal()
+                    }
+
+                    override fun onIceCandidate(candidate: IceCandidate) = Unit // Non-trickle SDP includes gathered candidates.
+                    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
+                    override fun onAddStream(stream: MediaStream) = Unit
+                    override fun onRemoveStream(stream: MediaStream) = Unit
+                    override fun onDataChannel(data: DataChannel) = attach(data)
+                    override fun onRenegotiationNeeded() = Unit
+
+                    override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
+                        val video = receiver.track() as? VideoTrack ?: return
+                        synchronized(lock) {
+                            if (!closed.get() && sink != null) {
+                                remoteTrack?.removeSink(sink)
+                                remoteTrack = video
+                                video.addSink(sink)
+                            }
+                        }
+                    }
+                },
+            ),
+        )
         if (sender) {
             try {
                 textureHelper = SurfaceTextureHelper.create("handover-screen", egl.eglBaseContext)
                 source = factory.createVideoSource(true)
-                capturer = ScreenCapturerAndroid(requireNotNull(consent), object : MediaProjection.Callback() {
-                    override fun onStop() { if (!closed.get()) onState("capture-revoked") }
-                }).also { capture ->
-                    capture.initialize(requireNotNull(textureHelper), context.applicationContext, source!!.capturerObserver)
+                capturer = ScreenCapturerAndroid(
+                    requireNotNull(consent),
+                    object : MediaProjection.Callback() {
+                        override fun onStop() {
+                            if (!closed.get()) onState("capture-revoked")
+                        }
+                    },
+                ).also { capture ->
+                    capture.initialize(
+                        requireNotNull(textureHelper),
+                        context.applicationContext,
+                        source!!.capturerObserver,
+                    )
                     val (width, height) = captureSize()
                     capture.startCapture(width, height, 15)
                 }
-                displays.registerDisplayListener(displayListener, android.os.Handler(android.os.Looper.getMainLooper()))
+                displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
                 track = factory.createVideoTrack("screen", source).also { peer.addTrack(it) }
             } catch (error: Exception) {
                 stop()
                 throw error
             }
         } else {
-            peer.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+            peer.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+            )
         }
     }
 
@@ -162,14 +250,21 @@ internal class RemoteDesktopRtcSession private constructor(
                 return
             }
             channel = data
-            data.registerObserver(object : DataChannel.Observer {
-                override fun onBufferedAmountChange(previousAmount: Long) = Unit
-                override fun onStateChange() = Unit
-                override fun onMessage(buffer: DataChannel.Buffer) {
-                    if (closed.get() || !buffer.binary || buffer.data.remaining() > MAX_INPUT) return
-                    onRemoteInput(ByteArray(buffer.data.remaining()).also { buffer.data.get(it) })
-                }
-            })
+            data.registerObserver(
+                object : DataChannel.Observer {
+                    override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                    override fun onStateChange() = Unit
+
+                    override fun onMessage(buffer: DataChannel.Buffer) {
+                        if (closed.get() || !buffer.binary || buffer.data.remaining() > MAX_INPUT) {
+                            return
+                        }
+                        onRemoteInput(
+                            ByteArray(buffer.data.remaining()).also { buffer.data.get(it) },
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -196,43 +291,73 @@ internal class RemoteDesktopRtcSession private constructor(
             override fun onCreateSuccess(description: SessionDescription) {
                 if (closed.get()) return
                 synchronized(lock) { localPublished = false }
-                peer.setLocalDescription(object : Observer() {
-                    override fun onSetSuccess() {
-                        if (peer.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) publishLocal()
-                    }
-                    override fun onSetFailure(error: String) { onState("local-description-failed") }
-                }, description)
+                peer.setLocalDescription(
+                    object : Observer() {
+                        override fun onSetSuccess() {
+                            if (peer.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) {
+                                publishLocal()
+                            }
+                        }
+
+                        override fun onSetFailure(error: String) {
+                            onState("local-description-failed")
+                        }
+                    },
+                    description,
+                )
             }
-            override fun onCreateFailure(error: String) { onState("description-failed") }
+
+            override fun onCreateFailure(error: String) {
+                onState("description-failed")
+            }
         }
-        if (offer) peer.createOffer(observer, MediaConstraints())
-        else peer.createAnswer(observer, MediaConstraints())
+        if (offer) {
+            peer.createOffer(observer, MediaConstraints())
+        } else {
+            peer.createAnswer(observer, MediaConstraints())
+        }
     }
 
     fun setRemoteDescription(type: String, sdp: String, onApplied: () -> Unit = {}) {
         require(validDescription(type, sdp))
         if (closed.get()) return
-        peer.setRemoteDescription(object : Observer() {
-            override fun onSetSuccess() { if (!closed.get()) onApplied() }
-            override fun onSetFailure(error: String) { onState("remote-description-failed") }
-        }, SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp))
+        peer.setRemoteDescription(
+            object : Observer() {
+                override fun onSetSuccess() {
+                    if (!closed.get()) onApplied()
+                }
+
+                override fun onSetFailure(error: String) {
+                    onState("remote-description-failed")
+                }
+            },
+            SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp),
+        )
     }
 
     fun sendInput(bytes: ByteArray): Boolean = synchronized(lock) {
         if (closed.get() || bytes.size > MAX_INPUT) return false
         val data = channel ?: return false
-        if (data.state() != DataChannel.State.OPEN || data.bufferedAmount() > MAX_BUFFERED) return false
+        if (data.state() != DataChannel.State.OPEN || data.bufferedAmount() > MAX_BUFFERED) {
+            return false
+        }
         data.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), true))
     }
 
-    fun setVideoEnabled(enabled: Boolean) { if (!closed.get()) track?.setEnabled(enabled) }
+    fun setVideoEnabled(enabled: Boolean) {
+        if (!closed.get()) track?.setEnabled(enabled)
+    }
 
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
         displays.unregisterDisplayListener(displayListener)
-        try { capturer?.stopCapture() }
-        catch (_: InterruptedException) { Thread.currentThread().interrupt() }
-        catch (_: Exception) { /* Projection may already have been revoked by Android. */ }
+        try {
+            capturer?.stopCapture()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+            /* Projection may already have been revoked by Android. */
+        }
         runCatching { capturer?.dispose() }
         synchronized(lock) {
             runCatching { sink?.let { remoteTrack?.removeSink(it) } }
