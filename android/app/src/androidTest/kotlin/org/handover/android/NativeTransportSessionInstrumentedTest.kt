@@ -5,15 +5,39 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.BufferedOutputStream
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
+import org.json.JSONObject
 
 @RunWith(AndroidJUnit4::class)
 class NativeTransportSessionInstrumentedTest {
+    @Test
+    fun platform_json_extensions_are_rejected_before_frame_parsing() {
+        val transport = NativeTransport(ApplicationProvider.getApplicationContext())
+        try {
+            val nested = "[".repeat(65) + "0" + "]".repeat(65)
+            val lenient = """{'a':'"','nested':$nested,'z':'"'}"""
+            assertTrue(JSONObject(lenient).has("nested"))
+            val valid = ByteArrayOutputStream()
+            transport.write(BufferedOutputStream(valid), JSONObject().put("valid", true))
+            assertTrue(transport.read(BufferedInputStream(ByteArrayInputStream(valid.toByteArray())))!!.getBoolean("valid"))
+            for (payload in listOf(lenient, """{/* " */ "nested":$nested /* " */}""")) {
+                val bytes = ByteArrayOutputStream()
+                val hostile = payload.toByteArray(Charsets.UTF_8)
+                bytes.write(java.nio.ByteBuffer.allocate(4).putInt(hostile.size).array())
+                bytes.write(hostile)
+                assertNull(transport.read(BufferedInputStream(ByteArrayInputStream(bytes.toByteArray()))))
+            }
+        } finally { transport.stop() }
+    }
+
     @Test
     fun paired_writes_remain_bound_to_the_attached_session_and_peer() {
         val transport = NativeTransport(ApplicationProvider.getApplicationContext())

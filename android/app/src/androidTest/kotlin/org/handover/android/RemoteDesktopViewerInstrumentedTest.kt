@@ -19,6 +19,60 @@ import javax.net.ssl.SSLSocketFactory
 
 @RunWith(AndroidJUnit4::class)
 class RemoteDesktopViewerInstrumentedTest {
+    @Test fun stop_has_one_reserved_slot_and_duplicate_floods_do_not_fill_the_main_queue() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val transport = NativeTransport(context)
+        val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
+        transport.attachOutput(socket, BufferedOutputStream(ByteArrayOutputStream()), "test-pinned-peer")
+        transport.serverFingerprint = "test-pinned-peer"
+        transport.serverId = "test-pinned-peer"
+        transport.remoteDesktopHostSupported = true
+        var stoppedId = ""
+        try {
+            instrumentation.runOnMainSync {
+                val id = transport.remoteDesktop.beginViewer("desktop", VideoSink {}) { _, _ -> }!!
+                stoppedId = id
+                val control = JSONObject().put("session_id", id).put("signal", JSONObject().put("kind", "noop"))
+                repeat(8) { assertTrue(transport.remoteDesktop.signal(control)) }
+                assertFalse(transport.remoteDesktop.signal(control))
+                val stop = JSONObject().put("session_id", id).put("signal", JSONObject().put("kind", "stop"))
+                assertTrue(transport.remoteDesktop.signal(stop))
+                repeat(10_000) { assertFalse(transport.remoteDesktop.signal(stop)) }
+                assertFalse(socket.isClosed)
+            }
+            instrumentation.waitForIdleSync()
+            val duplicate = JSONObject().put("session_id", stoppedId).put("signal", JSONObject().put("kind", "stop"))
+            repeat(10_000) { transport.remoteDesktop.signal(duplicate) }
+            instrumentation.waitForIdleSync()
+            assertFalse("Concurrent draining of duplicate stops must not close the connection", socket.isClosed)
+            instrumentation.runOnMainSync {
+                val replacement = transport.remoteDesktop.beginViewer("desktop", VideoSink {}) { _, _ -> }
+                assertNotNull("The reserved stop must end the viewer despite the full input queue", replacement)
+                transport.remoteDesktop.endViewer(replacement!!)
+            }
+        } finally { transport.stop(); socket.close(); instrumentation.waitForIdleSync() }
+    }
+
+    @Test fun distinct_stop_flood_disconnects_without_growing_the_main_queue() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val transport = NativeTransport(context)
+        val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
+        transport.attachOutput(socket, BufferedOutputStream(ByteArrayOutputStream()), "test-pinned-peer")
+        transport.serverFingerprint = "test-pinned-peer"
+        transport.serverId = "test-pinned-peer"
+        try {
+            instrumentation.runOnMainSync {
+                fun stop(id: String) = JSONObject().put("session_id", id).put("signal", JSONObject().put("kind", "stop"))
+                assertTrue(transport.remoteDesktop.signal(stop("stale-one")))
+                assertFalse(transport.remoteDesktop.signal(stop("stale-two")))
+                assertTrue(socket.isClosed)
+                repeat(10_000) { assertFalse(transport.remoteDesktop.signal(stop("stale-$it"))) }
+            }
+        } finally { transport.stop(); socket.close(); instrumentation.waitForIdleSync() }
+    }
+
     @Test fun permissionAloneCannotEnableInputAndStaleStopCannotCloseReplacement() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()

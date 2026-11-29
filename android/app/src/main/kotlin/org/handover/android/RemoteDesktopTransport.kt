@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.webrtc.VideoSink
 
 /** SDP is private to the current pinned TLS connection, never a broadcast or preference. */
@@ -22,6 +23,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
     private val main = Handler(Looper.getMainLooper())
     private val manager = this.context.getSystemService(NotificationManager::class.java)
     private val pendingControl = AtomicInteger()
+    private val pendingStop = AtomicReference<Pair<Socket, String>?>()
     @Volatile private var sessionId: String? = null
     @Volatile private var owner: Socket? = null
 
@@ -261,13 +263,30 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         }
     }
 
-    fun signal(message: JSONObject) {
-        val socket = transport.socket ?: return
+    fun signal(message: JSONObject): Boolean {
+        val socket = transport.socket ?: return false
         val id = message.optString("session_id")
-        if (!current(socket)) return
-        val signal = message.optJSONObject("signal") ?: return
-        if (signal.optString("kind") != "stop" && !enqueueControl()) return
-        main.post {
+        if (!current(socket) || !RemoteDesktopCapture.validId(id)) return false
+        val signal = message.optJSONObject("signal") ?: return false
+        val stop = if (signal.optString("kind") == "stop") socket to id else null
+        if (stop != null) {
+            while (true) {
+                val previous = pendingStop.get()
+                // One reserved slot keeps stop available when input fills the
+                // normal queue. Coalesce duplicates; fail closed on a flood
+                // of distinct stops rather than losing a real cancellation.
+                if (previous != null) {
+                    if (previous.first === socket && previous.second != id) runCatching(socket::close)
+                    return false
+                }
+                if (pendingStop.compareAndSet(null, stop)) break
+            }
+        } else if (!enqueueControl()) return false
+        fun release() {
+            if (stop != null) pendingStop.compareAndSet(stop, null)
+            else pendingControl.decrementAndGet()
+        }
+        val posted = main.post {
             try {
             if (!current(socket) || owner !== socket || sessionId != id) return@post
             if (viewing) {
@@ -281,15 +300,20 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                 "answer" -> RemoteDesktopCapture.receiveAnswer(id, signal.optString("sdp"))
                 "stop" -> RemoteDesktopCapture.cancel(id)
                 "mode" -> {
-                    if (signal.optString("mode") in setOf("desktop", "presentation") && signal.opt("preview") is Boolean) {
+                    if (
+                        signal.optString("mode") in setOf("desktop", "presentation") &&
+                        signal.opt("preview") is Boolean
+                    ) {
                         RemoteDesktopCapture.setPreview(id, signal.optBoolean("preview", false))
                     }
                 }
             }
             } finally {
-                if (signal.optString("kind") != "stop") pendingControl.decrementAndGet()
+                release()
             }
         }
+        if (!posted) release()
+        return posted
     }
 
     fun close() {
