@@ -508,6 +508,49 @@ pub(crate) fn new_broker() -> Arc<Mutex<Broker>> {
     Arc::new(Mutex::new(Broker::default()))
 }
 
+pub(crate) fn executable_on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|path| executable_file(&path.join(name)))
+    })
+}
+
+fn executable_file(path: &std::path::Path) -> bool {
+    path.is_file()
+        && std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).is_ok_and(|path| {
+            // Match the effective user's execute permission, including ACLs.
+            unsafe {
+                libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
+            }
+        })
+}
+
+pub(crate) fn handover_control_path() -> Option<std::path::PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let paths = std::env::var_os("PATH");
+    find_sibling_or_path_in(
+        executable.as_deref().and_then(std::path::Path::parent),
+        paths.as_deref(),
+        "handover-control",
+    )
+}
+
+fn find_sibling_or_path_in(
+    binary_directory: Option<&std::path::Path>,
+    paths: Option<&std::ffi::OsStr>,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    if let Some(directory) = binary_directory {
+        let sibling = directory.join(name);
+        if executable_file(&sibling) {
+            return Some(sibling);
+        }
+    }
+    let paths = paths?;
+    std::env::split_paths(paths)
+        .map(|directory| directory.join(name))
+        .find(|candidate| executable_file(candidate))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,6 +869,57 @@ mod tests {
                     RemoteDesktopMode::Desktop
                 )
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn resolves_sibling_binary_before_path_and_falls_back_to_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let sibling_dir = root.path().join("bin");
+        let path_dir = root.path().join("usr-bin");
+        std::fs::create_dir(&sibling_dir).unwrap();
+        std::fs::create_dir(&path_dir).unwrap();
+        let path_bin = path_dir.join("handover-control");
+        std::fs::write(&path_bin, []).unwrap();
+        std::fs::set_permissions(&path_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = std::env::join_paths([&path_dir]).unwrap();
+
+        assert_eq!(
+            find_sibling_or_path_in(Some(&sibling_dir), Some(&paths), "handover-control"),
+            Some(path_bin.clone())
+        );
+
+        let sibling_bin = sibling_dir.join("handover-control");
+        std::fs::write(&sibling_bin, []).unwrap();
+        std::fs::set_permissions(&sibling_bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            find_sibling_or_path_in(Some(&sibling_dir), Some(&paths), "handover-control"),
+            Some(path_bin.clone())
+        );
+        assert_eq!(
+            find_sibling_or_path_in(Some(&sibling_dir), None, "handover-control"),
+            None
+        );
+        std::fs::set_permissions(&sibling_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            find_sibling_or_path_in(Some(&sibling_dir), Some(&paths), "handover-control"),
+            Some(sibling_bin.clone())
+        );
+        assert_eq!(
+            find_sibling_or_path_in(Some(&sibling_dir), None, "handover-control"),
+            Some(sibling_bin.clone())
+        );
+        assert_eq!(
+            find_sibling_or_path_in(None, Some(&paths), "missing-binary"),
+            None
+        );
+        let paths = std::env::join_paths([&sibling_dir, &path_dir]).unwrap();
+        std::fs::set_permissions(&sibling_bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            find_sibling_or_path_in(None, Some(&paths), "handover-control"),
+            Some(path_bin)
         );
     }
 }

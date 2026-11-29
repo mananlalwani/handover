@@ -62,17 +62,9 @@ impl NativeBackend {
         if !compatible
             || (std::env::var_os("DISPLAY").is_none()
                 && std::env::var_os("WAYLAND_DISPLAY").is_none())
+            || crate::remote_desktop::handover_control_path().is_none()
+            || !crate::remote_desktop::executable_on_path("gst-launch-1.0")
         {
-            return Err(NativeCommandError::RemoteDesktopUnavailable);
-        }
-        let available = std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|directory| {
-                directory.join("gst-launch-1.0").is_file()
-                    && std::env::split_paths(&path)
-                        .any(|directory| directory.join("handover-control").is_file())
-            })
-        });
-        if !available {
             return Err(NativeCommandError::RemoteDesktopUnavailable);
         }
         let endpoint = self.begin_remote_desktop(
@@ -234,7 +226,9 @@ async fn receive(
             && session.device_id.as_str() == format!("native:{peer}")
             && session.input_allowed
     });
-    let mut viewer = tokio::process::Command::new("handover-control")
+    let control_bin =
+        crate::remote_desktop::handover_control_path().ok_or("handover-control unavailable")?;
+    let mut viewer = tokio::process::Command::new(control_bin)
         .args(["--phone-viewer", if control { "control" } else { "view" }])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
