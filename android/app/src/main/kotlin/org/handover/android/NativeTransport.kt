@@ -35,6 +35,7 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -83,17 +84,15 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var devUpdateNotice = ""
     internal fun requestDevUpdate(): Boolean {
         if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || devUpdateRequestId != null) return false
-        val expected = socket ?: return false
+        val expected = pairedOutput() ?: return false
         @Suppress("DEPRECATION")
         val installed = context.packageManager.getPackageInfo(context.packageName, 0)
         val code = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
         val id = java.util.UUID.randomUUID().toString().replace("-", "")
         devUpdateRequestId = id
         devUpdateNotice = "Requesting the latest Dev build from your laptop…"
-        val queued = enqueue {
-            if (socket === expected && serverFingerprint != null && !expected.isClosed) writeNow(JSONObject()
-                .put("type", "dev_update_request").put("protocol", 1).put("request_id", id).put("installed_version", code))
-        }
+        val queued = sendTo(expected, JSONObject().put("type", "dev_update_request").put("protocol", 1)
+            .put("request_id", id).put("installed_version", code))
         if (!queued) { devUpdateRequestId = null; return false }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (devUpdateRequestId == id) {
@@ -134,7 +133,7 @@ class NativeTransport(internal val context: Context) {
             preferences.edit().putString("audio_pause_request", request).commit()
             stopLaptopAudio()
             if (connectionState() == "connected" && serverFingerprint != null) {
-                enqueue { writeNow(JSONObject().put("type", "audio_stream_set").put("protocol", 1).put("enabled", false).put("request_id", request)) }
+                send(JSONObject().put("type", "audio_stream_set").put("protocol", 1).put("enabled", false).put("request_id", request))
             }
             return true
         }
@@ -143,15 +142,15 @@ class NativeTransport(internal val context: Context) {
         val request = UUID.randomUUID().toString().replace("-", "")
         lastAudioRequestId = request
         audioRequestNotice = "Start requested; waiting for laptop confirmation."
-        return enqueue { writeNow(JSONObject().put("type", "audio_stream_set")
-            .put("protocol", 1).put("enabled", true).put("request_id", request)) }
+        return send(JSONObject().put("type", "audio_stream_set")
+            .put("protocol", 1).put("enabled", true).put("request_id", request))
     }
     internal fun setLaptopAudioProfile(profile: String): Boolean {
         if (!managedAudioServer || connectionState() != "connected" || profile !in listOf("balanced", "music", "low_delay")) return false
         val request = UUID.randomUUID().toString().replace("-", "")
         lastAudioRequestId = request
         audioRequestNotice = "Preset requested; waiting for laptop confirmation."
-        return enqueue { writeNow(JSONObject().put("type", "audio_profile_set").put("protocol", 1).put("profile", profile).put("request_id", request)) }
+        return send(JSONObject().put("type", "audio_profile_set").put("protocol", 1).put("profile", profile).put("request_id", request))
     }
     internal fun laptopAudioStatus(): JSONObject? = confirmedAudioStatus?.let { JSONObject(it.toString()).put("request_notice", audioRequestNotice) }
 
@@ -163,13 +162,13 @@ class NativeTransport(internal val context: Context) {
         val message = JSONObject().put("type", "audio_controls_request").put("protocol", 1)
             .put("request_id", requestId)
         change?.let { message.put("change", JSONObject(it.toString())) }
-        return enqueue { writeNow(message) }
+        return send(message)
     }
 
     internal fun toggleLaptopPlayback(id: String): Boolean {
         if (connectionState() != "connected" || serverFingerprint == null || !isTransferId(id)) return false
-        return enqueue { writeNow(JSONObject().put("type", "audio_playback_toggle")
-            .put("protocol", 1).put("stream_id", id)) }
+        return send(JSONObject().put("type", "audio_playback_toggle")
+            .put("protocol", 1).put("stream_id", id))
     }
     internal fun stopLaptopAudio(id: String? = null) {
         laptopAudio.stop(id)
@@ -181,12 +180,9 @@ class NativeTransport(internal val context: Context) {
         .createMulticastLock("handover-discovery").apply { setReferenceCounted(false) }
     internal val executor: ExecutorService = Executors.newSingleThreadExecutor()
     internal val writerExecutor = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(32)) { _, _ ->
-        val overloadedSocket = socket
-        Thread { runCatching { overloadedSocket?.close() } }.start()
-        throw java.util.concurrent.RejectedExecutionException("native writer queue is full")
-    }
+        ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
     internal val fileTransfers by lazy { PhoneFileTransfers(this) }
+    internal val receivedDownloadQuota = ReceivedDownloadQuota(context)
     @Volatile internal var volumeControlServer = false
     internal val fileRequestWorkers = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(8), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
@@ -200,6 +196,15 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var socket: SSLSocket? = null
     @Volatile internal var output: BufferedOutputStream? = null
     internal val outputLock = Any()
+    internal class OutputSession(
+        val socket: SSLSocket,
+        val stream: BufferedOutputStream,
+        val fingerprint: String,
+        val generation: Long,
+    ) {
+        val closing = AtomicBoolean()
+    }
+    @Volatile private var outputSession: OutputSession? = null
     internal val contactsBatchQueued = AtomicBoolean(false)
     @Volatile internal var serverId: String? = null
     @Volatile internal var serverFingerprint: String? = null
@@ -278,6 +283,7 @@ class NativeTransport(internal val context: Context) {
         socket?.close()
         socket = null
         output = null
+        outputSession = null
         executor.shutdownNow()
         val aborts = fileRequestAborts.toList()
         fileRequestAborts.clear()
@@ -354,7 +360,7 @@ class NativeTransport(internal val context: Context) {
             endpoint = selected.host to selected.port
             manualEndpoint = false
         }
-        if (reconnect) writerExecutor.execute { runCatching { socket?.close() } }
+        if (reconnect) socket?.let { runCatching(it::close) }
         startWorker()
         return true
     }
@@ -369,7 +375,7 @@ class NativeTransport(internal val context: Context) {
         endpointNetwork = null
         endpoint = qrEndpoints.first()
         manualEndpoint = true
-        writerExecutor.execute { runCatching { socket?.close() } }
+        socket?.let { runCatching(it::close) }
         startWorker()
         return true
     }
@@ -390,7 +396,7 @@ class NativeTransport(internal val context: Context) {
         manualEndpoint = markManual
         endpoint = host to port
         if (persistManual) preferences.edit().putString(MANUAL_ENDPOINT_KEY, address).apply()
-        writerExecutor.execute { runCatching { socket?.close() } }
+        socket?.let { runCatching(it::close) }
         startWorker()
         return true
     }
@@ -405,13 +411,15 @@ class NativeTransport(internal val context: Context) {
     fun approvePair(code: String) {
         if (code != pendingCode || serverId == null) return
         approvalGranted = true
-        send(JSONObject().put("type", "pair_confirm").put("protocol", 1).put("code", code))
+        sendPairing(JSONObject().put("type", "pair_confirm").put("protocol", 1).put("code", code))
     }
 
     fun revoke() = clearPairing(notifyPeer = true)
 
     internal fun clearPairing(notifyPeer: Boolean = false) {
         val previous = synchronized(pairingLock) {
+            val paired = pairedOutput()
+            val oldSocket = socket
             connectionGeneration.incrementAndGet()
             preferences.edit().remove(PIN_KEY).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
                 .remove("qr_endpoints").remove(PENDING_CODE_KEY).apply()
@@ -427,16 +435,25 @@ class NativeTransport(internal val context: Context) {
             serverCommit = null
             ownNonce = null
             contactsChunkedSupported = false
-            socket
+            oldSocket to paired
         }
         stopLaptopAudio()
         remoteDesktop.close()
         RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
         releaseWakeLock()
-        if (notifyPeer) writerExecutor.execute {
-            if (socket === previous) writeNow(JSONObject().put("type", "revoke").put("protocol", 1))
-            runCatching { previous?.close() }
-        } else runCatching { previous?.close() }
+        val (oldSocket, oldSession) = previous
+        val queued = notifyPeer && oldSession != null && enqueue {
+            try {
+                synchronized(outputLock) {
+                    write(oldSession.stream, JSONObject().put("type", "revoke").put("protocol", 1))
+                }
+            } catch (_: IOException) {
+                // The peer may already be offline. The local pin is gone.
+            } finally {
+                runCatching { oldSocket?.close() }
+            }
+        }
+        if (!queued) runCatching { oldSocket?.close() }
         broadcast(ACTION_REVOKED, JSONObject())
     }
 
@@ -568,28 +585,39 @@ class NativeTransport(internal val context: Context) {
                 ssl.tcpNoDelay = true
                 ssl.soTimeout = SOCKET_READ_TIMEOUT_MS.toInt()
                 ssl.startHandshake()
-                synchronized(pairingLock) {
+                val certificate = ssl.session.peerCertificates.firstOrNull() as? X509Certificate
+                    ?: throw IOException("Missing peer identity")
+                val stream = BufferedOutputStream(ssl.outputStream)
+                check(generation == connectionGeneration.get()) { "Connection cancelled" }
+                write(stream, hello())
+                val session = synchronized(pairingLock) {
                     check(generation == connectionGeneration.get()) { "Connection cancelled" }
-                    socket = ssl
-                    rememberLastEndpoint(target.first, target.second)
+                    attachOutput(ssl, stream, certificate.fingerprint())
                 }
+                rememberLastEndpoint(target.first, target.second)
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
                 val input = BufferedInputStream(ssl.inputStream)
-                output = BufferedOutputStream(ssl.outputStream)
-                writeNow(hello())
                 var missedPongs = 0
+                val pairingStarted = android.os.SystemClock.elapsedRealtime()
                 while (!ssl.isClosed) {
+                    if (serverFingerprint == null &&
+                        android.os.SystemClock.elapsedRealtime() - pairingStarted > PAIRING_TIMEOUT_MS
+                    ) break
                     val message = try { read(input) } catch (_: SocketTimeoutException) {
                         if (++missedPongs > 1) break
-                        send(JSONObject().put("type", "ping").put("protocol", 1))
+                        sendPairing(JSONObject().put("type", "ping").put("protocol", 1))
                         continue
                     } ?: break
                     missedPongs = 0
-                    if (message.optString("type") in setOf("hello", "pair_open", "paired")) {
+                    val type = message.optString("type")
+                    if (!ownsOutput(session, requirePaired = false)) break
+                    if (type in setOf("hello", "pair_open", "paired")) {
                         synchronized(pairingLock) {
-                            if (generation == connectionGeneration.get()) handle(message, input)
+                            if (ownsOutput(session, requirePaired = false)) handle(message, input)
                         }
-                    } else if (generation == connectionGeneration.get()) handle(message, input)
+                    } else if (type in setOf("ping", "pong") || ownsOutput(session)) {
+                        handle(message, input)
+                    }
                     if (generation != connectionGeneration.get()) break
                 }
             } catch (error: Exception) {
@@ -615,6 +643,7 @@ class NativeTransport(internal val context: Context) {
                 contactsChunkedSupported = false
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "offline"))
                 failPendingTransfers(TRANSFER_DISCONNECTED)
+                outputSession = null
                 output = null
                 socket?.close()
                 socket = null
@@ -685,8 +714,47 @@ class NativeTransport(internal val context: Context) {
             .put("percentage", reading.percentage).put("charging", reading.charging))
     }
 
-    internal fun writeNow(message: JSONObject) = synchronized(outputLock) {
-        output?.let { stream -> runCatching { write(stream, message) }.onFailure { socket?.close() } }
+    internal fun attachOutput(ssl: SSLSocket, stream: BufferedOutputStream, fingerprint: String): OutputSession =
+        synchronized(outputLock) {
+            val session = OutputSession(ssl, stream, fingerprint, connectionGeneration.get())
+            socket = ssl
+            output = stream
+            outputSession = session
+            session
+        }
+
+    internal fun ownsOutput(session: OutputSession, requirePaired: Boolean = true): Boolean =
+        outputSession === session && socket === session.socket && output === session.stream &&
+            !session.socket.isClosed && connectionGeneration.get() == session.generation &&
+            (!requirePaired || serverFingerprint == session.fingerprint)
+
+    internal fun pairedOutput(): OutputSession? = outputSession?.takeIf { ownsOutput(it) }
+
+    internal fun <T> withPairedOutput(session: OutputSession, operation: (BufferedOutputStream) -> T): T =
+        synchronized(outputLock) {
+            if (!ownsOutput(session)) throw IOException("Connection changed")
+            operation(session.stream)
+        }
+
+    internal fun sendTo(session: OutputSession, message: JSONObject, allowed: () -> Boolean = { true }): Boolean =
+        queueFrame(session, message, requirePaired = true, allowed)
+
+    private fun queueFrame(session: OutputSession, message: JSONObject, requirePaired: Boolean,
+                           allowed: () -> Boolean): Boolean {
+        if (!ownsOutput(session, requirePaired)) return false
+        return enqueue {
+            synchronized(outputLock) {
+                if (ownsOutput(session, requirePaired) && allowed()) {
+                    runCatching { write(session.stream, message) }
+                        .onFailure { runCatching(session.socket::close) }
+                }
+            }
+        }
+    }
+
+    internal fun sendPairing(message: JSONObject): Boolean {
+        require(message.optString("type") in setOf("pair_open", "pair_confirm", "ping", "pong"))
+        return outputSession?.let { queueFrame(it, message, requirePaired = false) { true } } ?: false
     }
 
 
@@ -708,9 +776,7 @@ class NativeTransport(internal val context: Context) {
             .apply { uri?.let { put("uri", it.toString()) } }
     }
 
-    internal fun send(message: JSONObject) {
-        enqueue { writeNow(message) }
-    }
+    internal fun send(message: JSONObject): Boolean = pairedOutput()?.let { sendTo(it, message) } ?: false
 
     internal fun queueContactsBatch(
         frames: List<JSONObject>,
@@ -756,9 +822,17 @@ class NativeTransport(internal val context: Context) {
         }
     }
 
-    internal fun enqueue(operation: () -> Unit): Boolean = try {
-        if (writerExecutor.isShutdown) false else { writerExecutor.execute(operation); true }
-    } catch (_: java.util.concurrent.RejectedExecutionException) { false }
+    internal fun enqueue(operation: () -> Unit): Boolean {
+        val submittingSession = outputSession
+        return try {
+            if (writerExecutor.isShutdown) false else { writerExecutor.execute(operation); true }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            if (submittingSession != null && submittingSession.closing.compareAndSet(false, true)) {
+                Thread({ runCatching(submittingSession.socket::close) }, "handover-writer-overload").start()
+            }
+            false
+        }
+    }
 
     internal fun sslContext(pin: String? = serverFingerprint ?: qrFingerprint): SSLContext {
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
@@ -797,6 +871,7 @@ class NativeTransport(internal val context: Context) {
         if (size !in 1..MAX_FRAME) return null
         val payload = ByteArray(size)
         try { data.readFully(payload) } catch (_: EOFException) { return null }
+        if (!jsonNestingWithin(payload)) return null
         return runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull()
     }
 
@@ -815,6 +890,28 @@ class NativeTransport(internal val context: Context) {
     }
 
     companion object {
+        /** Reject deeply nested JSON before the platform parser recurses. */
+        internal fun jsonNestingWithin(payload: ByteArray, maxDepth: Int = 64): Boolean {
+            var depth = 0
+            var quoted = false
+            var escaped = false
+            for (byte in payload) {
+                when {
+                    escaped -> escaped = false
+                    quoted && byte == '\\'.code.toByte() -> escaped = true
+                    byte == '"'.code.toByte() -> quoted = !quoted
+                    quoted -> Unit
+                    byte == '{'.code.toByte() || byte == '['.code.toByte() -> {
+                        if (++depth > maxDepth) return false
+                    }
+                    byte == '}'.code.toByte() || byte == ']'.code.toByte() -> {
+                        if (--depth < 0) return false
+                    }
+                }
+            }
+            return !quoted && depth == 0
+        }
+
         internal fun isWithinRemoteInputBounds(deltaX: Int, deltaY: Int): Boolean =
             deltaX in -2000..2000 && deltaY in -2000..2000
 
@@ -899,6 +996,7 @@ class NativeTransport(internal val context: Context) {
         internal const val TRANSFER_TIMEOUT_MS = 120_000L
         internal const val INBOUND_TRANSFER_TIMEOUT_MS = 120_000L
         internal const val SOCKET_READ_TIMEOUT_MS = 30_000L
+        internal const val PAIRING_TIMEOUT_MS = 120_000L
         private const val TRANSFER_SWEEP_MS = 5_000L
         internal const val TRANSFER_INVALID_RESOURCE = "invalid_resource"
         internal const val TRANSFER_SIZE_LIMIT = "size_limit"
@@ -927,11 +1025,16 @@ class NativeTransport(internal val context: Context) {
         fun pendingPairingCode(context: Context): String? =
             context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE).getString(PENDING_CODE_KEY, null)
 
-        internal fun fileMetadata(resolver: ContentResolver, uri: Uri, requestedName: String?): Pair<String, Long>? {
-            val name = requestedName ?: resolver.query(uri, arrayOf("_display_name"), null, null, null)?.use { cursor ->
+        internal fun shareDisplayName(resolver: ContentResolver, uri: Uri): String? {
+            val name = resolver.query(uri, arrayOf("_display_name"), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "shared-file"
-            val safe = safeFileName(name) ?: return null
+            return safeFileName(name)
+        }
+
+        internal fun fileMetadata(resolver: ContentResolver, uri: Uri, requestedName: String?): Pair<String, Long>? {
+            val safe = (if (requestedName != null) safeFileName(requestedName) else shareDisplayName(resolver, uri))
+                ?: return null
             val queriedSize = resolver.query(uri, arrayOf("_size"), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
             } ?: -1L

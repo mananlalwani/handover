@@ -8,6 +8,7 @@ import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -172,15 +173,11 @@ class HandoverNotificationService : NotificationListenerService() {
                     ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
                 MAX_BODY,
             )
-            val platformActions = sbn.notification.actions?.toList() ?: emptyList()
-            val actions = platformActions.take(MAX_ACTIONS).mapIndexedNotNull { index, action ->
-                val label = action.title?.toString()?.take(MAX_ACTION_LABEL)
-                if (label.isNullOrEmpty()) null
-                else WireNotificationAction(index.toString(), label)
+            val platformActions = remoteActions(sbn.notification)
+            val actions = platformActions.map { (index, action) ->
+                WireNotificationAction(index.toString(), action.title.toString().take(MAX_ACTION_LABEL))
             }
-            val replySupported = platformActions.any { action ->
-                action.remoteInputs?.any { it.allowFreeFormInput } == true
-            }
+            val replySupported = platformActions.any { (_, action) -> hasFreeFormReply(action) }
             return WireNotification(
                 key = key,
                 app = app,
@@ -204,6 +201,17 @@ class HandoverNotificationService : NotificationListenerService() {
             runCatching { svc.activeNotifications }.getOrNull()
                 ?.firstOrNull { it.key == key && NotificationForwarding(svc).isAllowed(it.packageName) }
 
+        // Use the same policy at advertisement and execution. Calling a
+        // PendingIntent directly does not run SystemUI's unlock check.
+        private fun remoteActions(notification: Notification): List<IndexedValue<Notification.Action>> =
+            notification.actions.orEmpty().take(MAX_ACTIONS).withIndex().filter { (_, action) ->
+                !action.title.isNullOrBlank() &&
+                    (Build.VERSION.SDK_INT < 31 || !action.isAuthenticationRequired)
+            }
+
+        private fun hasFreeFormReply(action: Notification.Action): Boolean =
+            action.remoteInputs?.any { it.allowFreeFormInput } == true
+
         fun dismiss(key: String): Boolean {
             if (!isValidKey(key)) return false
             val svc = instance ?: return false
@@ -219,14 +227,15 @@ class HandoverNotificationService : NotificationListenerService() {
                 return false
             }
             val svc = instance ?: return false
+            // SystemUI normally applies this gate; direct PendingIntent sends
+            // must not bypass it, even when an app omitted the action flag.
+            if (svc.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return false
             val index = actionId.toIntOrNull() ?: return false
             val sbn = activeForwarded(svc, key) ?: return false
-            val actions = sbn.notification.actions ?: return false
-            if (index !in actions.indices) return false
-            // Only advertise actions the platform reported; the index id maps
-            // back to the same action without inventing new capabilities.
+            val action = remoteActions(sbn.notification).firstOrNull { it.index == index }?.value
+                ?: return false
             return runCatching {
-                actions[index].actionIntent.send()
+                action.actionIntent.send()
                 true
             }.getOrDefault(false)
         }
@@ -234,10 +243,11 @@ class HandoverNotificationService : NotificationListenerService() {
         fun reply(key: String, text: String): Boolean {
             if (!isValidKey(key) || text.isBlank() || text.length > MAX_REPLY_TEXT) return false
             val svc = instance ?: return false
+            if (svc.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return false
             val sbn = activeForwarded(svc, key) ?: return false
-            val action = sbn.notification.actions?.firstOrNull { candidate ->
-                candidate.remoteInputs?.any { it.allowFreeFormInput } == true
-            } ?: return false
+            val action = remoteActions(sbn.notification).firstOrNull { (_, candidate) ->
+                hasFreeFormReply(candidate)
+            }?.value ?: return false
             val inputs = action.remoteInputs ?: return false
             return runCatching {
                 val intent = Intent()

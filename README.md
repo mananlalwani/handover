@@ -17,9 +17,11 @@ limitations](docs/KNOWN_LIMITATIONS.md) for current gaps and test coverage.
 
 ### Linux
 
-Download the Linux tarball from [Releases](https://github.com/mananlalwani/handover/releases),
-unpack it, and run `./install.sh` from the extracted directory. Release builds
-target x86_64 Linux with glibc and are built on Ubuntu 24.04.
+Download the Linux tarball and `SHA256SUMS` from
+[Releases](https://github.com/mananlalwani/handover/releases). Check the archive
+and its GitHub provenance attestation with the commands below, then unpack it
+and run `./install.sh` from the extracted directory. Release builds target x86_64
+Linux with glibc and are built on Ubuntu 24.04.
 They use the system OpenSSL 3 libraries. The native Messages app also needs
 GTK 4.10 or newer and libadwaita 1.4 or newer. Locally built tarballs inherit their
 builder's library requirements, which `BUILD.txt` records.
@@ -79,6 +81,54 @@ connection after initial setup.
 Run `handover-dev stable` to restore the Stable desktop services. Dev keeps its
 own discovery service, port, socket, state, and signing key. Keep
 `~/.config/handover/dev/android.keystore` across builds so Dev can update in place.
+
+The `dev` branch CI build uses a separate persistent Android key. Create it once
+with the alias and passwords already used by the Dev build:
+
+```sh
+keytool -genkeypair -keystore handover-dev-ci.jks -storepass android \
+  -keypass android -alias handover-dev -keyalg RSA -keysize 3072 \
+  -validity 10000 -dname "CN=Handover Dev CI"
+base64 -w0 handover-dev-ci.jks
+```
+
+Save the base64 output as the repository Actions secret
+`HANDOVER_DEV_KEYSTORE_B64`. Keep the same keystore for future builds so
+Android can update installed Dev builds. This CI key must remain separate from
+the local Dev keystore and the production release key.
+
+Before running a production release, create a GitHub Actions environment named
+`android-release` in **Settings → Environments**. Add the desired protection
+rules there, such as required reviewers and allowed deployment tags, then add
+these environment secrets:
+
+- `HANDOVER_ANDROID_KEYSTORE_B64`
+- `HANDOVER_ANDROID_STORE_PASSWORD`
+- `HANDOVER_ANDROID_KEY_ALIAS`
+- `HANDOVER_ANDROID_KEY_PASSWORD`
+
+The Android release job reads those secrets only after the `android-release`
+environment permits the deployment. Keep all four production values out of
+repository secrets and separate from `HANDOVER_DEV_KEYSTORE_B64`.
+
+Release assets include `SHA256SUMS` and a GitHub build provenance attestation
+for the Linux archive and Android APK. After downloading an artifact and
+`SHA256SUMS`, verify both from the directory containing them with GitHub CLI
+installed and authenticated:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify handover-VERSION-x86_64-unknown-linux-gnu.tar.gz \
+  --repo mananlalwani/handover \
+  --signer-workflow mananlalwani/handover/.github/workflows/release.yml
+gh attestation verify handover-android-VERSION.apk \
+  --repo mananlalwani/handover \
+  --signer-workflow mananlalwani/handover/.github/workflows/release.yml
+```
+
+Replace `VERSION` with the release version. The checksum catches file changes;
+the attestation command verifies that GitHub recorded the archive as an output
+of this repository's workflow.
 
 ### Android and pairing
 

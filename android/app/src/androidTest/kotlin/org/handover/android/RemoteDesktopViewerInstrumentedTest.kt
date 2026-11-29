@@ -8,6 +8,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.webrtc.*
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,7 +24,7 @@ class RemoteDesktopViewerInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val transport = NativeTransport(context)
         val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
-        transport.socket = socket
+        transport.attachOutput(socket, BufferedOutputStream(ByteArrayOutputStream()), "test-pinned-peer")
         transport.serverFingerprint = "test-pinned-peer"
         transport.serverId = "test-pinned-peer"
         transport.remoteDesktopHostSupported = true

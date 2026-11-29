@@ -13,6 +13,7 @@ import android.os.Looper
 import org.json.JSONObject
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import org.webrtc.VideoSink
 
 /** SDP is private to the current pinned TLS connection, never a broadcast or preference. */
@@ -20,6 +21,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val manager = this.context.getSystemService(NotificationManager::class.java)
+    private val pendingControl = AtomicInteger()
     @Volatile private var sessionId: String? = null
     @Volatile private var owner: Socket? = null
 
@@ -50,7 +52,11 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         offered = false
         val request = JSONObject().put("type", "remote_desktop_request").put("protocol", 1)
             .put("session_id", id).put("target", "computer").put("mode", mode)
-        if (!transport.enqueue { if (current(socket) && sessionId == id && owner === socket) transport.writeNow(request) }) {
+        val output = transport.pairedOutput()
+        val queued = output != null && transport.sendTo(output, request) {
+            current(socket) && sessionId == id && owner === socket
+        }
+        if (!queued) {
             endViewer(id, "Could not send request", "transport_failed")
             return null
         }
@@ -130,8 +136,9 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         val socket = owner ?: return false
         if (sessionId != id || !viewing || !connected || !inputAllowed || !current(socket)) return false
         frame.put("protocol", 1).put("session_id", id)
-        return transport.enqueue {
-            if (sessionId == id && owner === socket && connected && inputAllowed && current(socket)) transport.writeNow(frame)
+        val output = transport.pairedOutput() ?: return false
+        return transport.sendTo(output, frame) {
+            sessionId == id && owner === socket && connected && inputAllowed && current(socket)
         }
     }
 
@@ -159,21 +166,26 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         if (!current(socket)) return
         val frame = JSONObject().put("type", "remote_desktop_signal").put("protocol", 1)
             .put("session_id", id).put("signal", signal)
-        transport.enqueue { if (current(socket)) transport.writeNow(frame) }
+        transport.pairedOutput()?.let { output ->
+            transport.sendTo(output, frame) { current(socket) }
+        }
     }
 
     fun request(message: JSONObject) {
         val socket = transport.socket ?: return
         if (!current(socket)) return
         val id = message.optString("session_id")
-        if (!RemoteDesktopCapture.validId(id)) return
+        if (!RemoteDesktopCapture.validId(id) || !enqueueControl()) return
         main.post {
+            try {
             if (!current(socket)) return@post
             if (message.optString("target") != "phone" || message.optString("mode") !in setOf("desktop", "presentation")) {
                 send(socket, id, JSONObject().put("kind", "stop").put("failure", "unsupported"))
                 return@post
             }
-            if (!manager.areNotificationsEnabled()) {
+            if (!manager.areNotificationsEnabled() ||
+                context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            ) {
                 send(socket, id, JSONObject().put("kind", "stop").put("failure", "permission_denied"))
                 return@post
             }
@@ -235,6 +247,17 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                 .addAction(Notification.Action.Builder(null, "Review", consent).build())
                 .addAction(Notification.Action.Builder(null, "Decline", decline).build()).build()
             manager.notify(1804, notification)
+            } finally {
+                pendingControl.decrementAndGet()
+            }
+        }
+    }
+
+    private fun enqueueControl(): Boolean {
+        while (true) {
+            val current = pendingControl.get()
+            if (current >= 8) return false
+            if (pendingControl.compareAndSet(current, current + 1)) return true
         }
     }
 
@@ -242,9 +265,11 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         val socket = transport.socket ?: return
         val id = message.optString("session_id")
         if (!current(socket)) return
+        val signal = message.optJSONObject("signal") ?: return
+        if (signal.optString("kind") != "stop" && !enqueueControl()) return
         main.post {
+            try {
             if (!current(socket) || owner !== socket || sessionId != id) return@post
-            val signal = message.optJSONObject("signal") ?: return@post
             if (viewing) {
                 viewerSignal(socket, id, signal)
                 return@post
@@ -260,6 +285,9 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                         RemoteDesktopCapture.setPreview(id, signal.optBoolean("preview", false))
                     }
                 }
+            }
+            } finally {
+                if (signal.optString("kind") != "stop") pendingControl.decrementAndGet()
             }
         }
     }

@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::ffi::CString;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::limits::*;
@@ -27,10 +30,37 @@ pub(crate) fn delete_clipboard_temp(message: &Message) {
     }
 }
 
-pub(crate) fn list_local_directory(path: &str) -> Result<Vec<WireFileEntry>, String> {
-    let root = std::env::var_os("HOME")
+fn config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .ok_or_else(|| "unavailable".to_owned())?;
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+}
+
+pub(crate) fn list_local_directory(peer: &str, path: &str) -> Result<Vec<WireFileEntry>, String> {
+    list_directory_for_peer(&config_home().ok_or_else(unavailable)?, peer, path)
+}
+
+fn unavailable() -> String {
+    "unavailable".into()
+}
+
+fn list_directory_for_peer(
+    config: &Path,
+    peer: &str,
+    path: &str,
+) -> Result<Vec<WireFileEntry>, String> {
+    if peer.len() != 64 || !peer.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(unavailable());
+    }
+    let setting = config
+        .join("handover/desktop-browse")
+        .join(format!("{peer}.root"));
+    let root = fs::read_to_string(setting).map_err(|_| unavailable())?;
+    let root = PathBuf::from(root.trim_end_matches(['\r', '\n']));
+    if !root.is_absolute() {
+        return Err(unavailable());
+    }
     list_directory_under(root, path)
 }
 
@@ -39,38 +69,51 @@ pub(crate) fn list_directory_under(
     path: &str,
 ) -> Result<Vec<WireFileEntry>, String> {
     if !safe_browse_path(path) {
-        return Err("unavailable".to_owned());
+        return Err(unavailable());
     }
-    let root = fs::canonicalize(&root).map_err(|_| "unavailable".to_owned())?;
-    let requested = if path == "." {
-        root.clone()
-    } else {
-        root.join(path)
-    };
-    let directory = fs::canonicalize(&requested).map_err(|_| "unavailable".to_owned())?;
-    if !directory.starts_with(&root) {
-        return Err("unavailable".to_owned());
-    }
-    if !fs::metadata(&directory)
-        .map_err(|_| "unavailable".to_owned())?
-        .is_dir()
-    {
-        return Err("unavailable".to_owned());
+    let mut directory = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)
+        .map_err(|_| unavailable())?;
+    if path != "." {
+        for part in path.split('/') {
+            let part = CString::new(part).map_err(|_| unavailable())?;
+            // Each step stays relative to an open directory, even if its
+            // on-disk name is replaced while serving the request.
+            let fd = unsafe {
+                libc::openat(
+                    directory.as_raw_fd(),
+                    part.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(unavailable());
+            }
+            // openat returned a new owned descriptor.
+            directory = unsafe { fs::File::from_raw_fd(fd) };
+        }
     }
     let mut entries = Vec::new();
-    for entry in fs::read_dir(directory).map_err(|_| "unavailable".to_owned())? {
-        let entry = entry.map_err(|_| "unavailable".to_owned())?;
+    for entry in fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        .map_err(|_| unavailable())?
+    {
+        let entry = entry.map_err(|_| unavailable())?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !safe_share_name(&name) {
             continue;
         }
-        let metadata = entry.metadata().ok();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() && !metadata.is_dir() {
+            continue;
+        }
         entries.push(WireFileEntry {
             name,
-            directory: metadata.as_ref().is_some_and(std::fs::Metadata::is_dir),
-            size: metadata
-                .filter(std::fs::Metadata::is_file)
-                .map(|value| value.len()),
+            directory: metadata.is_dir(),
+            size: metadata.is_file().then_some(metadata.len()),
         });
         if entries.len() >= 512 {
             break;
@@ -89,11 +132,7 @@ pub(crate) fn safe_command_name(name: &str) -> bool {
 }
 
 pub(crate) fn native_custom_commands() -> Vec<(String, Vec<String>)> {
-    let Some(base) = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-    else {
+    let Some(base) = config_home() else {
         return Vec::new();
     };
     let Ok(contents) = fs::read_to_string(base.join("handover/custom-commands.toml")) else {
@@ -354,4 +393,31 @@ pub(crate) fn desktop_downloads_directory(
         }
     }
     home.join("Downloads")
+}
+
+#[cfg(test)]
+mod browse_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_browsing_requires_a_root_for_the_current_peer() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config = fixture.path().join("handover/desktop-browse");
+        let chosen = fixture.path().join("chosen");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir(&chosen).unwrap();
+        fs::write(chosen.join("shared.txt"), "fixture").unwrap();
+        let peer = "1".repeat(64);
+        let other = "2".repeat(64);
+        assert!(list_directory_for_peer(fixture.path(), &peer, ".").is_err());
+        fs::write(
+            config.join(format!("{peer}.root")),
+            chosen.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+        let listing = list_directory_for_peer(fixture.path(), &peer, ".").unwrap();
+        assert_eq!(listing.len(), 1);
+        assert_eq!(listing[0].name, "shared.txt");
+        assert!(list_directory_for_peer(fixture.path(), &other, ".").is_err());
+    }
 }

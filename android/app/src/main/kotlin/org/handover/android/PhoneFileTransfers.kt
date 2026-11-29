@@ -19,7 +19,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     private data class Session(val socket: SSLSocket, val output: BufferedOutputStream, val fingerprint: String?, val access: PhoneFilesAccess)
     private data class Handle(val id: String, val path: String, val name: String, val size: Long,
         val version: String, val stream: InputStream, val channel: FileChannel?, val temp: File?, val session: Session, val reserved: Long,
-        @Volatile var lastUse: Long = System.nanoTime(), val readCountLock: Any = Any(), var reads: Int = 0)
+        @Volatile var lastUse: Long = System.nanoTime(), val readCountLock: Any = Any(), val readIoLock: Any = Any(), var reads: Int = 0)
     private data class Snapshot(val id: String, val path: String, val entries: List<PhoneFileEntry>, val session: Session,
         val bytes: Long, @Volatile var lastUse: Long = System.nanoTime())
 
@@ -223,17 +223,21 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
         val off=integer(m,"offset") ?: run { fail(h.session,id,"invalid_resource"); return }
         val amount=integer(m,"size") ?: run { fail(h.session,id,"invalid_resource"); return }
         if (amount !in 1..32768 || off > h.size || amount > h.size-off) { fail(h.session,id,"invalid_resource"); return }
-        synchronized(h.readCountLock) { if (h.reads >= 4) { fail(h.session,id,"unavailable"); return }; h.reads++ }
+        val admitted = synchronized(h.readCountLock) {
+            if (h.reads >= 4) false else { h.reads++; true }
+        }
+        if (!admitted) { fail(h.session,id,"unavailable"); return }
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(120)
         h.lastUse=System.nanoTime()
         try { transport.fileRequestWorkers.execute {
+            var creditReleased = false
             try {
                 active(h.session,deadline)
                 val data=ByteArray(amount.toInt())
                 // Control messages never wait on storage I/O. Removing the
                 // handle prevents another read; an outstanding read may still
                 // receive this one close when the provider returns.
-                synchronized(h.readCountLock) {
+                synchronized(h.readIoLock) {
                     if (handles[id] !== h) return@execute
                     h.channel?.position(off)
                     var done=0
@@ -243,10 +247,12 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                     }
                     h.lastUse=System.nanoTime()
                 }
+                synchronized(h.readCountLock) { h.reads-- }
+                creditReleased = true
                 if (handles[id] === h) send(h.session,JSONObject().put("type","file_chunk_v2").put("protocol",1)
                     .put("transfer_id",id).put("offset",off).put("data",Base64.encodeToString(data,Base64.NO_WRAP)))
             } catch (e: Exception) { if(handles[id]===h) fail(h.session,id,if(e is SecurityException) "permission_required" else if(e is Changed) "source_changed" else "interrupted") }
-            finally { synchronized(h.readCountLock) { h.reads-- } }
+            finally { if (!creditReleased) synchronized(h.readCountLock) { h.reads-- } }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { synchronized(h.readCountLock){h.reads--}; fail(h.session,id,"unavailable") }
     }
     private fun integer(m: JSONObject,key:String):Long? = when(val value=m.opt(key)) {

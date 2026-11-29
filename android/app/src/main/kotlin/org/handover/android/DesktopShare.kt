@@ -10,17 +10,20 @@ internal sealed class DesktopShare {
     data class Files(val uris: List<Uri>) : DesktopShare()
     data class Url(val value: String) : DesktopShare()
 
-    fun serviceIntents(context: Context): List<Intent> = when (this) {
-        is Files -> uris.map { uri ->
+    fun serviceIntents(context: Context, expectedPeer: String? = null, names: List<String> = emptyList()): List<Intent> = when (this) {
+        is Files -> uris.mapIndexed { index, uri ->
             Intent(context, HandoverForegroundService::class.java)
                 .setAction(HandoverForegroundService.ACTION_SHARE_FILE)
                 .putExtra(HandoverForegroundService.EXTRA_URI, uri)
+                .putExtra(HandoverForegroundService.EXTRA_EXPECTED_PEER, expectedPeer)
+                .putExtra(HandoverForegroundService.EXTRA_NAME, names.getOrNull(index))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .apply { clipData = ClipData.newRawUri("Shared file", uri) }
         }
         is Url -> listOf(Intent(context, HandoverForegroundService::class.java)
             .setAction(HandoverForegroundService.ACTION_SHARE_URL)
-            .putExtra(HandoverForegroundService.EXTRA_URL, value))
+            .putExtra(HandoverForegroundService.EXTRA_URL, value)
+            .putExtra(HandoverForegroundService.EXTRA_EXPECTED_PEER, expectedPeer))
     }
 
     companion object {

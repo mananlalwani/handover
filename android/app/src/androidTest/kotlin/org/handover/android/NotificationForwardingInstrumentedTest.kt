@@ -212,4 +212,32 @@ class NotificationForwardingInstrumentedTest {
             settings.setAllowed(packageName, previous)
         }
     }
+
+    @Test
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    fun onlyRemotelyUsableActionsAreAdvertisedWithTheirOriginalIndices() {
+        val intent = android.app.PendingIntent.getActivity(context, 0,
+            android.content.Intent(context, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        val icon = android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_send)
+        val protected = Notification.Action.Builder(icon, "Protected reply", intent)
+            .addRemoteInput(android.app.RemoteInput.Builder("reply").build())
+            .setAuthenticationRequired(true).build()
+        val plain = Notification.Action.Builder(icon, "Mark read", intent).build()
+        val notification = Notification.Builder(context, "fixture")
+            .setSmallIcon(android.R.drawable.stat_notify_chat).addAction(protected).addAction(plain).build()
+        val pkg = context.packageName
+        val posted = StatusBarNotification(pkg, pkg, 43, "action-fixture",
+            Process.myUid(), Process.myPid(), 0, notification, UserHandle.getUserHandleForUid(Process.myUid()), 1L)
+        val settings = NotificationForwarding(context)
+        val previous = settings.isAllowed(pkg)
+        try {
+            settings.setAllowed(pkg, true)
+            val forwarded = requireNotNull(HandoverNotificationService.snapshot(context, posted))
+            assertEquals(listOf(WireNotificationAction("1", "Mark read")), forwarded.actions)
+            assertFalse(forwarded.replySupported)
+        } finally {
+            settings.setAllowed(pkg, previous)
+        }
+    }
+
 }
