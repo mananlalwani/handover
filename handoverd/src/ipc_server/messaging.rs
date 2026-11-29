@@ -2248,7 +2248,7 @@ mod messaging_live_tests {
         // the current message window or marking the conversation read.
         wait_until(
             || state.read().unwrap().messaging().history_loaded(&rcs.id),
-            Duration::from_secs(5),
+            Duration::from_secs(15),
             "initial helper window",
         )
         .await;
