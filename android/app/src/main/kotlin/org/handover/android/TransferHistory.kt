@@ -14,13 +14,35 @@ data class TransferRecord(
     val uri: Uri?,
     val status: String,
     val timestamp: Long,
+    val reason: String? = null,
 )
 
 object TransferHistory {
     private const val PREFS = "handover_transfers"
     private const val RECORDS = "records"
-    private const val LIMIT = 20
+    private const val LIMIT = 64
 
+    private val failureMessages = mapOf(
+        "size_limit" to "File exceeds the 100 MiB limit.",
+        "permission_required" to "Read access to this file was denied.",
+        "unreadable" to "File could not be read.",
+        "invalid_resource" to "File could not be read.",
+        "name_changed" to "File name changed. Select the file again.",
+        "source_changed" to "File changed while sending. Select it again.",
+        "queue_full" to "Transfer queue is full. Try this file again.",
+        "disconnected" to "Desktop disconnected before completion.",
+        "peer_changed" to "Paired desktop changed. Confirm the destination again.",
+        "storage" to "Desktop could not save the file.",
+        "rejected" to "Desktop rejected this transfer.",
+        "interrupted" to "Transfer interrupted. Completion was not confirmed.",
+        "transport" to "Transfer interrupted. Completion was not confirmed.",
+        "timed_out" to "Timed out before completion was confirmed.",
+    )
+
+    fun failureMessage(reason: String?): String =
+        failureMessages[reason] ?: "Transfer failed. No further details were provided."
+
+    @Synchronized
     fun add(context: Context, kind: String, name: String, uri: Uri?, status: String = "received") {
         save(context, listOf(TransferRecord(
             UUID.randomUUID().toString(), kind, name, uri, status, System.currentTimeMillis(),
@@ -28,6 +50,7 @@ object TransferHistory {
     }
 
     /** Adds or updates an outgoing transfer using only metadata supplied by the transport. */
+    @Synchronized
     fun recordResult(
         context: Context,
         transferId: String,
@@ -35,11 +58,13 @@ object TransferHistory {
         kind: String?,
         name: String?,
         uri: Uri?,
+        reason: String? = null,
     ) {
         if (transferId.isBlank() || status !in setOf("accepted", "completed", "failed")) return
         val records = read(context).toMutableList()
         val index = records.indexOfFirst { it.id == transferId }
         val previous = records.getOrNull(index)
+        if (status == "accepted" && previous?.status in setOf("completed", "failed")) return
         val record = TransferRecord(
             transferId,
             kind?.takeIf(String::isNotBlank) ?: previous?.kind ?: "transfer",
@@ -47,11 +72,13 @@ object TransferHistory {
             uri ?: previous?.uri,
             status,
             System.currentTimeMillis(),
+            if (status == "failed") reason?.takeIf(failureMessages::containsKey) ?: previous?.reason else null,
         )
         if (index >= 0) records.removeAt(index)
         save(context, listOf(record) + records)
     }
 
+    @Synchronized
     fun read(context: Context): List<TransferRecord> = runCatching {
         val json = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(RECORDS, "[]"))
@@ -64,12 +91,15 @@ object TransferHistory {
                 item.optString("uri").takeIf { it.isNotEmpty() && it != "null" }?.let(Uri::parse),
                 item.optString("status", "received"),
                 item.optLong("timestamp", 0L),
+                item.optString("reason").takeIf { item.optString("status") == "failed" && it in failureMessages },
             )
         }
     }.getOrDefault(emptyList())
 
+    @Synchronized
     fun remove(context: Context, id: String) = save(context, read(context).filterNot { it.id == id })
 
+    @Synchronized
     fun clear(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .edit().remove(RECORDS).apply()
 
@@ -103,6 +133,7 @@ object TransferHistory {
                 .put("name", record.name).put("status", record.status)
                 .put("timestamp", record.timestamp).apply {
                     record.uri?.let { put("uri", it.toString()) }
+                    record.reason?.let { put("reason", it) }
                 })
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

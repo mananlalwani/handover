@@ -62,32 +62,57 @@ internal fun NativeTransport.shareUrl(url: String, expectedPeer: String): Boolea
 }
 
 internal fun NativeTransport.shareFile(uri: Uri, expectedPeer: String, expectedName: String): Boolean {
-    val session = pairedOutput()?.takeIf { it.fingerprint == expectedPeer } ?: return false
-    val metadata = runCatching { fileMetadata(context.contentResolver, uri, null) }.getOrNull() ?: return false
-    if (metadata.first != expectedName) return false
-    val transferId = registerTransfer("file", metadata.first, uri) ?: return false
+    fun reject(reason: String): Boolean {
+        publishTransferResult(JSONObject().put("transfer_id", UUID.randomUUID().toString().replace("-", ""))
+            .put("status", "failed").put("kind", "file").put("uri", uri.toString())
+            .put("name", NativeTransport.safeFileName(expectedName) ?: "Selected file").put("reason", reason))
+        return false
+    }
+    val session = pairedOutput() ?: return reject("disconnected")
+    if (session.fingerprint != expectedPeer) return reject("peer_changed")
+    var invalidReason = "unreadable"
+    val metadata = try {
+        fileMetadata(context.contentResolver, uri, null) { invalidReason = it }
+    } catch (_: SecurityException) {
+        return reject("permission_required")
+    } catch (_: Exception) {
+        return reject("unreadable")
+    } ?: return reject(invalidReason)
+    if (metadata.first != expectedName) return reject("name_changed")
+    val transferId = registerTransfer("file", metadata.first, uri) ?: return reject("queue_full")
     return enqueue {
+        var streamStarted = false
         try {
             if (!ownsOutput(session)) throw java.io.IOException("Connection changed")
-            announceAccepted(transferId)
             streamOutboundFile(session, uri, metadata.second, JSONObject().put("type", "share_file").put("protocol", 1)
-                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second))
+                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second)) {
+                announceAccepted(transferId)
+                streamStarted = true
+            }
         } catch (error: Exception) {
-            // A partial raw stream cannot be resynchronized as JSON. Only
-            // disconnect the session that owned this file.
             Log.w(TAG, "native file share failed: ${error.javaClass.simpleName}")
-            completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
-            runCatching(session.socket::close)
+            val reason = when (error) {
+                is SecurityException -> "permission_required"
+                is java.io.FileNotFoundException -> "unreadable"
+                is EOFException -> "source_changed"
+                is SocketTimeoutException -> TRANSFER_TIMED_OUT
+                else -> if (!ownsOutput(session)) "disconnected" else if (streamStarted) TRANSFER_INTERRUPTED else "unreadable"
+            }
+            completeTransfer(transferId, "failed", reason)
+            // Only a started frame/raw stream requires disconnecting. An
+            // unreadable source must not prevent the other files from sending.
+            if (streamStarted) runCatching(session.socket::close)
         }
-    }.also { if (!it) completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED) }
+    }.also { if (!it) completeTransfer(transferId, "failed", "queue_full") }
 }
 
 /** Serialize the frame and its bytes on the writer, never switching streams. */
 internal fun NativeTransport.streamOutboundFile(
     session: NativeTransport.OutputSession, uri: Uri, size: Long, header: JSONObject,
+    beforeHeader: () -> Unit = {},
 ) {
     context.contentResolver.openInputStream(uri)?.use { input ->
-        withPairedOutput(session) { write(it, header) }
+        withPairedOutput(session) { beforeHeader(); write(it, header) }
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
         var remaining = size
         while (remaining > 0) {
@@ -417,6 +442,7 @@ internal fun NativeTransport.publishTransferResult(result: JSONObject) {
         result.optString("kind").takeIf(String::isNotEmpty),
         result.optString("name").takeIf(String::isNotEmpty),
         result.optString("uri").takeIf(String::isNotEmpty)?.let(Uri::parse),
+        result.optString("reason"),
     )
     broadcast(ACTION_TRANSFER_RESULT, result)
 }

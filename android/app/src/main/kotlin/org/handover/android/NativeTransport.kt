@@ -1078,15 +1078,19 @@ class NativeTransport(internal val context: Context) {
             return safeFileName(name)
         }
 
-        internal fun fileMetadata(resolver: ContentResolver, uri: Uri, requestedName: String?): Pair<String, Long>? {
+        internal fun fileMetadata(
+            resolver: ContentResolver, uri: Uri, requestedName: String?,
+            rejected: (String) -> Unit = {},
+        ): Pair<String, Long>? {
             val safe = (if (requestedName != null) safeFileName(requestedName) else shareDisplayName(resolver, uri))
-                ?: return null
+                ?: return null.also { rejected("invalid_resource") }
             val queriedSize = resolver.query(uri, arrayOf("_size"), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
             } ?: -1L
             val size = if (queriedSize >= 0) queriedSize else
                 resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-            if (size !in 0..MAX_FILE_BYTES) return null
+            if (size < 0) return null.also { rejected("unreadable") }
+            if (size > MAX_FILE_BYTES) return null.also { rejected("size_limit") }
             return safe to size
         }
 

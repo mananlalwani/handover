@@ -132,6 +132,59 @@ class DesktopShareInstrumentedTest {
         }
     }
 
+    @Test fun unreadableAndOversizedFilesDoNotPreventLaterFilesFromSending() {
+        val directory = File(context.filesDir, "updates/mixed-files-${UUID.randomUUID()}")
+        val history = context.getSharedPreferences("handover_transfers", Context.MODE_PRIVATE)
+        val previous = history.getString("records", null)
+        val transport = NativeTransport(context)
+        val socket = SSLContext.getDefault().socketFactory.createSocket() as SSLSocket
+        val output = ByteArrayOutputStream()
+        try {
+            assertTrue(directory.mkdirs())
+            TransferHistory.clear(context)
+            fun uri(file: File) = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+            val large = File(directory, "large.bin")
+            java.io.RandomAccessFile(large, "rw").use { it.setLength(NativeTransport.MAX_FILE_BYTES + 1) }
+            val removed = File(directory, "removed.txt").apply { writeText("selected then removed") }
+            val valid = File(directory, "valid.txt").apply { writeText("original bytes") }
+            transport.attachOutput(socket, BufferedOutputStream(output), "paired-desktop")
+            transport.serverFingerprint = "paired-desktop"
+            assertFalse(transport.shareFile(uri(large), "paired-desktop", large.name))
+            // Deleting after queueing leaves metadata valid but the source
+            // unreadable when the serialized writer reaches it.
+            val release = java.util.concurrent.CountDownLatch(1)
+            transport.writerExecutor.execute { release.await(5, TimeUnit.SECONDS) }
+            try {
+                assertTrue(transport.shareFile(uri(removed), "paired-desktop", removed.name))
+                assertTrue(removed.delete())
+                assertTrue(transport.shareFile(uri(valid), "paired-desktop", valid.name))
+            } finally { release.countDown() }
+            transport.writerExecutor.submit {}.get(10, TimeUnit.SECONDS)
+            val input = DataInputStream(ByteArrayInputStream(output.toByteArray()))
+            val header = JSONObject(ByteArray(input.readInt()).also(input::readFully).toString(Charsets.UTF_8))
+            assertEquals(valid.name, header.getString("name"))
+            assertArrayEquals(valid.readBytes(), ByteArray(header.getInt("size")).also(input::readFully))
+            assertEquals(-1, input.read())
+            assertFalse("A source rejected before its frame must not disconnect other files", socket.isClosed)
+            val records = TransferHistory.read(context).associateBy { it.name }
+            assertEquals("size_limit", records[large.name]!!.reason)
+            assertEquals("unreadable", records[removed.name]!!.reason)
+            assertEquals("accepted", records[valid.name]!!.status)
+            transport.handle(JSONObject().put("type", "share_result").put("protocol", 1)
+                .put("transfer_id", header.getString("transfer_id")).put("status", "completed"),
+                java.io.BufferedInputStream(ByteArrayInputStream(byteArrayOf())))
+            val updated = TransferHistory.read(context).associateBy { it.name }
+            assertEquals("completed", updated[valid.name]!!.status)
+            assertEquals("failed", updated[removed.name]!!.status)
+            assertEquals("failed", updated[large.name]!!.status)
+        } finally {
+            transport.stop()
+            socket.close()
+            directory.deleteRecursively()
+            history.edit().apply { if (previous == null) remove("records") else putString("records", previous) }.commit()
+        }
+    }
+
     @Test fun sharesheetHasOneNamedTargetForSingleAndMultipleFilesAndLinks() {
         for (intent in listOf(single(photo), multiple(listOf(photo)),
             Intent(Intent.ACTION_SEND).setType("text/plain"))) {

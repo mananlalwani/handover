@@ -64,11 +64,12 @@ class HandoverForegroundService : Service() {
             START_STICKY
         }
         ACTION_SHARE_FILE -> {
-            if (intent.getParcelableExtra<Uri>(EXTRA_URI)?.let {
-                    transport.shareFile(it, intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty(),
-                        intent.getStringExtra(EXTRA_NAME).orEmpty())
-                } != true) {
+            val uri = intent.getParcelableExtra<Uri>(EXTRA_URI)
+            if (uri == null) {
                 sendBroadcast(Intent(ACTION_SHARE_QUEUE_FAILED).setPackage(packageName))
+            } else {
+                transport.shareFile(uri, intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty(),
+                    intent.getStringExtra(EXTRA_NAME).orEmpty())
             }
             START_STICKY
         }
