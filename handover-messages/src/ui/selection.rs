@@ -162,19 +162,7 @@ impl Window {
             grid.attach(&description, 1, row as i32, 1, 1);
         }
         window.set_child(Some(&grid));
-        let keys = gtk::EventControllerKey::new();
-        let weak = window.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gtk::gdk::Key::Escape {
-                if let Some(window) = weak.upgrade() {
-                    window.close();
-                }
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        window.add_controller(keys);
+        crate::ui::close_on_escape(&window);
         window.present();
     }
 }
