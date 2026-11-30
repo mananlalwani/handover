@@ -93,7 +93,7 @@ pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<E
                 let subscription=tokio::time::timeout(Duration::from_secs(5),async {
                     Client::connect_to(path.clone()).await?.subscribe().await
                 }).await;
-                let Ok(Ok(subscription))=subscription else {
+                let Ok(Ok(mut subscription))=subscription else {
                     if events.send(Event::Disconnected).await.is_err(){return;}
                     if !retry(&mut incoming,&events).await{return;}
                     continue;
@@ -101,17 +101,16 @@ pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<E
                 // The subscription owns framing and stays in one reader task.
                 // Never cancel a partially read JSON line to handle a UI command.
                 let (updates,mut update)=mpsc::channel(8);
-                let accounts=subscription.messaging_accounts.clone();
-                let conversations=subscription.conversations.clone();
-                let typing=subscription.typing_states.clone();
-                let read=subscription.read_states.clone();
+                let accounts=std::mem::take(&mut subscription.messaging_accounts);
+                let conversations=std::mem::take(&mut subscription.conversations);
+                let typing=std::mem::take(&mut subscription.typing_states);
+                let read=std::mem::take(&mut subscription.read_states);
                 // Nothing admitted by an earlier connection may enter this session.
                 while let Ok(command)=incoming.try_recv(){
                     if events.send(Event::Reply(command.id,Err(offline()))).await.is_err(){return;}
                 }
                 // Send the baseline without moving its live connection to the GTK thread.
                 if events.send(Event::Connected(accounts,conversations,typing,read)).await.is_err(){return;}
-                let mut subscription=subscription;
                 let reader=tokio::spawn(async move {
                     loop {
                         let result=subscription.next_message().await;

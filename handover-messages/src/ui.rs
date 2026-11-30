@@ -4706,66 +4706,65 @@ impl Window {
                 self.request(Request::Quote(id));
             }
         }
-        let weak = Rc::downgrade(self);
-        let frame = Cell::new(0);
-        self.scroll.add_tick_callback(move |_, _| {
-            frame.set(frame.get() + 1);
-            if frame.get() < 2 {
-                return glib::ControlFlow::Continue;
+        self.after_layout(generation, move |this| {
+            let adjustment = this.scroll.vadjustment();
+            if following {
+                adjustment.set_value((adjustment.upper() - adjustment.page_size()).max(0.0));
+                if this.jump_pending.replace(false) {
+                    this.loading_latest.set(false);
+                }
+            } else if let Some((id, offset)) = &target
+                && let Some(index) = this.rendered.borrow().iter().position(|known| known == id)
+            {
+                let mut child = this.thread.first_child();
+                for _ in 0..index {
+                    child = child.and_then(|widget| widget.next_sibling());
+                }
+                if let Some(child) = child {
+                    adjustment
+                        .set_value((message_bounds(&child, &this.thread).0 - offset).max(0.0));
+                    if this
+                        .navigation_target
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|(target, _)| target == id)
+                    {
+                        this.navigation_target.borrow_mut().take();
+                    }
+                }
             }
-            if let Some(this) = weak.upgrade() {
-                if this.render_revision.get() != generation {
-                    return glib::ControlFlow::Break;
-                }
-                let adjustment = this.scroll.vadjustment();
-                if following {
-                    adjustment.set_value((adjustment.upper() - adjustment.page_size()).max(0.0));
-                    if this.jump_pending.replace(false) {
-                        this.loading_latest.set(false);
-                    }
-                } else if let Some((id, offset)) = &target
-                    && let Some(index) = this.rendered.borrow().iter().position(|known| known == id)
-                {
-                    let mut child = this.thread.first_child();
-                    for _ in 0..index {
-                        child = child.and_then(|widget| widget.next_sibling());
-                    }
-                    if let Some(child) = child {
-                        adjustment
-                            .set_value((message_bounds(&child, &this.thread).0 - offset).max(0.0));
-                        if this
-                            .navigation_target
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|(target, _)| target == id)
-                        {
-                            this.navigation_target.borrow_mut().take();
-                        }
-                    }
-                }
-                this.restoring.set(false);
-                if this
-                    .unread_visit
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|visit| visit.jump)
-                {
-                    this.load_older(true);
-                }
-                this.follow_tail();
-                if following {
-                    this.mark_read();
-                }
-                this.media.refresh();
-                this.load_older(false);
-                this.render_history_status();
+            this.restoring.set(false);
+            if this
+                .unread_visit
+                .borrow()
+                .as_ref()
+                .is_some_and(|visit| visit.jump)
+            {
+                this.load_older(true);
             }
-            glib::ControlFlow::Break
+            this.follow_tail();
+            if following {
+                this.mark_read();
+            }
+            this.media.refresh();
+            this.load_older(false);
+            this.render_history_status();
         });
     }
     fn to_end(self: &Rc<Self>) {
         self.jump_pending.set(true);
-        let generation = self.render_revision.get();
+        self.after_layout(self.render_revision.get(), |this| {
+            let adjustment = this.scroll.vadjustment();
+            adjustment.set_value((adjustment.upper() - adjustment.page_size()).max(0.0));
+            this.loading_latest.set(false);
+            this.jump_pending.set(false);
+            this.model.borrow_mut().clear_new_messages();
+            this.mark_read();
+            this.load_older(false);
+            this.render_history_status();
+        });
+    }
+    fn after_layout(self: &Rc<Self>, generation: u64, action: impl Fn(&Rc<Self>) + 'static) {
         let weak = Rc::downgrade(self);
         let frame = Cell::new(0);
         self.scroll.add_tick_callback(move |_, _| {
@@ -4773,22 +4772,15 @@ impl Window {
             if frame.get() < 2 {
                 return glib::ControlFlow::Continue;
             }
-            if let Some(this) = weak.upgrade() {
-                if this.render_revision.get() != generation {
-                    return glib::ControlFlow::Break;
-                }
-                let adjustment = this.scroll.vadjustment();
-                adjustment.set_value((adjustment.upper() - adjustment.page_size()).max(0.0));
-                this.loading_latest.set(false);
-                this.jump_pending.set(false);
-                this.model.borrow_mut().clear_new_messages();
-                this.mark_read();
-                this.load_older(false);
-                this.render_history_status();
+            if let Some(this) = weak.upgrade()
+                && this.render_revision.get() == generation
+            {
+                action(&this);
             }
             glib::ControlFlow::Break
         });
     }
+
     fn load_older(self: &Rc<Self>, force: bool) {
         if self.closing.get()
             || self.restoring.get()
