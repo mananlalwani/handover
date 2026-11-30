@@ -14,5 +14,4 @@ Describe the change and why it is needed.
 
 ## Checks
 
-List checks run and any that were unavailable. Note live tested results
-separately from unverified behavior.
+List checks run and their results.

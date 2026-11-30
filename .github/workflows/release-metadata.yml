@@ -1,0 +1,69 @@
+name: Refresh release notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-refs/tags/${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Fetch and verify existing release binaries
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          revision="$(git rev-parse --verify "$TAG^{commit}")"
+          version="${TAG#v}"
+          mkdir dist
+          gh release download "$TAG" --dir dist \
+            --pattern "handover-${version}-x86_64-unknown-linux-gnu.tar.gz" \
+            --pattern "handover-android-${version}.apk"
+          for artifact in dist/*; do
+            gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$revision"
+          done
+      - name: Generate updated notes and checksums
+        run: |
+          set -euo pipefail
+          python3 scripts/release-notes.py "$TAG" --revision "$TAG" --output dist/RELEASE_NOTES.md
+          (cd dist && sha256sum *.tar.gz *.apk RELEASE_NOTES.md > SHA256SUMS)
+          (cd dist && sha256sum --check SHA256SUMS)
+      - name: Attest updated metadata
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            dist/RELEASE_NOTES.md
+            dist/SHA256SUMS
+      - name: Verify and publish updated metadata
+        run: |
+          set -euo pipefail
+          for artifact in dist/RELEASE_NOTES.md dist/SHA256SUMS; do
+            gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-metadata.yml" \
+              --source-digest "$GITHUB_SHA"
+          done
+          gh release upload "$TAG" dist/RELEASE_NOTES.md dist/SHA256SUMS --clobber
+          gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md

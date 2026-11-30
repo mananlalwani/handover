@@ -67,7 +67,7 @@ Losing a command's reply reports an unknown outcome and never resends it. Losing
 the subscription aborts outstanding requests, clears disposable views, and
 reconnects after two seconds. New snapshots rebuild state. Conversation and
 outgoing-operation state come from the ordered subscription rather than extra
-startup queries. Physical-device effects still require backend evidence.
+startup queries. Backend events report remote effects.
 
 The optional `handover-desktop` service mirrors phone notifications through
 the Linux desktop notification service, without Quickshell. Enable it with

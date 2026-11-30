@@ -152,6 +152,10 @@ combine `docs/releases/VERSION.md` with every commit since the preceding version
 tag, including direct commits and merged branch history. A later `vX.Y.Z` tag
 builds and publishes the release through the same verification steps.
 
+To correct published release notes, run `Refresh release notes` with the release
+tag. It uses the current curated notes and the tagged commit range, verifies the
+existing binaries, and publishes updated notes and checksums with new provenance.
+
 ### Android and pairing
 
 Install the signed Android APK from [Releases](https://github.com/mananlalwani/handover/releases),

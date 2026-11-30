@@ -112,8 +112,7 @@ node --test quickshell/tests/*.test.mjs
 python3 scripts/test-handover-send.py
 ```
 
-The [phone validation handoff](docs/phone-validation.md) covers the remaining
-physical-device and audible-playback checks. Run all checks affected by a change.
+Run all checks affected by a change.
 Report checks that are unavailable on the current machine.
 
 Check Linux installer behavior without changing the installed user services:
@@ -190,9 +189,8 @@ environment, with no repository copies. Keep the keystore and
 password backed up outside this repository. A lost signing key prevents Android
 from installing later releases over the current app.
 
-When testing with a physical phone, record whether each result came from a
-physical device, an emulator, or automated tests. Do not commit private device
-identifiers, credentials, pairing codes, message content, or live logs.
+Do not commit private device identifiers, credentials, pairing codes, message
+content, or live logs.
 
 ## Google Messages client
 
@@ -212,7 +210,7 @@ size limits. Run the Rust workspace checks for client and contract changes.
 - Use established cryptographic libraries and keep secrets out of logs.
 - Add tests for changes to validation, protocol parsing, recovery, trust, or
   delivery status.
-- Keep changes focused and explain any behavior that remains unverified.
+- Keep changes focused and explain behavior changes.
 
 Use `area: imperative` subjects, matching `git log` on `main`. Do not commit
 generated build output, credentials, local state, or private test data.
