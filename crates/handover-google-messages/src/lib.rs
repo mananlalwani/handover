@@ -907,37 +907,14 @@ async fn post_pairing_envelope(
         CONTENT_TYPE,
         HeaderValue::from_static("application/json+protobuf"),
     );
-    let mut response = http
+    let response = http
         .post(endpoint)
         .headers(headers)
         .body(body.to_vec())
         .send()
         .await
         .map_err(transport_error)?;
-    if response.status().as_u16() != 200 {
-        return Err(http_error_details(response, false).await);
-    }
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    if content_type.split(';').next().map(str::trim) != Some("application/json+protobuf") {
-        return Err(ProbeError::UnexpectedResponse);
-    }
-    if response
-        .content_length()
-        .is_some_and(|length| length > SEND_RESPONSE_LIMIT as u64)
-    {
-        return Err(ProbeError::ResponseTooLarge);
-    }
-    let mut received = 0usize;
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        if chunk.len() > SEND_RESPONSE_LIMIT - received {
-            return Err(ProbeError::ResponseTooLarge);
-        }
-        received += chunk.len();
-    }
+    drain_send_response(response, false).await?;
     Ok(SendMessageAccepted { http_status: 200 })
 }
 
@@ -954,7 +931,7 @@ async fn post_acknowledgements(
         CONTENT_TYPE,
         HeaderValue::from_static("application/json+protobuf"),
     );
-    let mut response = http
+    let response = http
         .post(endpoint)
         .headers(headers)
         .body(
@@ -966,8 +943,16 @@ async fn post_acknowledgements(
         .send()
         .await
         .map_err(transport_error)?;
+    drain_send_response(response, true).await?;
+    Ok(AcknowledgementHttpAccepted { http_status: 200 })
+}
+
+async fn drain_send_response(
+    mut response: reqwest::Response,
+    authenticated: bool,
+) -> Result<(), ProbeError> {
     if response.status().as_u16() != 200 {
-        return Err(http_error_details(response, true).await);
+        return Err(http_error_details(response, authenticated).await);
     }
     let content_type = response
         .headers()
@@ -990,7 +975,7 @@ async fn post_acknowledgements(
         }
         received += chunk.len();
     }
-    Ok(AcknowledgementHttpAccepted { http_status: 200 })
+    Ok(())
 }
 
 async fn receive_stream(

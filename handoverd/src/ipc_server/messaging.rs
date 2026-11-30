@@ -979,6 +979,23 @@ fn command_error(
     }
 }
 
+fn validated_messaging_hub<'a>(
+    command: &MessagingCommand,
+    state: &Arc<RwLock<StateStore>>,
+    messaging: &'a Option<MessagingHub>,
+) -> Result<&'a MessagingHub, (ErrorCode, String)> {
+    state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .messaging()
+        .validate_messaging_command(command)
+        .map_err(|error| {
+            let (code, message) = messaging_validation_error(&error);
+            (code, message.to_owned())
+        })?;
+    require_messaging_hub(messaging)
+}
+
 /// Validate a command, forward it for a `CommandResult` acceptance report,
 /// and reply with the acceptance. Acceptance is never delivery.
 async fn request_send<W>(
@@ -995,17 +1012,7 @@ where
 {
     use handover_core::{MessageStatus, OutgoingOperationKind, OutgoingOutcome};
     let conversation_id = command.conversation_id();
-    let validation = state
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .messaging()
-        .validate_messaging_command(&command);
-    if let Err(error) = validation {
-        let (code, message) = messaging_validation_error(&error);
-        write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
-        return Ok(true);
-    }
-    let hub = match require_messaging_hub(messaging) {
+    let hub = match validated_messaging_hub(&command, state, messaging) {
         Ok(hub) => hub,
         Err((code, message)) => {
             write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
@@ -1129,17 +1136,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let conversation_id = command.conversation_id();
-    let validation = state
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .messaging()
-        .validate_messaging_command(&command);
-    if let Err(error) = validation {
-        let (code, message) = messaging_validation_error(&error);
-        write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
-        return Ok(true);
-    }
-    let hub = match require_messaging_hub(messaging) {
+    let hub = match validated_messaging_hub(&command, state, messaging) {
         Ok(hub) => hub,
         Err((code, message)) => {
             write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
@@ -1178,17 +1175,7 @@ pub(crate) async fn fire_messaging<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    let validation = state
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .messaging()
-        .validate_messaging_command(&command);
-    if let Err(error) = validation {
-        let (code, message) = messaging_validation_error(&error);
-        write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
-        return Ok(true);
-    }
-    let hub = match require_messaging_hub(messaging) {
+    let hub = match validated_messaging_hub(&command, state, messaging) {
         Ok(hub) => hub,
         Err((code, message)) => {
             write_json_line(writer, &command_error(code, message, &conversation_id)).await?;
