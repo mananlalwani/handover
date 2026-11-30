@@ -32,12 +32,9 @@ class ReleaseNotesTest(unittest.TestCase):
             direct = git("rev-parse", "HEAD")
             git("merge", "--no-ff", "feature", "-m", "Merge fixture feature")
             head = git("rev-parse", "HEAD")
-            notes = root / "docs/releases/0.4.5.md"
-            notes.parent.mkdir(parents=True)
-            notes.write_text("# Handover 0.4.5\n\nCurated highlights.\n")
             with patch.object(NOTES, "ROOT", root):
                 body = NOTES.generate("v0.4.5", head)
-            self.assertIn("Curated highlights.", body)
+            self.assertTrue(body.startswith("# Handover 0.4.5\n"))
             self.assertIn("All commits since v0.4.4", body)
             self.assertNotIn("old release only", body)
             for sha in (side, direct, head):

@@ -45,10 +45,11 @@ jobs:
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
               --source-digest "$revision"
           done
-      - name: Generate updated notes and checksums
+      - name: Export published notes and update checksums
         run: |
           set -euo pipefail
-          python3 scripts/release-notes.py "$TAG" --revision "$TAG" --output dist/RELEASE_NOTES.md
+          gh release view "$TAG" --json body --jq .body > dist/RELEASE_NOTES.md
+          test -n "$(cat dist/RELEASE_NOTES.md)"
           (cd dist && sha256sum *.tar.gz *.apk RELEASE_NOTES.md > SHA256SUMS)
           (cd dist && sha256sum --check SHA256SUMS)
       - name: Attest updated metadata
@@ -66,4 +67,3 @@ jobs:
               --source-digest "$GITHUB_SHA"
           done
           gh release upload "$TAG" dist/RELEASE_NOTES.md dist/SHA256SUMS --clobber
-          gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md
