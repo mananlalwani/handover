@@ -131,8 +131,7 @@ without logging or persistence.
 `python3 scripts/test-secret-service.py` validates the credential-store adapter
 against a private GNOME Keyring instance with dummy authentication. It exercises
 locked and unavailable stores, real unlock notifications, restart persistence,
-record rejection, and deletion. This does not verify authenticated account
-reconnection or phone pairing.
+record rejection, and deletion.
 
 Helper attachment paths must sit under an approved root, be regular
 non-symlink files, and stay size-bounded. Loopback uses

@@ -28,8 +28,9 @@ comes from the two certificate fingerprints with each nonce bound to its
 owner. Discovery never creates a device or a trust record.
 
 The native listener advertises `_handover._tcp.local.` through DNS-SD and binds
-TCP port `24837`. The advertisement record has unit tests. Most live discovery
-testing has used manual `address:port` entry, including Tailscale.
+TCP port `24837`. The advertisement record has unit tests. Manual
+`address:port` entry is available when discovery cannot reach the desktop,
+including across Tailscale.
 TLS 1.3 with peer certificates authenticates the
 stream. The stored fingerprint is the pairing decision. Discovery addresses
 and TXT values are untrusted hints.

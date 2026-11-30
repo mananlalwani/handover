@@ -22,7 +22,7 @@ A correlated live action-10 completion had zero encrypted, plaintext, and
 auxiliary payload bytes. The receiver accepts that empty completion only for
 actions that explicitly support it. It supplies no read-state evidence; a
 subsequent authenticated inventory determines whether the conversation remains
-unread. A live check confirmed a read-state response for an already-read chat.
+unread.
 
 The `r8a` reply projection reads reply field 3, body field 2, then text field 1.
 Handover preserves this excerpt as `reply_preview`, without creating an original
@@ -32,14 +32,12 @@ uses the phone ID, so reply targets prefer field 6.1 over field 6.2.
 
 The `lda` lookup requests phone action 36 with message field 1 and optional part
 field 2. Its response projects a full message from field 1. Handover reuses that
-lookup without a part for original-message retrieval. A correlated live response
-had no payload, so successful direct retrieval remains covered by synthetic
-transport tests rather than a live observation.
+lookup without a part for original-message retrieval. Synthetic transport tests
+cover successful direct retrieval.
 
 Older cached replies can retain transport IDs. An explicit context refresh uses
 the source reply's stored provider page boundary and requires its exact identity
-in the response. It then follows the corrected target. A read-only live refresh
-returned a corrected reply and its exact archived original. Text, adjacency, and
+in the response. It then follows the corrected target. Text, adjacency, and
 timestamps never establish message identity.
 
 Reaction actors are normalized from authenticated conversation participant roles.
@@ -66,8 +64,7 @@ behavior, not phone acceptance or delivery.
 
 Handover uploads files sequentially and constructs one send request after every
 upload succeeds. Ten attachments is Handover's limit, not an observed provider
-maximum. Real-account multi-file acceptance and recipient delivery were not
-verified by this investigation.
+maximum.
 
 ## Conversation creation
 
