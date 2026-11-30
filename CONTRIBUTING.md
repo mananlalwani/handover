@@ -285,13 +285,14 @@ Before tagging a release, manually run the `Release` workflow on the candidate
 commit. It builds production-signed assets, validates Linux upgrades, and verifies
 checksums and provenance without creating a tag or publishing a release. The
 verified files are saved as a release-candidate workflow artifact. Release notes
-combine `docs/releases/VERSION.md` with every commit since the preceding version
-tag, including direct commits and merged branch history. A later `vX.Y.Z` tag
-builds and publishes the release through the same verification steps.
+list every commit since the preceding version tag, including direct commits and
+merged branch history. A later `vX.Y.Z` tag builds and publishes the release
+through the same verification steps.
 
-To correct published release notes, run `Refresh release notes` with the release
-tag. It uses the current curated notes and the tagged commit range, verifies the
-existing binaries, and publishes updated notes and checksums with new provenance.
+Edit release notes on GitHub Releases. To update the downloadable notes, run
+`Refresh release notes` with the release tag. It copies the published body,
+verifies the existing binaries, and uploads updated notes and checksums with
+new provenance. Release notes are not stored in the repository.
 
 Download verification commands are in [Verify downloads](README.md#verify-downloads).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combine curated release notes with every commit since the prior version tag."""
+"""Generate release notes from every commit since the prior version tag."""
 
 import argparse
 from pathlib import Path
@@ -30,8 +30,7 @@ def generate(tag, revision="HEAD"):
     if not previous:
         raise ValueError("No preceding release tag is reachable from this revision")
     baseline = max(previous)[1]
-    curated = ROOT / "docs/releases" / f"{tag[1:]}.md"
-    body = curated.read_text().strip() if curated.exists() else f"# Handover {tag[1:]}"
+    body = f"# Handover {tag[1:]}"
     commits = git("log", "--reverse", "--format=%H%x09%s", f"{baseline}..{commit}").splitlines()
     if not commits:
         raise ValueError("No commits since the preceding release")
