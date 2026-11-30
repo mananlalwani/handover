@@ -138,39 +138,20 @@ pub fn default_staging_directory() -> Result<PathBuf, StageError> {
         }
         return Ok(path);
     }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join(".local/state")
-        });
-    if !base.is_absolute() {
-        return Err(StageError::OutsideRoot);
-    }
-    Ok(base.join("handover/gmessages/staging"))
+    Ok(staging_base()?.join("staging"))
 }
 
-/// Staging directory used by the production sidecar adapter. Keep this
-/// root distinct from daemon-owned imports and simulated test attachments.
+/// Staging directory used by the native adapter, separate from daemon imports.
 pub fn adapter_staging_directory() -> Result<PathBuf, StageError> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join(".local/state")
-        });
-    if !base.is_absolute() {
-        return Err(StageError::OutsideRoot);
-    }
-    Ok(base.join("handover/gmessages/staged"))
+    Ok(staging_base()?.join("staged"))
 }
 
 /// Private daemon-owned destination for imported helper attachments.
 pub fn imported_staging_directory() -> Result<PathBuf, StageError> {
+    Ok(staging_base()?.join("imported"))
+}
+
+fn staging_base() -> Result<PathBuf, StageError> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -182,7 +163,25 @@ pub fn imported_staging_directory() -> Result<PathBuf, StageError> {
     if !base.is_absolute() {
         return Err(StageError::OutsideRoot);
     }
-    Ok(base.join("handover/gmessages/imported"))
+    Ok(base.join("handover/gmessages"))
+}
+
+fn canonical_staged_path(path: &str, roots: &[PathBuf]) -> Result<PathBuf, StageError> {
+    let candidate = Path::new(path);
+    if std::fs::symlink_metadata(candidate)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(StageError::Symlink);
+    }
+    let canonical = std::fs::canonicalize(candidate)?;
+    if !roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .is_ok_and(|root| canonical.starts_with(&root) && canonical != root)
+    }) {
+        return Err(StageError::OutsideRoot);
+    }
+    Ok(canonical)
 }
 
 /// Validate a helper-reported staged path against approved roots. The
@@ -190,20 +189,7 @@ pub fn imported_staging_directory() -> Result<PathBuf, StageError> {
 /// disclosure cases. Callers should consume the path promptly; a path-based
 /// API cannot eliminate a malicious helper's post-validation TOCTOU race.
 pub fn validate_staged_path(path: &str, roots: &[PathBuf]) -> Result<PathBuf, StageError> {
-    let candidate = PathBuf::from(path);
-    let link_metadata = std::fs::symlink_metadata(&candidate)?;
-    if link_metadata.file_type().is_symlink() {
-        return Err(StageError::Symlink);
-    }
-    let canonical = std::fs::canonicalize(&candidate)?;
-    let allowed = roots.iter().any(|root| {
-        std::fs::canonicalize(root)
-            .map(|root| canonical.starts_with(&root) && canonical != root)
-            .unwrap_or(false)
-    });
-    if !allowed {
-        return Err(StageError::OutsideRoot);
-    }
+    let canonical = canonical_staged_path(path, roots)?;
     let metadata = std::fs::metadata(&canonical)?;
     if !metadata.is_file() {
         return Err(StageError::NotAFile);
@@ -222,20 +208,7 @@ pub fn import_staged_path(
     roots: &[PathBuf],
     import_directory: &Path,
 ) -> Result<PathBuf, StageError> {
-    let candidate = PathBuf::from(path);
-    let link_metadata = std::fs::symlink_metadata(&candidate)?;
-    if link_metadata.file_type().is_symlink() {
-        return Err(StageError::Symlink);
-    }
-    let canonical = std::fs::canonicalize(&candidate)?;
-    let allowed = roots.iter().any(|root| {
-        std::fs::canonicalize(root)
-            .map(|root| canonical.starts_with(&root) && canonical != root)
-            .unwrap_or(false)
-    });
-    if !allowed {
-        return Err(StageError::OutsideRoot);
-    }
+    let canonical = canonical_staged_path(path, roots)?;
     // Open the canonical location rather than the helper-provided spelling;
     // this also avoids following a parent-directory symlink swapped after
     // validation.
