@@ -2,36 +2,15 @@
 
 ## Daemon lifecycle
 
-`handoverd` owns authoritative runtime state. `handoverctl` and the
-Quickshell client are disposable. They connect, read a snapshot, and
-rebuild their views. Restarting the daemon rebuilds backend state. A
-native peer reconnects without a new pairing ceremony while its trust
-record remains and the saved endpoint is reachable.
+Install and remove Handover using the [user guide](../user-guide.md#install-and-pair).
+`handoverd` runs without arguments; `--version` prints its version and exits.
+SIGTERM or SIGINT stops it gracefully, including its helper and idle inhibitor.
+Restarting rebuilds runtime state. Trusted native peers can reconnect using
+saved endpoints without pairing again.
 
-Install and start the user service:
-
-```
-make install-user
-systemctl --user status handoverd
-handoverctl devices
-```
-
-Restart when the client socket or a backend connection is stuck:
-
-```
-systemctl --user restart handoverd
-```
-
-Remove the user service and binaries:
-
-```
-make uninstall-user
-```
-
-The unit file `packaging/systemd/handoverd.local.service` runs one user
-service, restarts on failure, and hardens the process with
-`NoNewPrivileges`, a private runtime directory with mode 0700, and a
-restricted address family set for Unix, IP, and netlink sockets.
+The user unit in `packaging/systemd/handoverd.local.service` restarts on failure,
+uses `NoNewPrivileges` and a private runtime directory, and restricts socket
+address families to Unix, IP, and netlink.
 
 ## IPC socket and state paths
 
@@ -48,7 +27,7 @@ Other state locations:
 - Messaging attachment staging and import roots live below
   `${XDG_STATE_HOME:-~/.local/state}/handover`. Operators may select a
   private absolute staging root with `HANDOVER_GMESSAGES_STAGING_DIR`.
-  See `docs/gmessages-helper.md`.
+  See the [helper contract](../gmessages-helper.md).
 - Native trust records live in the native backend directory managed by
   `handover-native`.
 
@@ -64,54 +43,22 @@ Other state locations:
 - `HANDOVER_CLIPBOARD_MIRROR`: set to `1` to enable Linux-to-phone
   background clipboard mirroring at daemon start. Off by default. The
   `clipboard-mirror` command changes the same flag at runtime.
+- `HANDOVER_INHIBIT_ON_CONNECT`: set to `0` to disable automatic desktop idle
+  inhibition while a phone is connected. Explicit keep-awake requests still apply.
 - `HANDOVER_NATIVE_SMOKE_PORT`: debug builds only. Forces the native
   backend to listen on a fixed port for smoke tests.
 
-## Optional integrations
+## Messaging storage
 
-- Google Messages is optional and runs in a separate helper process.
-  Handover receives normalized conversations, messages, statuses,
-  capabilities, and opaque identifiers only. Credentials stay with the
-  helper. See `docs/gmessages-helper.md`.
+[Message storage and recovery](../message-storage.md) documents the normalized
+cache, history archive, drafts, size settings, and `HANDOVER_MESSAGING_CACHE=0`.
+These files contain plaintext private content. Stop the daemon before removing
+state; removing only `messaging-cache.json` does not clear the separate archive,
+drafts, helper credentials, or outgoing-operation journal.
 
-## Permissions
-
-Android notification access, media control, call control, and
-background access are optional permissions. Enable only the
-capabilities needed. Locking a phone needs device-admin access.
-Placing a real call needs explicit `--confirm` on each invocation.
-
-## Security and privacy
-
-- Native pairing stores the peer certificate fingerprint and requires
-  TLS. The Android identity private key stays in Android Keystore.
-- Credential bundles travel CLI to daemon to helper over local
-  sockets and pipes only. The daemon never persists them. Bundles never
-  appear in argv, logs, or crash reports.
-- Handover logs identifiers, counts, and state transitions. It does not
-  log message bodies, notification text, URLs, tokens, keys, or file
-  contents.
-
-## Messaging cache persistence
-
-On startup `handoverd` restores messaging accounts, conversations,
-messages, and read states from
-`${XDG_STATE_HOME:-~/.local/state}/handover/messaging-cache.json`,
-and re-persists it as syncs and windows land. The file holds message
-bodies in plaintext with mode 0600 inside a 0700 directory. It speeds
-restarts; it is not a full-history database.
-
-- Opt out: set `HANDOVER_MESSAGING_CACHE=0`. The daemon then neither
-  restores nor writes the file and rebuilds all messaging state from
-  the helper on every start.
-- Clear: stop the daemon, delete the file, and start again. Deleting
-  it while the daemon runs does nothing lasting; the next persist
-  recreates it:
-  ```
-  systemctl --user stop handoverd
-  rm "${XDG_STATE_HOME:-~/.local/state}/handover/messaging-cache.json"
-  systemctl --user start handoverd
-  ```
+The [helper contract](../gmessages-helper.md) covers credential handling and
+send recovery. See the [user guide](../user-guide.md#privacy-and-security) for
+pairing, permissions, and logging rules.
 
 ## Attachment retention
 
@@ -160,8 +107,8 @@ definitions, so `--help` output stays the source of truth:
 
 - Man page: `docs/man/handoverctl.1`.
 - Daemon page: `docs/man/handoverd.8`, rendered from the daemon
-  definition in `handoverctl/src/daemon.rs`. `handoverd` accepts no
-  arguments and shuts down gracefully on SIGTERM or SIGINT.
+  definition in `handoverctl/src/daemon.rs`. `handoverd` serves without
+  arguments and supports `--version`.
 - Completions: `completions/` with Bash, Zsh, Fish, PowerShell, and
   Elvish files.
 - Regenerate with `cargo run -p handoverctl --bin handoverctl-gen -- <out-dir>`

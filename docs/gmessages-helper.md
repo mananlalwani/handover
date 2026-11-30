@@ -39,7 +39,8 @@ Daemon → helper: `hello`, `login` (base64 bundle on the pipe, never argv),
 
 Helper → daemon: `hello`, `account`, `account_removed`, `pairing` (opaque
 prompt), `conversations`, `conversation_removed`, `messages`,
-`message_removed`, `message_lookup`, `status`, `typing`, `read`, `command_result`, `error`,
+`message_removed`, `message_lookup`, `status`, `send_status`, `typing`, `read`,
+`command_result`, `error`,
 `diagnostic`.
 
 Diagnostics contain only a closed enum code. Typing receiver codes distinguish
@@ -61,7 +62,8 @@ size-bounded chunks that share a `generation`. Only the last chunk sets
 `full`; the daemon reconciles when the generation closes. Reconciling a
 middle chunk would drop records that arrive later. A `full: true` snapshot must carry a `generation`; events without one
 are incremental updates. Explicit history responses must echo `fetch_id` to
-complete their request.
+complete their request. An empty authoritative generation removes old inventory;
+live conversation updates remain incremental.
 
 Normalized messages can carry optional `reply_preview` text supplied with a
 reply. It is an excerpt, not a downloaded original or proof that the original
@@ -93,12 +95,7 @@ The native client maps reaction actors to the normalized self participant only
 when authenticated conversation inventory attests the provider participant ID as
 self. Its private alias index is scoped to account and conversation, capped at
 10,000 entries and 4 MiB of alias text. Unknown actors remain unknown. Public
-models never carry the private alias index. Messages reaction chips expand the
-available participant names and contact photos inline beneath the message.
-One-to-one reaction chips show only the emoji. Group chips add up to three
-reacting participants' avatars and an overflow count. Expanded details offer
-removal only on the attested self participant's row. Acceptance does not remove
-the displayed reaction until a provider update confirms the change.
+models never carry the private alias index.
 
 The native helper routes `mark_read` through its existing receive owner. It sends
 the independently observed phone action, waits for its correlated completion,
@@ -108,6 +105,28 @@ read effect. A newer unread message can keep `unread: true` after the request.
 
 `command_result ok` is acceptance, not delivery. `sent` / `delivered` /
 `displayed` arrive only as later `status` events.
+
+## Incoming typing
+
+The native helper receives direct RCS composing signals through a separate
+Tachyon connection and publishes normalized `TypingState` updates. The ordinary
+phone-relay receive stream does not carry these signals.
+
+Authenticated phone settings supply one RCS identity and service endpoint.
+Registration uses the saved account proof, persisted web device identity, and a
+fresh P-256 public key. Tokens and wire models remain inside the native client.
+Transient failures use bounded backoff; authentication and registration rejections
+wait for new settings or a new phone-relay receive owner.
+
+Plaintext composing events require an exact participant-address match to one
+known direct RCS conversation. Unknown, ambiguous, group, and encrypted events
+remain unsupported and unacknowledged. Supported events are acknowledged after
+publication. Active state expires using the refresh interval or RFC default of
+120 seconds. Duplicate, stale, future, and reordered signals cannot revive it.
+Idle events, changed settings, and disconnection clear it. XML size and node
+counts are bounded; DTD processing is disabled.
+
+First-party source builds are recorded in [protocol evidence](../google-messages/protocol-evidence.md#incoming-typing).
 
 ## Contract fixtures
 
@@ -123,8 +142,8 @@ helper pipe. Keep bundles out of command arguments, logs, and crash reports.
 The limits are 1 MiB per IPC line, 192 KiB for the raw CLI bundle, and 256 KiB
 for the encoded helper login bundle. The daemon does not persist the bundle.
 
-Native pairing records use private files under `handover/gmessages-native` in the
-state directory. Required Google authentication uses desktop Secret Service.
+Native pairing records use random persisted Handover account aliases and private
+files under `handover/gmessages-native/confirmed` in the state directory. Required Google authentication uses desktop Secret Service.
 Directories use mode 0700 and files use mode 0600. Pairing prompts are displayed
 without logging or persistence.
 
@@ -236,26 +255,14 @@ cargo build -p handover-google-messages --bin handover-google-messages-helper
 HANDOVER_GMESSAGES_HELPER=target/debug/handover-google-messages-helper handoverd
 ```
 
-The helper owns pairing attempts and saved credentials. One receive stream per
-active account carries updates, reads, and bounded sends. A completed
-conversation inventory is one generation: the last chunk is `full: true`, and
-an empty inventory is published so removed threads leave the daemon. Live
-conversation updates stay incremental. Accounts become online
-only after authenticated phone activation. Sending capabilities require an
-authenticated phone permission response.
+One receive stream per active account carries updates, reads, and bounded sends.
+Accounts become online only after authenticated phone activation. Sending
+capabilities require an authenticated phone permission response.
 
-A successful command result reports acceptance. Phone-attested status events
-report sent, delivered, or displayed outcomes. The native helper uses the daemon's
-outgoing operation ID as a temporary protocol identifier, allowing an exact
-account and conversation match to bind the phone-assigned message ID. Message
-contents and timestamps are never used to guess an identity. Late evidence can
+The helper uses the daemon outgoing operation ID as a temporary protocol
+identifier. An exact account and conversation match binds the phone-assigned
+message ID; content and timestamps never establish identity. Late evidence can
 resolve an unknown send without replaying it.
-
-Pairing records use random persisted Handover account aliases and restricted
-files under `gmessages-native/confirmed`. Google authentication is kept in desktop
-Secret Service. The daemon neither interprets nor persists browser proof. A
-confirmed account's logout requires a positive correlated phone unpair result;
-offline, rejected, or uncertain attempts preserve its credentials.
 
 Native media uses authenticated chunked AES-256-GCM framing and bounded service
 uploads. Files are limited to 50 MiB. Redirects and automatic send retries are
@@ -270,15 +277,8 @@ Capabilities are available only when advertised by the selected helper. The
 contract has no message edits, membership changes, or disappearing messages.
 See [known limitations](KNOWN_LIMITATIONS.md) for unavailable native operations.
 
-The daemon caches bounded normalized accounts, conversations, message windows,
-and read state in `handover/messaging-cache.json`. Set `HANDOVER_MESSAGING_CACHE=0`
-to disable cache loading and writes. Cached accounts start disconnected until
-the helper reports their current state. Completed history page sizes are also
-cached, including empty conversations. Switching conversations serves local
-history without fetching the same short page again. If an online conversation
-reports activity newer than its cached messages, a newest-page read refreshes
-from the helper before serving the archive. A failed refresh reports unavailable
-history. A larger page request or an older-history gap can also fetch records.
+See [message storage and recovery](message-storage.md) for normalized cache,
+archive, draft storage, privacy, and persistence settings.
 
 When an account returns online and its conversation inventory is available,
 the daemon refreshes cached conversations in the background. Catch-up merges
@@ -289,18 +289,13 @@ provider reports no older page, or the 300-message bound. One history request
 per account runs at a time. Live message updates continue to merge and persist
 while catch-up runs. The live window remains bounded at 300 messages.
 
-Fetched provider history pages are stored in a separate private SQLite archive,
-`handover/messaging-history.sqlite`, so older downloaded messages remain available
-across conversation switches and daemon restarts. The archive stores normalized
-messages and normalized paging positions, with a default 1 GiB storage ceiling.
-Change it using **Archive size** on the Messages page (16 MiB to 1 TiB). The daemon applies and saves the limit immediately
-for future sessions. A limit below the space already used is rejected without
-deleting stored history. This limit covers the SQLite database; temporary journal
-files and separately cached media are outside it. The same cache opt-out disables
-it. Explicit message removal, conversation removal, and
-account logout remove the corresponding archived records. A history page with
-unsupported content publishes its validated messages as incremental updates,
-then reports that read as unavailable. It never completes the partial page or
+Saved complete history pages can serve later reads locally. If an online
+conversation reports newer activity than its cached messages, the daemon
+refreshes its newest page before serving it. A failed refresh reports unavailable
+history. Larger requests and older-history gaps can also fetch records.
+
+A history page with unsupported content publishes its validated messages as
+incremental updates, then reports that read as unavailable. It never completes the partial page or
 acknowledges it. Mixed push batches also publish validated messages without
 acknowledging unsupported records. Malformed records still reject the batch.
 The authenticated live connection stays open.
@@ -309,20 +304,6 @@ Phone-confirmed deletion records use the existing normalized `deleted` flag,
 retain their message identity, sender, and timestamp, and discard text,
 attachments, reply previews, and reactions. Clients display a deletion label.
 Empty content alone does not attest deletion.
-
-Quickshell starts loading all available history after a conversation remains
-selected for five seconds. It requests one page at a time, with a one-second
-pause between automatic requests, and stops when focus changes. Already archived
-pages are served locally. Loading older messages preserves the visible message
-and its position in the viewport. New messages follow the bottom only when the
-reader is already following the latest messages. The explicit Load all messages action can continue
-without keeping the conversation selected. A nonadvancing cursor stops the load
-instead of repeating requests. Media fetching still follows the native helper's
-authentication, size, and availability limits.
-
-The private messaging cache also retains the last synced phone contacts. A
-paired phone going offline keeps these names available for Messages; unpairing
-removes the contacts. Authenticated phone connections request a fresh snapshot.
 
 ## Outgoing operation recovery
 
@@ -358,29 +339,3 @@ Late provider evidence can resolve an unknown operation. No journal entry trigge
 a resend. Check the conversation before explicitly sending again. Confirmed sent,
 delivered, displayed, and failed outcomes survive restart; logout removes the
 account's operation records.
-
-The normalized `messages.save_attachment_draft` request accepts optional
-`queued_files`, a bounded list of `{file_url, mime}` entries after the existing
-first file. Its reply retains `attachment` for the first file and adds
-`queued_attachments` for the remainder. The daemon saves the complete queue
-atomically under the existing revision and private storage limits, with at most
-ten files per conversation. Older single-file callers omit these fields.
-`messages.send_files` submits the selected URLs and optional caption as one
-outgoing media operation. The helper command `send_media_batch` takes the staged
-paths. It uploads every original before constructing one content object with a
-media part per file and a single caption. Upload failure sends no phone message;
-a submitted message with an uncertain outcome is never replayed or split. Existing
-single-file methods and commands remain supported. A new app session restores an
-unsent draft without automatically sending it.
-
-`messages.attachment_send` binds the saved attachment revision to a normalized
-media operation ID and its captured caption. The reply adds optional
-`pending_operation` and `pending_caption` to the attachment draft. This metadata
-contains no backend identifiers. While bound, ordinary attachment saves fail
-with a revision conflict. With `resolve: true`, the daemon checks the operation's
-scope and outcome. Sent, Delivered, or Displayed clears the selection; Failed,
-Rejected, Unknown, or an expired operation record clears only the binding and
-keeps the files. Submitting and Accepted cannot resolve a binding. The client
-resolves successful sends automatically, and failed or unknown sends only after
-an explicit Keep editing action. Text edits made elsewhere remain protected by
-the existing draft comparison and revision handling.

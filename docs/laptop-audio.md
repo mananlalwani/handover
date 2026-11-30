@@ -99,8 +99,7 @@ the session completely idle. Any nonzero sample wakes it, including very quiet
 music. The sender buffers up to 64 frames while waiting for the phone to
 confirm playback restarted. A longer audio-focus interruption retains only the
 most recent buffered frames instead of replaying a growing backlog. Waking can
-add a short delay; actual wake latency
-and battery savings have not been measured. Wake failure uses the normal
+add a delay while the phone restarts playback. Wake failure uses the normal
 bounded recovery path. Pause stream cancels the session and automatic wake.
 Older phones keep continuous streaming, and legacy PCM does not use standby.
 
@@ -120,12 +119,6 @@ handoverctl audio profile "Phone" low-delay
 | Balanced, the default | 96 kbit/s | 20 ms | 10 ms | 60 ms |
 | Music | 160 kbit/s | 20 ms | 10 ms | 100 ms |
 | Low delay | 64 kbit/s | 5 ms | 5 ms | 30 ms |
-
-Low delay sends 200 packets per second instead of 100 with the earlier 10 ms
-configuration. This reduces frame accumulation by up to 5 ms and halves the
-audio duration held by a full three-packet capture queue, at the cost of more
-packet-processing work and network headers. Actual audible improvement is not
-measured. Receiver buffering and Bluetooth delay remain separate.
 
 Low delay uses Opus's restricted low-delay mode and requests faster adaptive
 jitter-buffer acceleration on Android. These are configuration choices, not
@@ -226,5 +219,5 @@ Platform references: [WebRTC statistics](https://www.w3.org/TR/webrtc-stats/),
 [PulseAudio latency control](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/Developer/Clients/LatencyControl/),
 [PulseAudio null sink](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/Modules/),
 [Android AudioTrack](https://developer.android.com/reference/android/media/AudioTrack),
-and [Android audio focus](https://developer.android.com/media/optimize/audio-focus),
+[Android audio focus](https://developer.android.com/media/optimize/audio-focus),
 and [Android Wi-Fi locks](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_LOW_LATENCY).

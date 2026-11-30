@@ -33,6 +33,10 @@ When writing the cache or opening the archive, the daemon sets the containing
 directory to mode `0700` and the file to mode `0600`. This restricts other local
 users; it is not encryption at rest. Desktop credential-store data remains separate.
 
+The cache also retains the last synced phone contacts for offline name lookup.
+Unpairing removes those contacts; authenticated phone connections request a
+fresh snapshot.
+
 Restored accounts begin offline and unauthenticated. Only the helper's live
 session evidence can restore connectivity. A cached message is not proof that
 the phone is connected or that a new send was delivered.

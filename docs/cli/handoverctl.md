@@ -2,8 +2,8 @@
 
 `handoverctl` is the command line client for Handover. It connects to the
 local `handoverd` daemon, reads a fresh snapshot, and sends commands. The
-daemon owns authoritative state. This page lists every command with its
-arguments, prerequisites, and what success means.
+daemon owns authoritative state. The pages below document command arguments,
+prerequisites, and what success means.
 
 Conventions used below:
 
@@ -18,12 +18,11 @@ Conventions used below:
 
 Related pages:
 
-- `docs/cli/native.md` for pairing and phone commands.
-- `docs/cli/messages.md` for messaging accounts and conversations.
-- `docs/cli/sharing-clipboard.md` for shares, clipboard, and desktop helpers.
-- `docs/cli/operations.md` for daemon lifecycle, environment variables,
-  exit status, and troubleshooting.
-- `docs/man/handoverctl.1` for the installed man page source.
+- [Native pairing and phone commands](native.md).
+- [Messaging accounts and conversations](messages.md).
+- [Sharing, clipboard, and desktop helpers](sharing-clipboard.md).
+- [Daemon operation and generated artifacts](operations.md).
+- [Installed man page source](../man/handoverctl.1).
 
 ## devices
 
@@ -98,46 +97,22 @@ the device.
 ## audio
 
 ```
+handoverctl audio controls
 handoverctl audio start DEVICE
 handoverctl audio stop DEVICE
 handoverctl audio profile DEVICE balanced|music|low-delay
 handoverctl audio status
 ```
 
+`controls` lists observed laptop apps, players, and shared routing settings.
 Start, stop, and profile commands report acceptance. `status` prints the
 daemon's stream state, enabled intent, profile, revision, reconnect count,
 failure, and available sender or receiver measurements. Missing receiver
 metrics are shown as unmeasured. RTT and jitter-buffer values describe the
 network path; they do not measure end-to-end audio or Bluetooth output delay.
 
-## Full command list
-
-Top level: `devices`, `audio`, `native`, `notifications`, `contacts`, `media`,
-`monitor`, `send-url`, `notify`, `clipboard`, `send-file`, `screensaver`,
-`clipboard-mirror`, `clipboard-history`, `cancel-share`, `custom`,
-`calls`, `messages`.
-
-Native: `peers`, `pending`, `pair`, `unpair`, `ping`, `ring`, `lock`,
-`keep-awake`, `tethering`, `call`. See `docs/cli/native.md`.
-
-Contacts: `list`, `sync`.
-
-Media: `play`, `pause`, `play-pause`, `next`, `previous`.
-
-Audio: `start`, `stop`, `profile`, `status`.
-
-Clipboard history: `list`, `save`, `pin`, `unpin`, `copy`, `clear`.
-
-Custom: `list`, `run`.
-
-Messages: `accounts`, `conversations`, `history`, `send`, `send-file`,
-`reply`, `react`, `unreact`, `read`, `typing`, `delete`, `open`,
-`login`, `logout`, `sync`. See `docs/cli/messages.md`.
-
-Sharing, clipboard, and desktop helpers: `send-url`, `notify`,
-`clipboard`, `send-file`, `screensaver`, `clipboard-mirror`,
-`clipboard-history`, `cancel-share`, `custom`. See
-`docs/cli/sharing-clipboard.md`.
+Run `handoverctl --help` for the complete command list and
+`handoverctl COMMAND --help` for arguments.
 
 ## Remote screen viewing
 

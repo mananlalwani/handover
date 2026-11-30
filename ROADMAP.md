@@ -9,8 +9,9 @@ continuation can build on these services.
 First-party Messages, Calls, or Contacts apps are useful where a shell panel is
 insufficient. They remain replaceable clients of the same public IPC.
 
-See the [work plan](docs/work-plan.md) for open gaps and dependencies. Product
-limits remain in [known limitations](docs/KNOWN_LIMITATIONS.md).
+Current gaps are listed in [known limitations](docs/KNOWN_LIMITATIONS.md).
+Google Messages operations need first-party [protocol evidence](google-messages/protocol-evidence.md)
+before implementation.
 
 ## Versioning
 

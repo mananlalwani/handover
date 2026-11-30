@@ -3,55 +3,12 @@
 Linux apps talk to `handoverd` for Android devices. The CLI and Quickshell
 reconnect and read a fresh snapshot when they start.
 
-## Install
+## Install and pair
 
-Tagged releases include a Linux tarball. Unpack it and run `./install.sh`.
-
-Or install from source:
-
-```sh
-make install-user
-```
-
-Put `~/.local/bin` on `PATH`, then check the daemon:
-
-```sh
-systemctl --user status handoverd
-handoverctl devices
-```
-
-Start the reference client with:
-
-```sh
-quickshell --path ~/.local/share/handover/quickshell/example.qml
-```
-
-## Native Android connection
-
-The native connection is the primary connection path. Install the signed Android
-APK from the [latest release](https://github.com/mananlalwani/handover/releases/latest).
-Open Handover and enable the connection while the phone and Linux machine can
-reach each other. For source builds, see [Contributing](../CONTRIBUTING.md).
-
-On Linux, get the pending pairing request:
-
-```sh
-handoverctl native pending
-```
-
-Compare the eight-digit code shown on Linux with the code shown on the phone,
-then approve the same request:
-
-```sh
-handoverctl native pair <pending-id> <eight-digit-code>
-```
-
-List trusted native peers with `handoverctl native peers`. To revoke a peer,
-use `handoverctl native unpair <peer-id>` and remove the connection from the
-phone when needed.
-
-If multicast discovery does not work, enter the Linux address and port `24837`
-in the Android app. A reachable Tailscale address works as well.
+Follow the [installation and pairing instructions](../README.md#install) for
+Linux and Android. Launch `handover-control` for device tasks or
+`handover-messages` for conversations. The [control center guide](control-center.md)
+and [Messages guide](messages-app.md) cover their controls and shortcuts.
 
 ## Common commands
 

@@ -32,9 +32,8 @@ systemctl --user enable --now handoverd.service
 the `v0.4.5` source tarball. They provide and conflict with the same package,
 so choose one and remove the other package first.
 
-Follow the [user guide](../../docs/user-guide.md#native-android-connection)
-to pair the phone. The
-Quickshell example is `/usr/share/handover/quickshell/example.qml`.
+Follow the [pairing instructions](../../README.md#android-and-pairing)
+to connect the phone. The Quickshell example is `/usr/share/handover/quickshell/example.qml`.
 
 The package files live in [`handover`](handover) and
 [`handover-git`](handover-git). Both packages include the native MIT Google
