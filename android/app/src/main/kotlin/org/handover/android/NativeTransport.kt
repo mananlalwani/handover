@@ -1036,8 +1036,6 @@ class NativeTransport(internal val context: Context) {
 
         const val ACTION_SHARE_RECEIVED = "org.handover.android.SHARE_RECEIVED"
         const val ACTION_TRANSFER_RESULT = "org.handover.android.TRANSFER_RESULT"
-        const val EXTRA_SHARE_URI = "uri"
-        const val EXTRA_SHARE_TEXT = "text"
         internal const val MAX_PENDING_TRANSFERS = 32
         internal const val TRANSFER_TIMEOUT_MS = 120_000L
         internal const val INBOUND_TRANSFER_TIMEOUT_MS = 120_000L
@@ -1050,7 +1048,6 @@ class NativeTransport(internal val context: Context) {
         internal const val TRANSFER_INTERRUPTED = "interrupted"
         internal const val TRANSFER_TIMED_OUT = "timed_out"
         internal const val TRANSFER_DISCONNECTED = "disconnected"
-        private const val TRANSFER_REJECTED = "rejected"
         internal val TRANSFER_REASONS = setOf("invalid_resource", "size_limit", "storage",
             "interrupted", "rejected", "timed_out", "disconnected", "transport")
 
