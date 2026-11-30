@@ -15,6 +15,22 @@ use std::{
     rc::Rc,
 };
 
+pub(crate) fn close_on_escape(window: &gtk::Window) {
+    let keys = gtk::EventControllerKey::new();
+    let weak = window.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape {
+            if let Some(window) = weak.upgrade() {
+                window.close();
+            }
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(keys);
+}
+
 type Target = (ConversationId, Option<MessageId>);
 #[derive(Clone, PartialEq)]
 enum SidebarItem {
