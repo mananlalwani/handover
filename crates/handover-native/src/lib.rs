@@ -1665,28 +1665,31 @@ mod tests {
         let backend = NativeBackend::open(dir.path().join("native")).unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback test listener");
         let address = listener.local_addr().unwrap();
+        let (release, finished) = std::sync::mpsc::channel();
         let writer = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             socket.write_all(&[1]).unwrap();
             socket.flush().unwrap();
-            std::thread::sleep(Duration::from_millis(30));
+            // Keep the source open until the receiver finishes. A short sleep
+            // races EOF against the read deadline when the host is busy.
+            let _ = finished.recv_timeout(Duration::from_secs(5));
         });
         let mut socket = TcpStream::connect(address).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_millis(20)))
             .unwrap();
-        let error = backend
-            .receive_share_file_until(
-                &mut socket,
-                "slow.bin",
-                2,
-                Instant::now() + Duration::from_millis(10),
-            )
-            .unwrap_err();
+        let result = backend.receive_share_file_until(
+            &mut socket,
+            "slow.bin",
+            2,
+            Instant::now() + Duration::from_millis(10),
+        );
+        let _ = release.send(());
+        writer.join().unwrap();
+        let error = result.unwrap_err();
         assert!(
             matches!(error, NativeError::Io(ref error) if error.kind() == std::io::ErrorKind::TimedOut)
         );
-        writer.join().unwrap();
         let received = backend.directory.join("received");
         assert!(fs::read_dir(received).unwrap().next().is_none());
     }
