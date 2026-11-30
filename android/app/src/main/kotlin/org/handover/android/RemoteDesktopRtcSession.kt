@@ -27,13 +27,12 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Media only. The owner must bind signaling to the paired peer and obtain local consent. */
 internal class RemoteDesktopRtcSession private constructor(
     context: Context,
-    val sessionId: String,
+    sessionId: String,
     sender: Boolean,
     consent: Intent?,
     private val sink: VideoSink?,
@@ -44,7 +43,6 @@ internal class RemoteDesktopRtcSession private constructor(
     companion object {
         private const val MAX_SDP = 30 * 1024
         private const val MAX_INPUT = 4096
-        private const val MAX_BUFFERED = 64 * 1024
 
         fun sender(
             context: Context,
@@ -333,15 +331,6 @@ internal class RemoteDesktopRtcSession private constructor(
             },
             SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp),
         )
-    }
-
-    fun sendInput(bytes: ByteArray): Boolean = synchronized(lock) {
-        if (closed.get() || bytes.size > MAX_INPUT) return false
-        val data = channel ?: return false
-        if (data.state() != DataChannel.State.OPEN || data.bufferedAmount() > MAX_BUFFERED) {
-            return false
-        }
-        data.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), true))
     }
 
     fun setVideoEnabled(enabled: Boolean) {
