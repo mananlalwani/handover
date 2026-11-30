@@ -712,9 +712,8 @@ pub struct AcknowledgementHttpAccepted {
     pub http_status: u16,
 }
 
-/// A locally prepared type-44 request. Preparation performs only the matched
-/// read-only source lookup; the caller must explicitly submit the envelope.
-pub struct PreparedPairing {
+/// A type-44 request bound to the verified registration and selected phone.
+struct PreparedPairing {
     attempt: pairing::gaia::InitialPairing,
     envelope: pairing::gaia::PairingSendEnvelope,
 }
@@ -726,15 +725,15 @@ impl fmt::Debug for PreparedPairing {
 }
 
 impl PreparedPairing {
-    pub fn envelope(&self) -> &pairing::gaia::PairingSendEnvelope {
+    fn envelope(&self) -> &pairing::gaia::PairingSendEnvelope {
         &self.envelope
     }
 
-    pub(crate) fn matches_reply(&self, reply: &receive::PairingReply) -> bool {
+    fn matches_reply(&self, reply: &receive::PairingReply) -> bool {
         reply.matches_initial(&self.attempt)
     }
 
-    pub fn accept_reply(
+    fn accept_reply(
         self,
         reply: receive::PairingReply,
     ) -> Result<
@@ -748,30 +747,6 @@ impl PreparedPairing {
             .accept_initial_and_ack(self.attempt)
             .map_err(|_| ProbeError::PairingFailed)
     }
-}
-
-/// Perform one authenticated, read-only source lookup and prepare a fresh
-/// type-44 pairing envelope. No registration or send occurs in this call.
-pub async fn prepare_initial_pairing(
-    proof: &BrowserProof,
-    registration: &registration::UnpairedRegistration,
-    session_id: &str,
-) -> Result<PreparedPairing, ProbeError> {
-    let headers = proof.validate_pairing()?;
-    let email = proof
-        .account_email
-        .as_deref()
-        .ok_or(ProbeError::InvalidCredentials)?;
-    let endpoint = format!("{}{}", proof.endpoint, SIGN_IN_PATH);
-    let body = query_response(
-        &client(true)?,
-        &endpoint,
-        headers,
-        &registration.lookup_request(),
-        false,
-    )
-    .await?;
-    prepare_pairing_from_sources(email, registration, session_id, &body)
 }
 
 fn prepare_pairing_from_sources(
@@ -795,53 +770,6 @@ fn prepare_pairing_from_sources(
         .initial_pairing_envelope(&attempt, email, session_id)
         .map_err(|_| ProbeError::PairingFailed)?;
     Ok(PreparedPairing { attempt, envelope })
-}
-
-/// Send one pairing envelope. Browser authorization remains separate from the
-/// registration token encoded inside the envelope.
-pub async fn send_pairing_envelope(
-    proof: &BrowserProof,
-    envelope: &pairing::gaia::PairingSendEnvelope,
-) -> Result<SendMessageAccepted, ProbeError> {
-    envelope
-        .ensure_valid()
-        .map_err(|_| ProbeError::SessionExpired)?;
-    let mut headers = proof.validate_pairing()?;
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/x-protobuf"),
-    );
-    let endpoint = format!("{}{}", proof.endpoint, SEND_MESSAGE_PATH);
-    envelope
-        .ensure_valid()
-        .map_err(|_| ProbeError::SessionExpired)?;
-    post_pairing_envelope(&client(true)?, &endpoint, headers, envelope).await
-}
-
-/// Run one authenticated receive stream until the server closes it. Caller
-/// cancellation stops the HTTP stream; this method does not reconnect or ACK.
-pub async fn receive_messages(
-    proof: &BrowserProof,
-    request: &registration::ReceiveRequest,
-    emit: impl FnMut(receive::ReceiveEvent) -> Result<(), receive::ReceiveError>,
-) -> Result<u8, ProbeError> {
-    let headers = proof.validate_messaging()?;
-    let endpoint = format!("{}{}", proof.endpoint, RECEIVE_MESSAGES_PATH);
-    receive_stream(&streaming_client()?, &endpoint, headers, request, emit).await
-}
-
-/// Submit a bounded batch of acknowledgements for already processed pairing
-/// replies. HTTP acceptance says nothing about phone delivery or other events.
-pub async fn acknowledge_messages(
-    proof: &BrowserProof,
-    request: &receive::AckRequest,
-) -> Result<AcknowledgementHttpAccepted, ProbeError> {
-    request
-        .ensure_valid()
-        .map_err(|_| ProbeError::SessionExpired)?;
-    let headers = proof.validate_messaging()?;
-    let endpoint = format!("{}{}", proof.endpoint, ACK_MESSAGES_PATH);
-    post_acknowledgements(&client(true)?, &endpoint, headers, request).await
 }
 
 async fn post_registration(
@@ -976,16 +904,6 @@ async fn drain_send_response(
         received += chunk.len();
     }
     Ok(())
-}
-
-async fn receive_stream(
-    http: &Client,
-    endpoint: &str,
-    headers: HeaderMap,
-    request: &registration::ReceiveRequest,
-    emit: impl FnMut(receive::ReceiveEvent) -> Result<(), receive::ReceiveError>,
-) -> Result<u8, ProbeError> {
-    receive_stream_when_ready(http, endpoint, headers, request, emit, || {}).await
 }
 
 async fn receive_stream_when_ready(
@@ -1340,6 +1258,16 @@ fn lookup_records(body: &[u8]) -> Result<Vec<Value>, ProbeError> {
 
 #[cfg(test)]
 mod tests {
+    async fn receive_stream(
+        http: &Client,
+        endpoint: &str,
+        headers: HeaderMap,
+        request: &registration::ReceiveRequest,
+        emit: impl FnMut(receive::ReceiveEvent) -> Result<(), receive::ReceiveError>,
+    ) -> Result<u8, ProbeError> {
+        receive_stream_when_ready(http, endpoint, headers, request, emit, || {}).await
+    }
+
     #[tokio::test(start_paused = true)]
     async fn live_receive_does_not_disconnect_at_five_minutes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
