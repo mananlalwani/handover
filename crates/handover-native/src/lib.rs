@@ -5,6 +5,8 @@ mod audio_controls;
 mod audio_output;
 mod audio_rtc;
 mod contacts;
+mod custom_commands;
+pub use custom_commands::parse_custom_commands;
 mod dev_updates;
 mod discovery;
 mod downloads;
