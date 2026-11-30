@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::{CommandFactory, Parser};
 use handover_core::{
     AudioProfile, Contact, ConversationId, Device, DeviceId, MediaCommand, MediaSession,
@@ -754,7 +755,7 @@ async fn messages(command: MessagesCommand) -> Result<(), CliError> {
             client
                 .messaging_login(
                     MessagingAccountId::new(account.clone()),
-                    base64_encode(&bundle),
+                    STANDARD.encode(&bundle),
                 )
                 .await?;
             println!("login accepted for {account}; confirm pairing on the phone");
@@ -810,29 +811,6 @@ async fn read_bundle(from_file: Option<PathBuf>) -> Result<Vec<u8>, CliError> {
             Ok(bundle)
         }
     }
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let mut block = [0u8; 3];
-        block[..chunk.len()].copy_from_slice(chunk);
-        let value = (u32::from(block[0]) << 16) | (u32::from(block[1]) << 8) | u32::from(block[2]);
-        output.push(ALPHABET[(value >> 18) as usize & 63] as char);
-        output.push(ALPHABET[(value >> 12) as usize & 63] as char);
-        output.push(if chunk.len() > 1 {
-            ALPHABET[(value >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            ALPHABET[value as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    output
 }
 
 /// Resolve `ACCOUNT:THREAD` or a bare `THREAD` (when unambiguous across
@@ -1668,12 +1646,12 @@ mod messaging_tests {
 
     #[test]
     fn base64_encode_matches_known_vectors() {
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(STANDARD.encode(b""), "");
+        assert_eq!(STANDARD.encode(b"f"), "Zg==");
+        assert_eq!(STANDARD.encode(b"fo"), "Zm8=");
+        assert_eq!(STANDARD.encode(b"foo"), "Zm9v");
         assert_eq!(
-            base64_encode(b" OPAQUE-BUNDLE:42/+"),
+            STANDARD.encode(b" OPAQUE-BUNDLE:42/+"),
             "IE9QQVFVRS1CVU5ETEU6NDIvKw=="
         );
     }
