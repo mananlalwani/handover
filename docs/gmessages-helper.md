@@ -1,14 +1,13 @@
 # Google Messages helper contract
 
-The bundled `handover-google-messages-helper` is the default Google Messages
-client. Explicit `HANDOVER_GMESSAGES_HELPER` overrides take precedence. Otherwise,
-discovery checks beside the daemon for the native helper, then `PATH`.
-Authentication or session failures never retry sends through another helper.
+The bundled `handover-google-messages-helper` is the default. Discovery checks
+beside the daemon, then `PATH`; `HANDOVER_GMESSAGES_HELPER` overrides it. Session
+failures never switch helpers or retry sends.
 
-The [native client](../google-messages/README.md) owns Google protocol details,
-authentication, pairing, encryption, and media. The daemon and public clients use
-backend-independent Handover models. The in-tree `handover-gmessages-helper` is
-an explicitly selected loopback helper for development and tests.
+The [native client](../google-messages/README.md) owns Google protocols,
+authentication, pairing, encryption, and media. Public clients use normalized
+Handover models. `handover-gmessages-helper` is an explicitly selected loopback
+helper for development and tests.
 
 ## Layout
 
@@ -22,13 +21,11 @@ native client or loopback helper
   credentials, pairing, relay, media
 ```
 
-The processes communicate over stdin/stdout and do not use FFI. The wire types
-are defined in [`contract.rs`](../crates/handover-gmessages/src/contract.rs),
-with `HELPER_PROTOCOL = 1`. Clients see `handover-core` messaging types.
-Google protocol objects and enums stay inside the native client.
-
-`crates/handover-gmessages` is framing, normalization, staging, and
-supervision only. Google protocol implementations belong in the native client.
+[Helper wire types](../crates/handover-gmessages/src/contract.rs) use
+`HELPER_PROTOCOL = 1`; public clients use `handover-core` types. Communication
+uses JSON lines on stdin/stdout, without FFI. `crates/handover-gmessages` owns
+framing, normalization, staging, and supervision. Google wire types and protocol
+implementations stay in the native client.
 
 ## Commands and events
 
@@ -55,41 +52,28 @@ names are rejected, not coerced. There are no capabilities for edits,
 membership changes, or disappearing messages. An `error` completes a history
 read only when it carries that read's `fetch_id`.
 
-`full: true` marks an authoritative window. The daemon inserts or updates the
-supplied records and removes records missing from that window. `full: false`
-merges records without removing missing entries. Large syncs use
-size-bounded chunks that share a `generation`. Only the last chunk sets
-`full`; the daemon reconciles when the generation closes. Reconciling a
-middle chunk would drop records that arrive later. A `full: true` snapshot must carry a `generation`; events without one
-are incremental updates. Explicit history responses must echo `fetch_id` to
-complete their request. An empty authoritative generation removes old inventory;
-live conversation updates remain incremental.
+`full: false` merges records; `full: true` reconciles an authoritative generation,
+removing omitted records. Bounded chunks share a `generation`; only the last
+sets `full`. Never reconcile middle chunks. An empty generation removes old
+inventory. `full: true` requires `generation`; other events are incremental.
+Explicit history responses must echo `fetch_id`.
 
-Normalized messages can carry optional `reply_preview` text supplied with a
-reply. It is an excerpt, not a downloaded original or proof that the original
-still exists. The native client reads the first-party reply excerpt separately
-from the reply target. Clients can show it while resolving the original, and
-keep it when a lookup finds no original. Old cached records omit this field.
-Reply targets use the same phone message ID as normalized message records when
-the phone supplies its identity mapping. Transport IDs remain fallback values
-when no phone ID is supplied. Clients never infer identity from quoted text or
-message adjacency.
+Optional `reply_preview` is a provider excerpt, not an original message or proof
+it still exists. Keep it when original lookup fails. Reply targets prefer phone
+message IDs when the phone supplies the mapping, falling back to transport IDs.
+Text and adjacency never establish identity. Older caches may omit previews.
 
-`fetch_message` requests one original message by account, conversation, message,
-and `fetch_id`. Its `message_lookup` response echoes the request scope and carries
-one normalized message or an explicit absent result. The daemon rejects a record
-whose identity differs from the request. The observed empty action-36 completion
-means no original content was supplied; it never creates a message. It can archive a validated original,
-but never treats this response as a history window or a read receipt. Online
-`messages.context` requests use this lookup when the local archive lacks the
-original. `messages.context` also accepts optional `refresh: true`. It bypasses
-cached message metadata and refreshes the saved provider page containing the
-source message when that boundary is available. Only a returned record with the
-exact requested identity completes that refresh. Without a saved page, it uses
-the single-message lookup. A stale cached reply therefore refreshes its own
-metadata before the GTK client follows an unresolved target. Failed resolution
-keeps the current conversation visible. Concurrent requests for the same message share one lookup, with at most
-64 distinct lookups and eight callers per message. Timeouts release their slots.
+`fetch_message` requests account, conversation, message, and `fetch_id`.
+`message_lookup` must echo that scope and return the exact message or explicit
+absence. Empty action-36 completion supplies no original content. Validated
+originals can be archived; lookup never establishes a history window or read receipt.
+
+Online `messages.context` uses lookup when the archive lacks the original.
+`refresh: true` refreshes metadata from the saved provider page, or single-message
+lookup if no boundary exists. Only the exact requested identity completes a
+refresh. This repairs stale cached reply targets before following them. Failed
+resolution keeps the conversation visible. Concurrent lookups share work, capped
+at 64 messages and eight callers each; timeouts release slots.
 
 The native client maps reaction actors to the normalized self participant only
 when authenticated conversation inventory attests the provider participant ID as
@@ -173,37 +157,31 @@ The helper is optional. `HANDOVER_GMESSAGES_HELPER` selects an explicit binary.
 Otherwise discovery follows the native-first order described above.
 If no helper is available, messaging stays disabled. Other backends keep working.
 
-Reconnect backoff ranges from 1 to 60 seconds. Native sessions keep retrying
-network failures, HTTP timeouts and rate limits, temporary Google RPC failures,
-authenticated session and inactivity timeouts, receive streams
-interrupted before their final status, bounded receive-queue overflow, and
-temporarily missing, locked, or unavailable desktop credentials,
-with a 60-second maximum delay. Secret Service unlock notifications immediately
-reschedule accounts waiting for desktop credentials. Timer retries remain the
-fallback when notifications are unavailable. A login1 resume notification
-reopens existing receive connections and expedites pending retries. Accepted
-sends and mutations finish before their connection is replaced and are never
-replayed. Expired session tokens use the existing registration-renewal path;
-a stale conversation inventory triggers a fresh connection and inventory. The
-long-lived receive HTTP connection has no fixed total lifetime; connection
-attempts and ordinary requests retain their timeouts.
-Invalid credentials and
-authenticated session preemption stop automatic recovery. Recovery never replays sends.
-An absent desktop credential entry waits for credentials to become available;
-it is distinct from invalid credentials or an explicit authentication rejection.
-Unclassified unexpected responses reconnect after 60 seconds. Typed authentication
-and receive-frame validation failures retain their existing terminal behavior.
-Unclassified RPC failures and RPC `UNKNOWN` statuses also reconnect after 60
-seconds. Cancelled and aborted receive RPCs use the bounded backoff. Recognized
-API rejection reasons remain terminal even with an `UNKNOWN` status.
-Conversation cursor, unread-count, and direct-participant validation failures
-retry after 60 seconds with a fresh inventory. Invalid records remain rejected.
-Registration renewal retries connection failures only when the request was not
-submitted. A lost renewal reply or a server rejection remains terminal, so
-recovery cannot replay a registration with an uncertain outcome.
-The journal records fixed credential, RPC status, API rejection reason,
-unexpected-response, and registration categories without recording helper text
-or server payloads.
+Native recovery uses 1 to 60 second backoff for network failures, HTTP timeouts and
+rate limits, temporary RPC failures, authenticated session/inactivity timeouts,
+incomplete receive streams, queue overflow, and missing, locked, or unavailable
+credentials. Unlock notifications expedite credential retries; timers provide
+fallback. login1 resume reopens receive connections and expedites retries.
+Accepted mutations finish before connection replacement and are never replayed.
+Expired tokens use registration renewal; stale inventory starts a fresh connection.
+Receive streams have no fixed total lifetime; connection attempts and ordinary
+requests keep timeouts.
+
+Recovery rules:
+
+- Invalid credentials, session preemption, typed authentication failures, and
+  receive-frame validation failures are terminal. Missing credentials wait for
+  availability instead.
+- Unclassified responses, RPC failures, and RPC `UNKNOWN` reconnect after 60 seconds.
+  Recognized API rejections remain terminal even with `UNKNOWN`.
+- Cancelled/aborted receive RPCs use normal backoff.
+- Cursor, unread-count, and direct-participant validation failures retry after
+  60 seconds with fresh inventory. Invalid records stay rejected.
+- Registration renewal retries connection failures only before submission.
+  A lost reply or server rejection is terminal, preventing uncertain replay.
+
+The journal records fixed credential, RPC, rejection, response, and registration
+categories without helper text or payloads.
 
 After connecting, the daemon
 syncs known accounts and requests catch-up syncs for accounts the helper
@@ -212,15 +190,12 @@ for a command. Message windows hold 300 messages per conversation, and history
 pages contain at most 100. Staged attachments are limited to 50 MiB, with
 32 KiB streaming buffers and the same basename rules as native shares.
 
-If the helper exits, the daemon marks its accounts disconnected and fails
-pending messaging requests. Device, notification, media, and share state remain.
-Clean daemon
-shutdown stops the helper. An unclean kill can leave an orphan; the next
-generation replaces it.
+Helper exit disconnects its accounts and fails pending messaging requests;
+other daemon state remains. Clean daemon shutdown stops the helper. After an
+unclean kill, the next generation replaces an orphan.
 
-Logs use IDs, counts, and delivery states. Bodies, names, addresses,
-prompts, bundles, tokens, keys, and media bytes stay out. `redact_command`
-strips bundles before a command can be logged.
+Logs contain IDs, counts, and delivery states. Bodies, names, addresses, prompts,
+credentials, and media stay out. `redact_command` strips bundles before logging.
 
 ## Loopback helper
 
@@ -236,19 +211,14 @@ sync. These simulated results support daemon, CLI, UI, and contract tests.
 
 ## Native helper
 
-The optional in-tree browser setup uses daemon IPC `messages.setup.begin` and
-`messages.setup.end`. These control a single bounded messaging pause and carry
-only an opaque lease identifier. They do not change helper IPC v1 and expose no
-Google protocol material. `messaging_setup_paused` acknowledges actual helper
-shutdown and reports `expires_after_seconds`; `messaging_setup_resumed` accepts
-resumption without claiming that any account is online. A lease expires after
-fifteen minutes. Native setup captures authentication below the provider boundary,
-performs existing registration/pairing operations, and persists only through the
-native session and desktop credential stores. The daemon's recovered snapshots
-remain authoritative.
+Browser setup uses daemon IPC `messages.setup.begin` and `messages.setup.end`
+with an opaque lease ID. `messaging_setup_paused` confirms helper shutdown and
+reports `expires_after_seconds`; `messaging_setup_resumed` accepts resumption
+without claiming connectivity. The lease expires after fifteen minutes. These
+methods expose no Google material and do not change helper IPC v1. Authentication
+and pairing remain in native session and credential stores.
 
-`handover-google-messages-helper` is the in-tree helper for the independent
-client. It is MIT and first-party and speaks contract v1.
+Build and run the native MIT helper:
 
 ```sh
 cargo build -p handover-google-messages --bin handover-google-messages-helper
@@ -280,25 +250,20 @@ See [known limitations](KNOWN_LIMITATIONS.md) for unavailable native operations.
 See [message storage and recovery](message-storage.md) for normalized cache,
 archive, draft storage, privacy, and persistence settings.
 
-When an account returns online and its conversation inventory is available,
-the daemon refreshes cached conversations in the background. Catch-up merges
-new records into the existing windows and fetches at most 300 recent messages
-per conversation. The native helper returns at most 50 messages per request, so
-catch-up follows the provider cursor until it reaches cached messages, the
-provider reports no older page, or the 300-message bound. One history request
-per account runs at a time. Live message updates continue to merge and persist
-while catch-up runs. The live window remains bounded at 300 messages.
+Online accounts with completed inventory catch up cached conversations in the
+background, one history request per account. Each conversation fetches at most
+300 recent messages, following native pages of at most 50 until cached records,
+end-of-history, or the bound. Live updates keep merging and persisting; windows
+remain capped at 300.
 
-Saved complete history pages can serve later reads locally. If an online
-conversation reports newer activity than its cached messages, the daemon
-refreshes its newest page before serving it. A failed refresh reports unavailable
-history. Larger requests and older-history gaps can also fetch records.
+Saved complete pages serve local reads. Newer online activity refreshes the
+newest page first; failure reports unavailable history. Larger requests and
+older gaps can also fetch records.
 
-A history page with unsupported content publishes its validated messages as
-incremental updates, then reports that read as unavailable. It never completes the partial page or
-acknowledges it. Mixed push batches also publish validated messages without
-acknowledging unsupported records. Malformed records still reject the batch.
-The authenticated live connection stays open.
+Unsupported history content publishes validated records incrementally, then
+fails the read without completing or acknowledging its partial page. Mixed push
+batches likewise publish valid records without acknowledging unsupported ones.
+Malformed records reject the batch. The authenticated connection stays open.
 
 Phone-confirmed deletion records use the existing normalized `deleted` flag,
 retain their message identity, sender, and timestamp, and discard text,

@@ -14,58 +14,42 @@ handoverctl audio status
 handoverctl audio stop "Phone"
 ```
 
-The phone uses Android's current media output and media volume. Its Handover
-notification has a Stop audio action. In the phone app, open **Laptop audio**
-and use **Start stream** or **Pause stream** to start or stop delivery to this phone.
-Pausing the stream leaves the laptop player running. Laptop audio outputs are
-restored after the last stream stops. Starting again creates a new stream. Repeated start requests leave an
-already starting or running stream intact. These controls require the updated
-desktop daemon and keep the paired connection active.
+The phone uses Android's current media output and volume. In Laptop audio,
+Start stream starts delivery; Pause stream or the notification's Stop audio ends
+it without pausing the laptop player. Outputs restore after the last stream
+stops. Starting again creates a new stream; duplicate starts keep the active one.
+These controls require matching desktop support and keep the control connection active.
 
-Tap **Pause / resume** to toggle the laptop player without ending the stream.
-This button requires the updated desktop daemon and `playerctl`, and works with
-players that expose MPRIS controls. Choose a specific player in Laptop audio
-or the desktop Media page. If that player closes, the request fails without
-controlling another player. Automatic uses the most recently active player
-with `playerctld`, or the first available local player otherwise.
-Handover's phone-player proxy is excluded. The app reports that a request was
-queued, not that playback changed. No Android media session or notification
-playback buttons are added.
+Pause / resume controls an MPRIS laptop player through `playerctl` without
+ending the stream. Select a player in either app. If it closes, the request
+fails without switching players. Automatic uses `playerctld`'s most recently
+active player, or the first local player; Handover phone-player proxies are
+excluded. Queuing does not confirm playback. No Android media session or
+notification playback buttons are added.
 
-The daemon remembers stream intent while it runs. A temporary control disconnect
-retains that intent and resumes after the paired phone reconnects and advertises
-readiness. A failed audio session gets at most five automatic retries, delayed
-by 1, 2, 4, 8, and 16 seconds. Thirty seconds of uninterrupted confirmed receiver
-output resets the retry budget. Brief starts do not create an unlimited retry
-loop. After exhaustion, use Start stream or Retry stream. Unpairing,
-manual stop, and daemon shutdown cancel recovery. Intent is not restored after
-a daemon restart.
+Stream intent survives temporary control disconnection, resuming after the phone
+reconnects and advertises readiness. Failed sessions retry at most five times,
+after 1, 2, 4, 8, and 16 seconds. Thirty seconds of uninterrupted confirmed output
+resets the budget. After exhaustion, use Start stream or Retry stream. Manual
+stop, unpairing, and daemon shutdown cancel recovery. Restart loses stream intent.
 
-On a temporary Android audio-focus interruption, playback pauses without
-tearing down the receiver. It resumes when Android returns focus. With phone
-call-state permission, an observed call ending also retries the pending focus
-request. A permanent focus loss can require an explicit Start stream. Manual
-pause removes that receiver, so late focus callbacks cannot resume it. A pause
-requested while disconnected is remembered on the phone and reconciled before
-the daemon resumes. Stop acknowledgments are correlated to the request; an old
-status update cannot clear a newer pending pause.
-
-The existing policy that pauses laptop players when a call starts is separate
-from stream recovery. Resuming the stream does not issue a Play command to a
-laptop player.
+Temporary Android audio-focus loss pauses playback but keeps the receiver;
+regaining focus resumes it. With call-state permission, call end also retries
+pending focus. Permanent loss may need Start stream. Manual pause removes the
+receiver, preventing late callbacks from resuming it. Pauses requested offline
+reconcile before resumption; correlated acknowledgements prevent old status
+from clearing a newer pause. Stream recovery never issues Play to laptop players,
+even when call policy paused them.
 
 ## Apps and outputs
 
-The phone's Laptop audio screen and the desktop Media page share one set of
-laptop routing settings. `handoverctl audio controls` also shows the observed
-apps, players, and settings. These settings apply to every receiving phone and
-persist across daemon restarts. They do not start a stopped stream.
+Both apps share routing settings, also shown by `handoverctl audio controls`.
+Settings apply to every receiving phone, persist across daemon restarts, and do
+not start stopped streams.
 
-Choose All apps or select the apps whose audio should reach the phone. The
-list contains apps with audio streams observed on the laptop. Start playback
-and press Refresh if an app is missing. A selected app that stops playing stays
-selected and is routed again when it returns. Selecting no apps sends silence.
-Unselected apps keep playing through their laptop outputs.
+Choose All apps or select observed audio apps. Start playback and Refresh if an
+app is missing. Selections persist when apps stop and return. An empty selection
+sends silence; unselected apps keep their laptop outputs.
 
 Choose where selected audio plays:
 
@@ -77,31 +61,24 @@ Choose where selected audio plays:
   The two outputs are not synchronized and may echo when heard together.
   Existing laptop mute settings still apply.
 
-Handover creates a silent virtual output for the shared mix. Laptop mute and
-volume controls do not change that mix; use the phone's media volume for its
-loudness. Apps that start playing are routed automatically by the current
-selection. Stopping, disconnecting, or shutting down restores previous app
-outputs and any laptop mute settings Handover changed. Restoration happens
-after the last receiving stream stops. A private routing journal lets the next
-daemon startup restore outputs after an unexpected exit. Invalid saved routing
-settings fall back to laptop playback and an empty app selection until repaired.
+A silent virtual output holds the shared mix. Laptop mute and volume do not
+affect it; use phone media volume. New streams follow the current app selection.
+After the last receiver stops, disconnects, or shuts down, Handover restores
+previous app outputs and changed mutes. A private journal restores routing after
+crashes. Invalid saved settings fall back to Laptop with no apps selected.
 
 ## Automatic silence standby
 
-Updated phones advertise silence standby support. After 30 seconds of exact
-digital silence, the sender skips Opus encoding and audio packets. The phone
-stops WebRTC playout, abandons audio focus, and releases its low-latency Wi-Fi
-lock. Status becomes `standby` after the phone acknowledges the change.
+After 30 seconds of exact digital silence, the sender requests standby from
+supporting phones. Status becomes `standby` on acknowledgement. The sender stops
+encoding and sending Opus; Android stops playout,
+releases audio focus, and releases its low-latency Wi-Fi lock. Capture, WebRTC,
+and the paired control connection stay active.
 
-The laptop still reads the selected mix to detect new audio. WebRTC and the
-paired control connection stay alive, so standby reduces work without making
-the session completely idle. Any nonzero sample wakes it, including very quiet
-music. The sender buffers up to 64 frames while waiting for the phone to
-confirm playback restarted. A longer audio-focus interruption retains only the
-most recent buffered frames instead of replaying a growing backlog. Waking can
-add a delay while the phone restarts playback. Wake failure uses the normal
-bounded recovery path. Pause stream cancels the session and automatic wake.
-Older phones keep continuous streaming, and legacy PCM does not use standby.
+Any nonzero sample wakes playback. Up to 64 recent frames wait for receiver
+confirmation; longer interruptions discard older frames. Wake can delay playback
+and uses bounded recovery on failure. Pause stream cancels automatic wake.
+Older phones and legacy PCM stream continuously.
 
 ## Latency and status
 
@@ -120,20 +97,15 @@ handoverctl audio profile "Phone" low-delay
 | Music | 160 kbit/s | 20 ms | 10 ms | 100 ms |
 | Low delay | 64 kbit/s | 5 ms | 5 ms | 30 ms |
 
-Low delay uses Opus's restricted low-delay mode and requests faster adaptive
-jitter-buffer acceleration on Android. These are configuration choices, not
-measured audible-delay guarantees. All presets bound the capture queue to three
-packets. A profile change restarts an active stream with the new configuration;
-a rejected restart keeps the old profile. Legacy PCM receivers only support the
-default profile. WebRTC still handles packet loss and adaptive jitter buffering.
+Low delay requests Opus restricted low-delay mode and faster Android jitter-buffer
+acceleration. All presets cap capture at three packets. Changing profile restarts
+an active stream; rejection preserves the old profile. Legacy PCM supports only
+the default. WebRTC handles loss and adaptive buffering.
 
-The phone requests Android's low latency Wi-Fi mode during the session. Android
-decides whether that lock is effective for the current screen and foreground
-state. The lock is released when the stream ends.
-
-These settings are requests, not measured end-to-end latency. Bluetooth adds
-codec, radio, and headphone buffering. For the lowest total delay, use the phone
-speaker or wired headphones. Wi-Fi congestion can still cause audible gaps.
+Android controls whether the requested low-latency Wi-Fi lock takes effect; the
+session releases it on exit. Presets do not guarantee audible latency. Bluetooth
+adds buffering; use phone speakers or wired headphones for less delay. Wi-Fi
+congestion can cause gaps.
 
 `audio start` reports command acceptance. Status and profile selection in both
 apps follow daemon reports rather than queue success. `starting` waits for the

@@ -143,51 +143,37 @@ Plain text without a web link is not supported by this action.
 
 ### Native control center
 
-Open **Handover** from your launcher or run `handover-control`. It brings device
-status and pairing, notifications, file/link sharing, recent transfer activity,
-synced contacts, and phone media controls into one native app. It uses the same
-daemon as Messages. See the [control center guide](docs/control-center.md).
-`handover-gui` prefers this app; `handover-gui --qml` opens the reference client.
+Launch `handover-control` or **Handover** for device tasks, pairing, and transfers.
+`handover-gui` prefers it; `--qml` opens the reference client. See the
+[control center guide](docs/control-center.md).
 
 ### Native Messages app
 
-Launch `handover-messages` from the terminal or open Handover Messages in your
-application launcher. It reads conversations through the daemon, searches saved
-messages, restores drafts, and sends replies when the account is connected.
-See the [Messages app guide](docs/messages-app.md) for shortcuts, account setup,
-and the limits of saved history and send confirmation.
+Launch `handover-messages` or **Handover Messages** for conversations, saved-message
+search, drafts, and replies. See the [Messages guide](docs/messages-app.md).
 
 ### Optional desktop interface
 
-`handover-desktop` mirrors phone notifications through the Linux desktop
-notification service and exposes phone media with a known playback state as local MPRIS
-players. It runs without Quickshell. Installations do not enable it
-automatically. It also shows new incoming message alerts, with actions that
-open the native Messages app. Recovered message snapshots stay silent. Start it
-when you want desktop alerts and media controls:
+Enable `handover-desktop` for desktop phone/message alerts and MPRIS media
+controls, without Quickshell. It is off by default:
 
 ```sh
 systemctl --user enable --now handover-desktop.service
 ```
 
-The desktop actions shown by a notification come from the phone. Dismiss is
-available only when the phone marks that notification clearable. Closing or
-letting a desktop popup expire does not dismiss the notification on the phone.
-Existing snapshot entries establish a silent baseline; live notification events
-create alerts. The client tracks up to 512 notifications. Inline replies are
-not supported by this client. Each phone media session gets its own MPRIS
-player, with a limit of 32 sessions and 64 remembered device records. The bridge omits
-players whose playback state is unknown. It supports only controls advertised
-by the phone: Play, Pause, Play/Pause, Next, and Previous. It does not expose
-seeking or volume changes. Position shows the latest value reported by the
-phone. Commands are accepted for delivery, not proof that playback changed,
-and the bridge does not retry them.
+Startup and recovery snapshots stay silent. Notification actions come from the
+phone; Dismiss requires a clearable notification. Closing a desktop popup does
+not dismiss it on the phone. Inline replies are unsupported; message actions open
+the native Messages app. The bridge tracks up to 512 notifications.
 
-Desktop media panels discover the phone players automatically. With `playerctl`,
-list them with `playerctl --list-all`, then use a listed name such as
-`playerctl --player=handover.player1 play-pause`. Names can change after
-reconnection. Media controls also work when no desktop notification service is
-running.
+MPRIS exports up to 32 sessions and remembers 64 devices. Unknown playback state
+is omitted. Only phone-advertised Play, Pause, Play/Pause, Next, and Previous
+controls are exported; seeking and volume are unavailable. Position is the latest phone report.
+Commands confirm acceptance only and never retry automatically. Media works
+without a desktop notification service.
+
+Use `playerctl --list-all` to find players, then, for example,
+`playerctl --player=handover.player1 play-pause`. Names may change on reconnect.
 
 With Quickshell installed, launch the reference client:
 
@@ -233,15 +219,10 @@ and removal. The [CLI reference](docs/cli/handoverctl.md) is also available as
 
 ## Optional integrations
 
-Google Messages SMS/RCS support uses the native MIT helper included with
-Handover. It still requires Google Messages on the phone and Google's service.
-See the [setup guide](docs/user-guide.md#google-messages). Credentials stay in
-the helper and desktop credential store.
-
-The optional setup component discovers installed Chromium browsers and lets
-you choose one. It needs Python 3, with no Handover extension or browser
-download. Tarball installs offer this component interactively, or accept
-`./install.sh --with-google-messages-setup`.
+Google Messages SMS/RCS uses the bundled native MIT helper and requires Google's
+service and phone app. Optional setup needs Python 3 and an installed Chromium
+browser. Install with `./install.sh --with-google-messages-setup`; credentials
+stay in the helper and desktop credential store. See [setup](docs/user-guide.md#google-messages).
 
 ## Development and support
 
