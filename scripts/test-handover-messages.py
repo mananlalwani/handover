@@ -5,38 +5,13 @@ import json
 import argparse
 import os
 from pathlib import Path
-import selectors
 import shutil
-import signal
 import subprocess
 import tempfile
 from cargo_test_artifacts import test_executable
+from private_test_session import private_gui, run_test
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def stop_group(process):
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=5)
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
-def read_line(process, description):
-    with selectors.DefaultSelector() as selector:
-        selector.register(process.stdout, selectors.EVENT_READ)
-        if not selector.select(timeout=8):
-            raise RuntimeError(f"{description} did not start")
-        return process.stdout.readline().strip()
 
 
 def main():
@@ -78,16 +53,7 @@ def main():
         if args.screenshot:
             args.screenshot.parent.mkdir(parents=True, exist_ok=True)
             environment["HANDOVER_MESSAGES_TEST_SCREENSHOT"] = str(args.screenshot.resolve())
-        environment["GDK_BACKEND"] = "x11"
-        environment["GSK_RENDERER"] = "cairo"
-        environment["GTK_A11Y"] = "none"
         environment["HANDOVER_MESSAGES_TEST_BINARY"] = applications[0]
-        for name in ("DATA_HOME", "CONFIG_HOME", "STATE_HOME", "CACHE_HOME"):
-            path = root / name.lower()
-            path.mkdir(mode=0o700)
-            environment["XDG_" + name] = str(path)
-        (root / "runtime").mkdir(mode=0o700)
-        environment["XDG_RUNTIME_DIR"] = str(root / "runtime")
         fake_bin = root / "bin"
         fake_bin.mkdir(mode=0o700)
         fake_helper = fake_bin / "handover-google-messages-setup"
@@ -102,53 +68,11 @@ fi
 ''')
         fake_helper.chmod(0o700)
         environment["PATH"] = str(fake_bin) + os.pathsep + environment.get("PATH", "")
-        (root / "runtime/handover").mkdir(mode=0o700)
-        for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
-                     "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
-            environment.pop(name, None)
-
-        bus_config = root / "bus.conf"
-        bus_config.write_text(f'''<busconfig>
-  <type>session</type>
-  <listen>unix:path={root}/runtime/bus</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*"/>
-    <allow receive_sender="*"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-''')
-        bus = subprocess.Popen(["dbus-daemon", "--nofork", "--print-address=1",
-                                "--config-file=" + str(bus_config)],
-                               stdout=subprocess.PIPE, text=True, start_new_session=True)
-        display = None
-        test = None
-        try:
-            address = read_line(bus, "private D-Bus")
-            if not address.startswith(f"unix:path={root}/runtime/bus"):
-                raise RuntimeError("private D-Bus returned an unexpected address")
-            environment["DBUS_SESSION_BUS_ADDRESS"] = address
-            display = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0",
-                                        "1280x900x24", "-nolisten", "tcp"],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       text=True, start_new_session=True)
-            display_number = read_line(display, "private Xvfb")
-            environment["DISPLAY"] = ":" + display_number
-            test = subprocess.Popen(
-                [test_binary, "--ignored", "--exact",
-                 "ui::tests::native_window_round_trips_real_frontend_actions", "--nocapture"],
-                env=environment, start_new_session=True,
-            )
-            test.wait(timeout=120)
-            if test.returncode:
+        with private_gui(root, environment):
+            if run_test(test_binary,
+                        "ui::tests::native_window_round_trips_real_frontend_actions",
+                        environment, timeout=120):
                 raise SystemExit("native Messages GUI integration failed")
-        finally:
-            if test is not None:
-                stop_group(test)
-            if display is not None:
-                stop_group(display)
-            stop_group(bus)
 
 
 if __name__ == "__main__":
