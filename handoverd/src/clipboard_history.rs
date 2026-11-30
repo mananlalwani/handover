@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -238,20 +237,7 @@ fn history_path() -> io::Result<PathBuf> {
 fn persist(state: &StoredHistory) -> io::Result<()> {
     let encoded = serde_json::to_vec(state)?;
     let path = history_path()?;
-    let directory = path.parent().expect("history path has parent");
-    fs::create_dir_all(directory)?;
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
-    let temporary = path.with_extension("json.tmp");
-    let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    file.write_all(&encoded)?;
-    file.sync_all()?;
-    fs::rename(temporary, path)
+    crate::storage::write_private_file(&path, &encoded)
 }
 
 #[cfg(test)]

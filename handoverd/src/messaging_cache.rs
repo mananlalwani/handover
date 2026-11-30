@@ -1,6 +1,4 @@
-use std::fs;
-use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -56,26 +54,15 @@ fn restore_from_path(
     state: &mut StateStore,
     path: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
+    let bytes = match crate::storage::read_bounded_file(
+        path,
+        MAX_CACHE_BYTES,
+        "messaging cache is not usable",
+    ) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let metadata = file.metadata()?;
-    // Never buffer an unbounded file: a corrupt or hostile cache
-    // cannot balloon the daemon at startup.
-    if !metadata.is_file() || metadata.len() > MAX_CACHE_BYTES {
-        return Err(
-            io::Error::new(io::ErrorKind::InvalidData, "messaging cache is not usable").into(),
-        );
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_CACHE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_CACHE_BYTES {
-        return Err(
-            io::Error::new(io::ErrorKind::InvalidData, "messaging cache is not usable").into(),
-        );
-    }
     let cache: MessagingCache = serde_json::from_slice(&bytes)?;
     if cache.version != CACHE_VERSION {
         return Ok(());
@@ -188,23 +175,12 @@ pub(crate) async fn flush(
 /// Minimum spacing between cache persists.
 const PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Snapshot generation counters. persist_async snapshots under the
-/// state lock and writes off the event path; completions publish
-/// only when newer than everything already published, so concurrent
-/// persists cannot rewind the file.
-static SNAPSHOT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-static PUBLISHED_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// Serialize and write one snapshot off the caller's thread.
 /// A publish mutex serializes concurrent persists end to end, so an
 /// older snapshot can never win a rename race against a newer one.
 async fn persist_async(state: &Arc<RwLock<StateStore>>) -> Result<(), Box<dyn std::error::Error>> {
-    static PUBLISH: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    let _publish = PUBLISH
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let generation = SNAPSHOT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    static PUBLISH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _publish = PUBLISH.lock().await;
     let cache = {
         let guard = state
             .read()
@@ -220,41 +196,14 @@ async fn persist_async(state: &Arc<RwLock<StateStore>>) -> Result<(), Box<dyn st
         }
     };
     let path = cache_path()?;
-    let directory = path.parent().expect("cache path has parent").to_path_buf();
-    fs::create_dir_all(&directory)?;
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-    let encoded = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let mut cache = cache;
         prune_cache(&mut cache);
-        serde_json::to_vec(&cache)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        let encoded = serde_json::to_vec(&cache)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        crate::storage::write_private_file(&path, &encoded)
     })
-    .await
-    .map_err(|error| Box::new(error) as Box<dyn std::error::Error>)??;
-    if PUBLISHED_GEN.fetch_max(generation, std::sync::atomic::Ordering::Relaxed) > generation {
-        // A newer snapshot already published; writing this one would
-        // rewind the file. Unreachable while publishes serialize,
-        // kept as defense in depth.
-        return Ok(());
-    }
-    // Unique temp file in the target directory: concurrent persists
-    // must never share (and clobber) one temp path before the rename.
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
-        temporary.as_file_mut().write_all(&encoded)?;
-        temporary.as_file().sync_all()?;
-        fs::set_permissions(temporary.path(), fs::Permissions::from_mode(0o600))?;
-        temporary.persist(&path).map_err(|error| {
-            std::io::Error::new(
-                error.error.kind(),
-                format!("cache persist failed: {}", error.error),
-            )
-        })?;
-        Ok(())
-    })
-    .await
-    .map_err(|error| Box::new(error) as Box<dyn std::error::Error>)?
-    .map_err(|error| Box::new(error) as Box<dyn std::error::Error>)?;
+    .await??;
     Ok(())
 }
 
@@ -302,6 +251,7 @@ mod tests {
     use handover_core::{
         ConversationId, ConversationKind, MessagingAccountId, Participant, TransportKind,
     };
+    use std::fs;
 
     fn account() -> MessagingAccount {
         MessagingAccount {
