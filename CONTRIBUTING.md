@@ -1,13 +1,14 @@
 # Contributing to Handover
 
-Handover is a Rust daemon and CLI with an Android companion and a Quickshell
-reference client and a native GTK4/libadwaita Messages app. The native Google
-Messages client and helper live here.
+Handover has a Rust daemon and CLI, an Android companion, native GTK4/libadwaita
+control center and Messages apps, and a Quickshell reference client. The native
+Google Messages client and helper live here.
 
 ## Repository layout
 
 - `handoverd/` contains the daemon and its authoritative runtime state.
 - `handoverctl/` contains the CLI.
+- `handover-control/` contains the native Rust GTK4/libadwaita control center.
 - `handover-messages/` contains the native Rust GTK4/libadwaita app.
 - `handover-desktop/` contains the optional Linux desktop notification client.
   Its integration tests start a private session bus and need `dbus-daemon`
@@ -23,8 +24,22 @@ Messages client and helper live here.
 - `android/` contains the Android companion.
 - `quickshell/` contains the reference client.
 
-Read [DESIGN.md](DESIGN.md) before changing a public model, IPC method, or
-backend boundary.
+## Change context
+
+For contributors and coding agents, choose the references that match the change:
+
+| Change | Read before editing |
+| --- | --- |
+| Public models or backend boundaries | [Design](DESIGN.md), then the affected `handover-core` types and backend adapter |
+| Desktop IPC or client recovery | [Design](DESIGN.md), [IPC contract](docs/ipc.md), `crates/handover-ipc`, and the affected daemon and client handlers |
+| Message persistence, drafts, or history recovery | [Storage and recovery](docs/message-storage.md), then the linked storage sources |
+| Google Messages authentication, pairing, media, or helper lifecycle | [Native client](google-messages/README.md), [helper contract](docs/gmessages-helper.md), [protocol evidence](google-messages/protocol-evidence.md), and the native client sources |
+| CLI arguments, man pages, or shell completions | `handoverctl/src/cli.rs` and [generated artifacts](docs/cli/operations.md#generated-artifacts) |
+| App behavior or user-facing limits | The [user guide](docs/user-guide.md), its linked app guides, and [known limitations](docs/KNOWN_LIMITATIONS.md) |
+
+Use [Prerequisites](#prerequisites) for build setup and [Verification](#verification)
+for required checks. Update the affected guide or contract when behavior changes;
+keep implementation history in commits.
 
 Ordinary bugs go to GitHub Issues. Security reports go through
 [SECURITY.md](SECURITY.md), not a public issue.
@@ -168,6 +183,23 @@ cargo run -p handoverctl -- monitor
 The daemon owns state. Clients reconnect and ask for a fresh snapshot. They do
 not keep their own authoritative copy.
 
+## Development builds
+
+Use `./scripts/handover-dev deploy` with one USB-connected or wirelessly paired
+ADB device. It builds and installs **Handover Dev** beside Stable, preserving
+both apps' data. With multiple devices, add `--serial DEVICE`.
+
+`handover-dev build` prepares a new build without needing the phone connected.
+Open the **Handover Dev** desktop launcher to switch to its isolated backend.
+In the phone's Dev app, use **Updates → Get latest Dev build from laptop**, then
+confirm installation. This uses the paired connection and verifies the APK's
+package, version, and signing certificate. It needs no release, tag, or ADB
+connection after initial setup.
+
+Run `handover-dev stable` to restore the Stable desktop services. Dev keeps its
+own discovery service, port, socket, state, and signing key. Keep
+`~/.config/handover/dev/android.keystore` across builds so Dev can update in place.
+
 ## Android development
 
 Build the debug APK from `android/`:
@@ -181,13 +213,7 @@ The output is
 must preserve the certificate identity and pairing model. Do not replace
 certificate checks with permissive trust or disable TLS verification.
 
-GitHub releases build `assembleRelease` with a dedicated signing key. The
-release workflow needs `HANDOVER_ANDROID_KEYSTORE_B64`,
-`HANDOVER_ANDROID_STORE_PASSWORD`, `HANDOVER_ANDROID_KEY_ALIAS`, and
-`HANDOVER_ANDROID_KEY_PASSWORD` as secrets in the protected `android-release`
-environment, with no repository copies. Keep the keystore and
-password backed up outside this repository. A lost signing key prevents Android
-from installing later releases over the current app.
+For production signing and CI keys, see [Releases](#releases).
 
 Do not commit private device identifiers, credentials, pairing codes, message
 content, or live logs.
@@ -199,6 +225,75 @@ The native protocol client lives in `crates/handover-google-messages`. It uses
 Keep Google protocol details, cookies, tokens, and keys inside the helper process.
 Normalized messages and staged media cross the contract under its validation and
 size limits. Run the Rust workspace checks for client and contract changes.
+
+## Releases
+
+### Android signing
+
+GitHub releases build `assembleRelease` with a dedicated signing key. Keep the
+keystore and passwords backed up outside this repository. A lost signing key
+prevents Android from installing later releases over the current app.
+
+The production Android job uses a GitHub Actions environment named
+`android-release` with required reviewers. Store these four production values
+as secrets in that environment, and remove any repository copies:
+
+- `HANDOVER_ANDROID_KEYSTORE_B64`
+- `HANDOVER_ANDROID_STORE_PASSWORD`
+- `HANDOVER_ANDROID_KEY_ALIAS`
+- `HANDOVER_ANDROID_KEY_PASSWORD`
+
+Repository secrets are available to jobs that omit the environment, so keeping
+repository copies bypasses its review gate. Keep the production values separate
+from `HANDOVER_DEV_KEYSTORE_B64`.
+
+To migrate existing repository values without knowing or printing them, run the
+manual `Migrate Android signing secrets` workflow from a reviewed commit and
+approve its `android-release` job. It encrypts the existing values to the
+environment's public key and uploads only ciphertext. Then run:
+
+```sh
+python3 scripts/migrate-android-signing.py install --run-id RUN_ID --commit FULL_COMMIT_SHA
+```
+
+The local command requires repository administration access through GitHub CLI.
+It verifies the workflow run and destination key, installs all four environment
+secrets, checks that they exist, then removes the repository copies. It preserves
+the existing Android signing identity. The migration is incomplete until this
+command succeeds. Remove the migration workflow after the move.
+
+### Dev CI signing
+
+The `dev` branch CI build uses a separate persistent Android key. Create it once
+with the alias and passwords already used by the Dev build:
+
+```sh
+keytool -genkeypair -keystore handover-dev-ci.jks -storepass android \
+  -keypass android -alias handover-dev -keyalg RSA -keysize 3072 \
+  -validity 10000 -dname "CN=Handover Dev CI"
+base64 -w0 handover-dev-ci.jks
+```
+
+Save the base64 output as the repository Actions secret
+`HANDOVER_DEV_KEYSTORE_B64`. Keep the same keystore for future builds so
+Android can update installed Dev builds. This CI key must remain separate from
+the local Dev keystore and the production release key.
+
+### Build and publish
+
+Before tagging a release, manually run the `Release` workflow on the candidate
+commit. It builds production-signed assets, validates Linux upgrades, and verifies
+checksums and provenance without creating a tag or publishing a release. The
+verified files are saved as a release-candidate workflow artifact. Release notes
+combine `docs/releases/VERSION.md` with every commit since the preceding version
+tag, including direct commits and merged branch history. A later `vX.Y.Z` tag
+builds and publishes the release through the same verification steps.
+
+To correct published release notes, run `Refresh release notes` with the release
+tag. It uses the current curated notes and the tagged commit range, verifies the
+existing binaries, and publishes updated notes and checksums with new provenance.
+
+Download verification commands are in [Verify downloads](README.md#verify-downloads).
 
 ## Code and review expectations
 

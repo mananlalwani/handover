@@ -11,7 +11,17 @@ The Android app connects directly to the native Linux backend.
 
 Handover is pre-1.0. Some features need Android permissions or depend on the
 phone model. The IPC contract is still experimental. See the [known
-limitations](docs/KNOWN_LIMITATIONS.md) for current gaps and test coverage.
+limitations](docs/KNOWN_LIMITATIONS.md) for current gaps.
+
+## Documentation
+
+- Using Handover: start with installation below, then the [user guide](docs/user-guide.md)
+  for app guides, permissions, troubleshooting, and removal.
+- Contributing: use [Contributing](CONTRIBUTING.md) for build setup, automated
+  checks, Dev installs, and releases, and [Design](DESIGN.md) for architecture.
+- Working as a coding agent: use [Change context](CONTRIBUTING.md#change-context)
+  to find the contracts and source owners for the change, then run the affected
+  [automated checks](CONTRIBUTING.md#verification).
 
 ## Install
 
@@ -19,9 +29,9 @@ limitations](docs/KNOWN_LIMITATIONS.md) for current gaps and test coverage.
 
 Download the Linux tarball and `SHA256SUMS` from
 [Releases](https://github.com/mananlalwani/handover/releases). Check the archive
-and its GitHub provenance attestation with the commands below, then unpack it
-and run `./install.sh` from the extracted directory. Release builds target x86_64
-Linux with glibc and are built on Ubuntu 24.04.
+and its GitHub provenance attestation using [Verify downloads](#verify-downloads),
+then unpack it and run `./install.sh` from the extracted directory. Release builds
+target x86_64 Linux with glibc and are built on Ubuntu 24.04.
 They use the system OpenSSL 3 libraries. The native Messages app also needs
 GTK 4.10 or newer and libadwaita 1.4 or newer. Locally built tarballs inherit their
 builder's library requirements, which `BUILD.txt` records.
@@ -67,63 +77,10 @@ If you previously used `make install-user`, follow the
 
 ### Development builds
 
-Use `./scripts/handover-dev deploy` with one USB-connected or wirelessly paired
-ADB device. It builds and installs **Handover Dev** beside Stable, preserving
-both apps' data. With multiple devices, add `--serial DEVICE`.
+For isolated Dev installs and updates, follow
+[Development builds](CONTRIBUTING.md#development-builds).
 
-`handover-dev build` prepares a new build without needing the phone connected.
-Open the **Handover Dev** desktop launcher to switch to its isolated backend.
-In the phone's Dev app, use **Updates → Get latest Dev build from laptop**, then
-confirm installation. This uses the paired connection and verifies the APK's
-package, version, and signing certificate. It needs no release, tag, or ADB
-connection after initial setup.
-
-Run `handover-dev stable` to restore the Stable desktop services. Dev keeps its
-own discovery service, port, socket, state, and signing key. Keep
-`~/.config/handover/dev/android.keystore` across builds so Dev can update in place.
-
-The `dev` branch CI build uses a separate persistent Android key. Create it once
-with the alias and passwords already used by the Dev build:
-
-```sh
-keytool -genkeypair -keystore handover-dev-ci.jks -storepass android \
-  -keypass android -alias handover-dev -keyalg RSA -keysize 3072 \
-  -validity 10000 -dname "CN=Handover Dev CI"
-base64 -w0 handover-dev-ci.jks
-```
-
-Save the base64 output as the repository Actions secret
-`HANDOVER_DEV_KEYSTORE_B64`. Keep the same keystore for future builds so
-Android can update installed Dev builds. This CI key must remain separate from
-the local Dev keystore and the production release key.
-
-The production Android job uses a GitHub Actions environment named
-`android-release` with required reviewers. Store these four production values
-as secrets in that environment, and remove any repository copies:
-
-- `HANDOVER_ANDROID_KEYSTORE_B64`
-- `HANDOVER_ANDROID_STORE_PASSWORD`
-- `HANDOVER_ANDROID_KEY_ALIAS`
-- `HANDOVER_ANDROID_KEY_PASSWORD`
-
-Repository secrets are available to jobs that omit the environment, so keeping
-repository copies bypasses its review gate. Keep the production values separate
-from `HANDOVER_DEV_KEYSTORE_B64`.
-
-To migrate existing repository values without knowing or printing them, run the
-manual `Migrate Android signing secrets` workflow from a reviewed commit and
-approve its `android-release` job. It encrypts the existing values to the
-environment's public key and uploads only ciphertext. Then run:
-
-```sh
-python3 scripts/migrate-android-signing.py install --run-id RUN_ID --commit FULL_COMMIT_SHA
-```
-
-The local command requires repository administration access through GitHub CLI.
-It verifies the workflow run and destination key, installs all four environment
-secrets, checks that they exist, then removes the repository copies. It preserves
-the existing Android signing identity. The migration is incomplete until this
-command succeeds. Remove the migration workflow after the move.
+### Verify downloads
 
 Release assets include `SHA256SUMS` and a GitHub build provenance attestation
 for the Linux archive and Android APK. After downloading an artifact and
@@ -143,18 +100,6 @@ gh attestation verify handover-android-VERSION.apk \
 Replace `VERSION` with the release version. The checksum catches file changes;
 the attestation command verifies that GitHub recorded the archive as an output
 of this repository's workflow.
-
-Before tagging a release, manually run the `Release` workflow on the candidate
-commit. It builds production-signed assets, validates Linux upgrades, and verifies
-checksums and provenance without creating a tag or publishing a release. The
-verified files are saved as a release-candidate workflow artifact. Release notes
-combine `docs/releases/VERSION.md` with every commit since the preceding version
-tag, including direct commits and merged branch history. A later `vX.Y.Z` tag
-builds and publishes the release through the same verification steps.
-
-To correct published release notes, run `Refresh release notes` with the release
-tag. It uses the current curated notes and the tagged commit range, verifies the
-existing binaries, and publishes updated notes and checksums with new provenance.
 
 ### Android and pairing
 
