@@ -1224,11 +1224,8 @@ impl Client {
         }
     }
     pub async fn refresh_device_volume(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
-        self.send(Method::DeviceVolumeRefresh { device_id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::DeviceVolumeRefresh { device_id })
+            .await
     }
     pub async fn set_device_volume(
         &mut self,
@@ -1311,43 +1308,24 @@ impl Client {
     }
 
     pub async fn native_unpair(&mut self, id: String) -> Result<(), IpcError> {
-        self.send(Method::NativeUnpair { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeUnpair { id }).await
     }
 
     pub async fn native_ping(&mut self, id: String) -> Result<(), IpcError> {
-        self.send(Method::NativePing { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativePing { id }).await
     }
 
     pub async fn native_ring(&mut self, id: String) -> Result<(), IpcError> {
-        self.send(Method::NativeRing { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeRing { id }).await
     }
 
     pub async fn native_lock(&mut self, id: String) -> Result<(), IpcError> {
-        self.send(Method::NativeLock { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeLock { id }).await
     }
 
     pub async fn native_keep_awake(&mut self, id: String, inhibit: bool) -> Result<(), IpcError> {
-        self.send(Method::NativeKeepAwake { id, inhibit }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeKeepAwake { id, inhibit })
+            .await
     }
 
     pub async fn audio_streams(
@@ -1385,15 +1363,11 @@ impl Client {
         device_id: DeviceId,
         session_id: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::RemoteDesktopStop {
+        self.request_accepted(Method::RemoteDesktopStop {
             device_id,
             session_id,
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn audio_controls(
@@ -1422,12 +1396,8 @@ impl Client {
         device_id: DeviceId,
         profile: handover_core::AudioProfile,
     ) -> Result<(), IpcError> {
-        self.send(Method::AudioProfile { device_id, profile })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::AudioProfile { device_id, profile })
+            .await
     }
 
     pub async fn set_audio_stream(
@@ -1435,24 +1405,16 @@ impl Client {
         device_id: DeviceId,
         enable: bool,
     ) -> Result<(), IpcError> {
-        self.send(if enable {
+        self.request_accepted(if enable {
             Method::AudioStart { device_id }
         } else {
             Method::AudioStop { device_id }
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn native_tethering(&mut self, id: String) -> Result<(), IpcError> {
-        self.send(Method::NativeTethering { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeTethering { id }).await
     }
 
     pub async fn native_filesystem_list(
@@ -1460,34 +1422,24 @@ impl Client {
         id: String,
         path: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::NativeFilesystemList { id, path }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::NativeFilesystemList { id, path })
+            .await
     }
 
     /// Force the desktop idle inhibitor on (`true`), off (`false`), or back
     /// to the automatic policy (`None`).
     pub async fn set_screensaver(&mut self, inhibit: Option<bool>) -> Result<(), IpcError> {
-        self.send(match inhibit {
+        self.request_accepted(match inhibit {
             Some(true) => Method::ScreensaverInhibit,
             Some(false) => Method::ScreensaverRelease,
             None => Method::ScreensaverFollow,
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn set_clipboard_mirror(&mut self, enable: bool) -> Result<(), IpcError> {
-        self.send(Method::ClipboardMirror { enable }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardMirror { enable })
+            .await
     }
 
     pub async fn clipboard_mirror_status(&mut self) -> Result<bool, IpcError> {
@@ -1511,37 +1463,23 @@ impl Client {
         id: u64,
         pinned: bool,
     ) -> Result<(), IpcError> {
-        self.send(Method::ClipboardHistoryPin { id, pinned })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardHistoryPin { id, pinned })
+            .await
     }
 
     pub async fn save_clipboard_history(&mut self, text: String) -> Result<(), IpcError> {
-        self.send(Method::ClipboardHistorySave { text }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardHistorySave { text })
+            .await
     }
 
     pub async fn copy_clipboard_history(&mut self, id: u64) -> Result<(), IpcError> {
-        self.send(Method::ClipboardHistoryCopy { id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardHistoryCopy { id })
+            .await
     }
 
     pub async fn clear_clipboard_history(&mut self, include_pinned: bool) -> Result<(), IpcError> {
-        self.send(Method::ClipboardHistoryClear { include_pinned })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardHistoryClear { include_pinned })
+            .await
     }
 
     pub async fn call_control(
@@ -1590,7 +1528,7 @@ impl Client {
         &mut self,
         command: handover_core::RemoteInputCommand,
     ) -> Result<(), IpcError> {
-        self.send(Method::RemoteInputSend {
+        self.request_accepted(Method::RemoteInputSend {
             device_id: command.device_id,
             action: command.action,
             delta_x: command.delta_x,
@@ -1598,11 +1536,7 @@ impl Client {
             button: command.button,
             text: command.text,
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn calls(&mut self) -> Result<Vec<CallState>, IpcError> {
@@ -1655,11 +1589,8 @@ impl Client {
     }
 
     pub async fn sync_contacts(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
-        self.send(Method::ContactsSync { device_id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ContactsSync { device_id })
+            .await
     }
 
     pub async fn send_notification(
@@ -1669,17 +1600,13 @@ impl Client {
         title: String,
         body: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::NotificationSend {
+        self.request_accepted(Method::NotificationSend {
             device_id,
             app,
             title,
             body,
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn send_clipboard(
@@ -1697,26 +1624,18 @@ impl Client {
         html: Option<String>,
         uri: Option<String>,
     ) -> Result<(), IpcError> {
-        self.send(Method::ClipboardSend {
+        self.request_accepted(Method::ClipboardSend {
             device_id,
             text,
             html,
             uri,
         })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        .await
     }
 
     pub async fn send_current_clipboard(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
-        self.send(Method::ClipboardSendCurrent { device_id })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_accepted(Method::ClipboardSendCurrent { device_id })
+            .await
     }
 
     pub async fn media_sessions(&mut self) -> Result<Vec<MediaSession>, IpcError> {
@@ -2629,6 +2548,14 @@ impl Client {
         self.send(Method::MessagesSetupEnd { lease }).await?;
         match self.receive().await?.payload {
             ServerPayload::MessagingSetupResumed => Ok(()),
+            payload => Err(unexpected(payload)),
+        }
+    }
+
+    async fn request_accepted(&mut self, method: Method) -> Result<(), IpcError> {
+        self.send(method).await?;
+        match self.receive().await?.payload {
+            ServerPayload::NativeAccepted => Ok(()),
             payload => Err(unexpected(payload)),
         }
     }
