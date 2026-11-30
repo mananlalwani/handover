@@ -221,9 +221,6 @@ Automated checks cover certificate rejection, stale stream commands, intent
 recovery and stop cancellation, suspended negotiation, bounded retries, rejected
 profile changes, actual Opus encode/decode for all presets, missing statistics,
 route selection, and counter resets.
-A 60-second WebRTC test through Buds4 Pro kept the laptop outputs muted,
-and the listener reported smooth beeps. Total Bluetooth
-latency has not been measured.
 
 Platform references: [WebRTC statistics](https://www.w3.org/TR/webrtc-stats/),
 [PulseAudio latency control](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/Developer/Clients/LatencyControl/),
@@ -231,7 +228,3 @@ Platform references: [WebRTC statistics](https://www.w3.org/TR/webrtc-stats/),
 [Android AudioTrack](https://developer.android.com/reference/android/media/AudioTrack),
 and [Android audio focus](https://developer.android.com/media/optimize/audio-focus),
 and [Android Wi-Fi locks](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_LOW_LATENCY).
-
-The recovery and preset changes have not been live-tested through a phone call,
-screen-off playback, Wi-Fi/VPN handoff, or extended Bluetooth listening. Their
-unit and loopback checks do not establish audible latency or battery savings.

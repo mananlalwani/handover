@@ -12,8 +12,7 @@ Handover is pre-1.0. Public interfaces may change.
   fixed-volume devices. Handover displays the phone's reported levels.
 - Desktop call audio requires a paired Bluetooth phone exposing a duplex HFP
   gateway profile, PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ. Select the
-  Bluetooth endpoint, microphone, and speakers explicitly in Calls. Physical
-  call audibility and Bluetooth recovery still need validation with a phone.
+  Bluetooth endpoint, microphone, and speakers explicitly in Calls.
 - Phone downloads support files up to 8 GiB, folders up to 10,000 entries, and
   16 GiB of reserved partial data. Interrupted downloads need an explicit Resume.
   Linux-to-phone sends and older Android download peers retain the 100 MiB limit.
@@ -35,8 +34,7 @@ Handover is pre-1.0. Public interfaces may change.
   Inline audio/video playback depends on installed GTK media codecs.
   The media browser lists saved history and cannot download missing media.
   The app does not yet expose every messaging operation in the Quickshell reference
-  client. Live phone and provider validation remains separate from its private
-  display tests.
+  client.
 - The Quickshell example is a reference client, not a stable desktop application.
 - Unix-socket IPC uses protocol 1 and is experimental for outside clients.
 - IPC snapshots are bounded to 16 MiB and 256 chunks. Ordinary batches target

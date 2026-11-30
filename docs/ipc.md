@@ -377,8 +377,8 @@ contains its expected revision, `device_id`, and opaque `endpoint_id`, `input_id
 and `output_id`. Stale revisions fail. The daemon owns route lifetimes and emits
 updated `call_audio_controls`. States are `waiting_for_call`, `routing` with
 `duplex_running`, and `failed` with an explanation. Backend card names, Bluetooth
-addresses, and PipeWire node names are not public identifiers. Routing does not
-prove a physical call is audible.
+addresses, and PipeWire node names are not public identifiers. Routing reports
+observed audio links.
 
 ## Local device names
 

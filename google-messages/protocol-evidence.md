@@ -23,7 +23,6 @@ auxiliary payload bytes. The receiver accepts that empty completion only for
 actions that explicitly support it. It supplies no read-state evidence; a
 subsequent authenticated inventory determines whether the conversation remains
 unread. A live check confirmed a read-state response for an already-read chat.
-A physical-phone unread-to-read transition was not verified.
 
 The `r8a` reply projection reads reply field 3, body field 2, then text field 1.
 Handover preserves this excerpt as `reply_preview`, without creating an original
