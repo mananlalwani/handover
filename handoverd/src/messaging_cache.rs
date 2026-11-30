@@ -39,10 +39,8 @@ struct MessagingCache {
 }
 
 fn cache_path() -> io::Result<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
-    base.map(|base| base.join("handover/messaging-cache.json"))
+    crate::storage::directory()
+        .map(|directory| directory.join("messaging-cache.json"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))
 }
 

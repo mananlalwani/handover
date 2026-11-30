@@ -3,8 +3,7 @@ mod search;
 use handover_core::{ConversationId, Message, MessageId};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -14,31 +13,12 @@ type Page = (Vec<Message>, Option<String>);
 pub(crate) struct MessageArchive(Mutex<Connection>);
 impl MessageArchive {
     pub(crate) fn open_default() -> Result<Arc<Self>, Error> {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-            })
-            .ok_or("state directory unavailable")?;
-        Self::open(&base.join("handover/messaging-history.sqlite"))
+        let directory = crate::storage::directory().ok_or("state directory unavailable")?;
+        Self::open(&directory.join("messaging-history.sqlite"))
     }
     pub(crate) fn open(path: &Path) -> Result<Arc<Self>, Error> {
         let parent = path.parent().ok_or("archive parent unavailable")?;
-        std::fs::create_dir_all(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        let db = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let db = crate::storage::open_private_database(path, parent)?;
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS archive_settings(id INTEGER PRIMARY KEY CHECK(id=1), limit_mib INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS messages(account TEXT, thread TEXT, id TEXT, payload TEXT NOT NULL, PRIMARY KEY(account,thread,id));
@@ -226,6 +206,7 @@ fn upsert(db: &Connection, message: &Message) -> Result<(), Error> {
 mod tests {
     use super::*;
     use handover_core::{MessagingAccountId, Participant};
+    use std::os::unix::fs::PermissionsExt;
     fn id() -> ConversationId {
         ConversationId::new(MessagingAccountId::new("fixture"), "thread")
     }
