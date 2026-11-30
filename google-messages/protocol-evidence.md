@@ -85,4 +85,24 @@ retain authenticated payloads, credentials, message text, or contact details.
 Acceptance must remain distinct from a later authoritative conversation update;
 an uncertain submitted request must not be replayed.
 
-See [incoming typing](../docs/gmessages-typing.md) for the separate RCS receiver.
+## Incoming typing
+
+Google's public `mw_rcs_chat` and `mw_conversation` modules from build
+`messagesweb.mw.en.HdTbpeC64eA.O` use [RFC 3994](https://www.rfc-editor.org/rfc/rfc3994)
+`isComposing` XML with active/idle states and a 60-second refresh. The observed
+RCS module SHA-256 was
+`19d3834da42622b98faf6fa6ea959f66f334363524aec2136073daa96858e88c`.
+Registration uses `Registration/SignInSecondary` and a separate receive stream.
+No third-party implementation or generated definitions were used.
+
+Google's public module from build `comms-messages.web-server_20261110.01_p0`,
+module version `messagesweb.mw.en_US.nzGU8ZMoY3I.O`, had SHA-256
+`537120b73848685202260f13d960b8c3491656538daa640b3da020abbbd7f28c`.
+Its declared registration layout matches the native request's account, phone,
+web-device information, SPKI key, and receive features.
+
+Keep request bodies, keys, addresses, tokens, and authenticated captures out of
+logs and committed records.
+
+See the [helper contract](../docs/gmessages-helper.md#incoming-typing) for receiver
+validation and unsupported events.

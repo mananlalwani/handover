@@ -182,12 +182,10 @@ Text is limited to 512 UTF-8 bytes. A lost acknowledgement keeps the draft and
 does not retry automatically.
 
 Device settings contains a phone connection test, Desktop behavior, and
-Configured commands. Desktop behavior offers Automatic, Keep desktop awake, and Allow desktop sleep policy
-requests. It does not claim to observe actual sleep inhibition. Commands lists
-the desktop allowlist; Run submits only a reported command name. The app shows
+Configured commands. Desktop behavior offers Automatic, Keep desktop awake,
+and Allow desktop sleep policy requests. It does not claim to observe actual
+sleep inhibition. Commands lists the desktop allowlist; Run submits only a reported command name. The app shows
 the returned result and exit code, not an invented execution success.
-
-Calls also shows local Bluetooth call-audio status.
 
 ## Device names
 

@@ -24,13 +24,13 @@ controls require Python 3. Launch failures leave the QML fallback available.
 
 Choose an account and conversation. Offline accounts retain their saved history
 and drafts; send controls require the account's reported connection and
-capabilities. Search matches contacts, conversation names, participant addresses,
-and saved message text. It does not search messages that the daemon has never fetched. Selecting a message
-result opens its saved context. Scrolling upward loads older messages before
-you reach the top and keeps the message you were reading in place. A small
-indicator appears during loading; failed requests offer Retry. Latest messages
-returns to the conversation's newest messages. Restored positions and search
-results can continue into older history when the daemon has a saved continuation.
+capabilities. See [search and files](#search-links-and-saving-files) for saved
+message and contact search.
+
+Scrolling upward loads older messages and preserves your reading position. Failed
+loads offer Retry. Latest messages returns to the newest messages. Restored
+positions and search results can continue into older history when the daemon has
+a saved continuation.
 
 The app follows the system light or dark appearance. Use Accounts to filter the
 conversation list and Details to view participants and account information.

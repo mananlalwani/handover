@@ -37,8 +37,7 @@ older client understands every current response.
   bridge, and Quickshell. An Android transport change also needs its own wire
   validation; desktop IPC versioning does not version the phone protocol.
 
-Protocol 1 remains experimental. Compatibility checks run with the workspace
-and Quickshell test suites.
+Compatibility checks run with the workspace and Quickshell test suites.
 
 ## Framing and limits
 
@@ -265,17 +264,39 @@ for an explicit retry. Unknown or missing operations release it only for manual
 review; clients must never retry those automatically. Submitting and Accepted
 operations cannot be resolved. Resolution itself does not send a message.
 
-
-The Rust subscription object now retains the initial snapshot's
-`messaging_accounts`, `conversations`, `typing_states`, and `read_states` for
-clients to build their first view. This changes no existing snapshot wire fields.
-
 `messages.previews` returns the last saved message in each requested conversation.
 It reads only the local archive, including for offline accounts. Conversations
 without saved messages are omitted. Duplicate conversation IDs are collapsed.
 Unknown accounts and invalid IDs reject the batch. The response can span frames;
 collect until `done: true` under the normal aggregate limits. It does not fetch
 provider history, mark conversations read, or claim that saved history is complete.
+
+### Attachment queues and send recovery
+
+The normalized `messages.save_attachment_draft` request accepts optional
+`queued_files`, a bounded list of `{file_url, mime}` entries after the existing
+first file. Its reply retains `attachment` for the first file and adds
+`queued_attachments` for the remainder. The daemon saves the complete queue
+atomically under the existing revision and private storage limits, with at most
+ten files per conversation. Older single-file callers omit these fields.
+`messages.send_files` submits the selected URLs and optional caption as one
+outgoing media operation. The helper uploads every original before submitting
+one message with a single caption. Upload failure sends no phone message; a
+submitted message with an uncertain outcome is never replayed or split. Existing
+single-file methods and commands remain supported. A new app session restores an
+unsent draft without automatically sending it.
+
+`messages.attachment_send` binds the saved attachment revision to a normalized
+media operation ID and its captured caption. The reply adds optional
+`pending_operation` and `pending_caption` to the attachment draft. This metadata
+contains no backend identifiers. While bound, ordinary attachment saves fail
+with a revision conflict. With `resolve: true`, the daemon checks the operation's
+scope and outcome. Sent, Delivered, or Displayed clears the selection; Failed,
+Rejected, Unknown, or an expired operation record clears only the binding and
+keeps the files. Submitting and Accepted cannot resolve a binding. The client
+resolves successful sends automatically, and failed or unknown sends only after
+an explicit Keep editing action. Text edits made elsewhere remain protected by
+the existing draft comparison and revision handling.
 
 ## Recent transfer activity
 

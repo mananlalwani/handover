@@ -90,4 +90,4 @@ handoverctl calls DEVICE
 ```
 
 Not under `native`. Prints current normalized call state for one device
-from the daemon snapshot. See `docs/cli/handoverctl.md`.
+from the daemon snapshot. See the [CLI reference](handoverctl.md#calls).

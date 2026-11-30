@@ -51,7 +51,7 @@ Handover is pre-1.0. Public interfaces may change.
   resulting unread flag. Incoming typing supports direct
   RCS conversations with one configured RCS SIM and an exact known sender match.
   Group and encrypted composing events are not supported.
-  See the [incoming typing investigation](gmessages-typing.md).
+  See the [receiver contract](gmessages-helper.md#incoming-typing).
 - Message state and fetched history pages can persist across daemon restarts.
   The live cache and on-disk archive have limits; stored history is not a
   complete copy of the provider's history.
