@@ -16,7 +16,6 @@ use handover_core::{CustomCommandEntry, CustomCommandFailure, CustomCommandResul
 use tokio::process::Command;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_NAME_LEN: usize = 64;
 /// Upper bound for captured stdout/stderr of one allowlisted command.
 const MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
 
@@ -88,93 +87,9 @@ pub(crate) fn load() -> BTreeMap<String, Vec<String>> {
 }
 
 fn parse(text: &str) -> BTreeMap<String, Vec<String>> {
-    let mut commands = BTreeMap::new();
-    let mut current: Option<(String, Vec<String>)> = None;
-    let mut in_command = false;
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            if let Some((name, argv)) = current.take()
-                && !argv.is_empty()
-            {
-                commands.insert(name, argv);
-            }
-            in_command = line == "[[command]]";
-            continue;
-        }
-        if !in_command {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        match key.trim() {
-            "name" => {
-                if let Some((name, argv)) = current.take()
-                    && !argv.is_empty()
-                {
-                    commands.insert(name, argv);
-                }
-                let name = unquote(value.trim());
-                if valid_name(&name) {
-                    current = Some((name, Vec::new()));
-                }
-            }
-            "argv" => {
-                if let Some((_, argv)) = current.as_mut() {
-                    *argv = parse_string_list(value.trim());
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some((name, argv)) = current.take()
-        && !argv.is_empty()
-    {
-        commands.insert(name, argv);
-    }
-    commands
-}
-
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
-        })
-}
-
-fn unquote(value: &str) -> String {
-    let value = value.trim();
-    if value.len() >= 2
-        && value.starts_with('"')
-        && value.ends_with('"')
-        && !value[1..value.len() - 1].contains('"')
-    {
-        value[1..value.len() - 1].to_owned()
-    } else {
-        String::new()
-    }
-}
-
-fn parse_string_list(value: &str) -> Vec<String> {
-    let value = value.trim();
-    if !value.starts_with('[') || !value.ends_with(']') {
-        return Vec::new();
-    }
-    let inner = &value[1..value.len() - 1];
-    let mut items = Vec::new();
-    for part in inner.split(',') {
-        let item = unquote(part);
-        if item.is_empty() || item.len() > 1024 || item.contains('\0') {
-            return Vec::new();
-        }
-        items.push(item);
-    }
-    items
+    handover_native::parse_custom_commands(text)
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn entries() -> Vec<CustomCommandEntry> {
