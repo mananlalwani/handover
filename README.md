@@ -144,6 +144,14 @@ Replace `VERSION` with the release version. The checksum catches file changes;
 the attestation command verifies that GitHub recorded the archive as an output
 of this repository's workflow.
 
+Before tagging a release, manually run the `Release` workflow on the candidate
+commit. It builds production-signed assets, validates Linux upgrades, and verifies
+checksums and provenance without creating a tag or publishing a release. The
+verified files are saved as a release-candidate workflow artifact. Release notes
+combine `docs/releases/VERSION.md` with every commit since the preceding version
+tag, including direct commits and merged branch history. A later `vX.Y.Z` tag
+builds and publishes the release through the same verification steps.
+
 ### Android and pairing
 
 Install the signed Android APK from [Releases](https://github.com/mananlalwani/handover/releases),

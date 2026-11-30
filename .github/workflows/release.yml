@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -33,13 +34,19 @@ jobs:
             -o "$RUNNER_TEMP/handover-0.4.0.tar.gz"
           printf '%s  %s\n' d0417e43b3d106e21595879cc399486fb0c97acfaf95f7691bbb82fcfb99aa50 \
             "$RUNNER_TEMP/handover-0.4.0.tar.gz" | sha256sum --check -
+          curl --fail --location --silent --show-error --retry 2 \
+            https://github.com/mananlalwani/handover/releases/download/v0.4.4/handover-0.4.4-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/handover-0.4.4.tar.gz"
+          printf '%s  %s\n' aca9ba5c20135a54872d00271ddd31b1a0af756a7451b10de75ff85de00f3bb5 \
+            "$RUNNER_TEMP/handover-0.4.4.tar.gz" | sha256sum --check -
       - name: Validate Linux package installation and upgrades
         run: |
           for archive in dist/*.tar.gz; do
-            python3 scripts/test-install-from-dist.py --archive "$archive" \
-              --previous-archive "$RUNNER_TEMP/handover-0.4.0.tar.gz"
-            sudo python3 scripts/test-package-runtime.py --disposable-environment \
-              --archive "$archive" --previous-archive "$RUNNER_TEMP/handover-0.4.0.tar.gz"
+            for previous in "$RUNNER_TEMP/handover-0.4.0.tar.gz" "$RUNNER_TEMP/handover-0.4.4.tar.gz"; do
+              python3 scripts/test-install-from-dist.py --archive "$archive" --previous-archive "$previous"
+              sudo python3 scripts/test-package-runtime.py --disposable-environment \
+                --archive "$archive" --previous-archive "$previous"
+            done
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -64,7 +71,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Check Android release version
         working-directory: ${{ github.workspace }}
-        run: python3 scripts/check-android-release.py "$GITHUB_REF_NAME"
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [ "$EVENT" = workflow_dispatch ]; then
+            tag="v$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
+          fi
+          python3 scripts/check-android-release.py "$tag"
       - name: Restore release signing key
         env:
           HANDOVER_ANDROID_KEYSTORE_B64: ${{ secrets.HANDOVER_ANDROID_KEYSTORE_B64 }}
@@ -108,12 +122,20 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
+      - name: Generate complete release notes
+        id: metadata
+        run: |
+          version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python3 scripts/release-notes.py "v$version" --revision "$GITHUB_SHA" --output dist/RELEASE_NOTES.md
       - name: Create release checksums
-        run: (cd dist && sha256sum *.tar.gz *.apk > SHA256SUMS)
+        run: (cd dist && sha256sum *.tar.gz *.apk RELEASE_NOTES.md > SHA256SUMS)
       - name: Attest release assets
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
@@ -122,6 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -eu
           version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
@@ -131,18 +154,30 @@ jobs:
             test -s "dist/$asset"
           done
           (cd dist && sha256sum --check SHA256SUMS)
-          for artifact in dist/*.tar.gz dist/*.apk; do
+          for artifact in dist/*; do
             gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "Signed release candidate verified. No tag or release was published."
+            exit 0
+          fi
           if gh release view "$TAG" --json isDraft --jq '.isDraft' >/tmp/draft 2>/dev/null; then
             test "$(cat /tmp/draft)" = "true"
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --generate-notes
+            gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --notes-file dist/RELEASE_NOTES.md
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name' >/tmp/assets
           for asset in $expected; do
             grep -Fxq "$asset" /tmp/assets
           done
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" --draft=false --notes-file dist/RELEASE_NOTES.md
+      - name: Upload verified release candidate
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-candidate-${{ steps.metadata.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
