@@ -41,59 +41,41 @@ requires Google Messages on the phone and Google's service.
 
 ### Browser setup
 
-Install the optional setup component with `./install.sh --with-google-messages-setup`
-from a release archive, or `make install-user GOOGLE_MESSAGES_SETUP=1` from source.
-It needs Python 3 and an installed Chromium browser. It discovers Chrome,
-Chromium, Brave, Edge, Vivaldi, Opera, and Helium, prefers a supported default
-browser, and lets you choose another executable. No browser is downloaded.
+Install setup with `./install.sh --with-google-messages-setup` from a release,
+or `make install-user GOOGLE_MESSAGES_SETUP=1` from source. It requires Python 3
+and an installed Chromium browser. It detects Chrome, Chromium, Brave, Edge,
+Vivaldi, Opera, and Helium; you can choose another executable.
 
-In Messages, click **Connect Google Messages**, choose a browser, and continue.
-Sign in normally, then choose **Exit** in the browser menu. Handover reopens its
-temporary browser profile briefly to finish authentication, closes that browser,
-and starts native setup. If phone confirmation is needed, confirm the displayed
-symbol on your phone. A saved account with matching registered device and phone
-identities refreshes credentials instead of creating another pairing.
+In Messages, choose Connect Google Messages and a browser. Sign in, then choose
+Exit from the browser menu. Setup briefly reopens its temporary profile to finish
+authentication, closes it, and starts native pairing. Confirm the displayed
+symbol on your phone if asked. Matching saved device and phone identities refresh
+credentials instead of creating another pairing.
 
-Your normal browser profile is not accessed. The temporary profile is removed
-after authentication; required Google authentication is saved in desktop Secret
-Service. Messages pause during setup, while other Handover features keep running.
-Cancellation resumes the helper. A crashed setup's pause expires after fifteen
-minutes. Interrupted registration or pairing is not retried automatically.
-Check your phone's linked devices before repeating a failed attempt.
+Your normal browser profile is untouched. The temporary profile is deleted;
+Google authentication stays in desktop Secret Service. Messaging pauses during
+setup; other Handover features continue. Cancellation resumes the helper, and a
+crashed setup's pause expires after fifteen minutes. Interrupted pairing or
+registration never retries automatically. Check the phone's linked devices before
+repeating an uncertain attempt. Connected means the daemon reports a usable session.
 
-An account is shown connected only after the daemon reports a usable session.
+To disconnect an online account, choose Disconnect, then Disconnect and unpair.
+Credentials remain unless the phone confirms unpairing.
 
-Message windows and fetched history can survive daemon restarts. See
-[message storage and recovery](message-storage.md) for disk limits, the archive
-size setting, privacy, and disabling persistence. Stored history can be incomplete.
-
-To disconnect a confirmed native account, select it while online and click
-**Disconnect**, then confirm **Disconnect and unpair**. Handover asks the phone
-to unpair before removing saved credentials. If unpairing is not confirmed,
-credentials remain. Check the phone's linked devices before retrying an uncertain
-attempt.
-
-For terminal setup, run `handover-google-messages-setup`. It prints setup progress
-and the confirmation symbol. `--browser /path/to/browser` selects an executable;
-`--list-browsers` lists detected choices without changing account state.
+Terminal setup uses `handover-google-messages-setup`. `--browser PATH` chooses an
+executable; `--list-browsers` lists choices without changing account state.
+See [message storage](message-storage.md) for saved-history limits and privacy.
 
 ## Notifications
 
-Android notification access, media control, call control, and background access
-are optional permissions. Enable only the capabilities in use.
+Enable Android permissions only for the capabilities you use. In Notifications,
+search by app or package and tap a row to allow or block forwarding. Allow all
+and Block all apply to the whole list; new apps are allowed by default. If an
+app is missing, let it post a notification and reopen the page.
 
-In the Android app, open **Notifications** to choose which apps can forward
-notifications to your laptop. Search by app name or package name. Each row
-shows the app icon, name, and package name. Tap the row to allow or block that
-app. **Allow all** and
-**Block all** apply to every app in the list. New apps are allowed by default.
-If an app is missing, let it post a notification and reopen the page.
-
-Blocking an app stops forwarding its notifications and removes its current
-entries from the laptop. It does not dismiss them on the phone. Allowing it again
-forwards its active notifications. Preferences are saved on the phone and apply
-after reconnects. Google Messages received directly by the Linux helper uses the
-conversation's desktop mute setting instead.
+Blocking removes laptop entries without dismissing phone notifications. Allowing
+restores active entries. Preferences survive reconnects on the phone. Direct
+Google Messages alerts use desktop conversation mute settings instead.
 
 ## Clipboard
 
@@ -132,26 +114,19 @@ a delivery confirmation.
 
 ### Browse phone files
 
-To browse phone files entirely from Linux, select Share all phone storage in the
-Android app's Files & commands page and allow all-files access once. This mode
-requires Android 11 or newer. Linux's Files > On phone view then lists Internal
-storage and mounted removable volumes, including Downloads, photos, and
-documents. Download files or whole folders, or select several entries together.
-Matching builds keep original names and bytes for files up to 8 GiB, with a
-10,000-entry folder limit. Saved files appear in Downloads/Handover. Progress,
-Cancel, and explicit Resume are available in Files. Paused downloads survive a
-daemon restart. Older phone builds retain the 100 MiB single-file limit.
+In Android's Files & commands, choose Share all phone storage and grant all-files
+access, requiring Android 11 or newer. Linux's Files > On phone lists Internal
+storage and removable volumes. Share one folder offers narrower access on older
+Android versions too. Stop sharing disables either mode. Private app data and
+protected system files remain inaccessible under [Android's access rules](https://developer.android.com/training/data-storage/manage-all-files).
 
-Android protects other apps' private data and system files even with this
-permission. See [Android's all-files access rules](https://developer.android.com/training/data-storage/manage-all-files).
-Share one folder instead offers narrower access. Stop sharing disables remote
-file access in either mode. Both apps need requested-download support.
+Use [Phone folders](control-center.md#phone-folders) for downloads, limits, Cancel,
+and Resume. Paused downloads survive daemon restarts. Both apps need
+requested-download support.
 
 ### Share a desktop folder
 
-The reverse direction is off by default. Linux desktop file names are not
-listed to a paired phone until the user opts in. Choose a dedicated directory
-for that pairing:
+Desktop browsing is off by default. Opt in per paired phone with a dedicated root:
 
 ```sh
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse"
@@ -165,16 +140,10 @@ direction off.
 
 ## Media, calls, and desktop controls
 
-The Android app also provides presentation controls, a pointer pad, and Linux
-volume controls. These commands report acceptance of the request; they do not
-claim that the presentation or volume changed.
-
-On Linux, Media and Calls can adjust the phone's reported media, ringtone, alarm,
-and call volume where Android permits it. Calls also offers explicit Bluetooth
-phone, microphone, and speaker selection for PipeWire call audio. Arm the route
-with Use laptop for calls; the microphone stays off until the selected phone
-reports an active call. Stop using laptop disarms it. See the
-[control center guide](control-center.md#calls) for requirements and limitations.
+Android provides presentation, pointer, and Linux volume controls. Linux's Media
+and Calls adjust supported phone volume streams. [Calls](control-center.md#calls)
+also routes Bluetooth call audio through explicitly selected laptop devices;
+the microphone stays off until the phone reports an active call.
 
 ## Privacy and security
 
@@ -218,10 +187,8 @@ Restart the daemon when its client socket or backend connection is stuck:
 systemctl --user restart handoverd
 ```
 
-The daemon rebuilds backend state. A native peer reconnects without a new
-pairing ceremony while its trust record remains and the saved endpoint is
-reachable. If pairing was revoked or the Android app was reinstalled, pair
-again.
+Trusted peers reconnect through saved endpoints. Pair again after revocation
+or reinstalling the Android app.
 
 ## Remove Handover
 
@@ -231,17 +198,12 @@ Remove the installed user service and binaries with:
 make uninstall-user
 ```
 
-Uninstalling leaves local state on disk. The following command deletes all
-Handover state at this location, including pairing records, clipboard history,
-cached messages, messaging sessions, and the older private receive cache. Files
-saved in Downloads/Handover remain there. Back up anything you
-want to keep first:
+Uninstalling preserves state. Back it up before deleting pairing records,
+clipboard history, cached messages, sessions, and the older private receive cache:
 
 ```sh
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/handover"
 ```
 
-The Android app keeps its own identity in app storage and Keystore. Uninstall
-the Android package separately if you want that side gone too.
-
-See [known limitations](KNOWN_LIMITATIONS.md) for current gaps.
+Files in Downloads/Handover remain. Uninstall Android separately to remove its
+app storage and Keystore identity.
