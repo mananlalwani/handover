@@ -198,11 +198,7 @@ class HandoverForegroundService : Service() {
                 return
             }
             val intent = Intent(context, HandoverForegroundService::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         const val ACTION_PAIR = "org.handover.android.PAIR"

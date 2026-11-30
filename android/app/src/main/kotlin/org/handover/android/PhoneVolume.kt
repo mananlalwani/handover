@@ -80,7 +80,7 @@ internal fun NativeTransport.handlePhoneVolumeSet(message: JSONObject) {
             val stream = PHONE_VOLUME_STREAMS.first { it.kind == request.kind }.stream
             val min = if (Build.VERSION.SDK_INT >= 28) manager.getStreamMinVolume(stream) else 0
             val max = manager.getStreamMaxVolume(stream)
-            if (request.level !in min..max || (Build.VERSION.SDK_INT >= 21 && manager.isVolumeFixed)) {
+            if (request.level !in min..max || manager.isVolumeFixed) {
                 failure = "invalid_value"
             } else {
                 manager.setStreamVolume(stream, request.level, 0)
