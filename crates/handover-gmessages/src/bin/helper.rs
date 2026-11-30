@@ -1,17 +1,7 @@
-//! `handover-gmessages-helper`: the separate helper process the daemon
-//! supervises.
+//! Loopback helper for IPC tests, built only with `loopback-test`.
 //!
-//! License boundary: this binary is MIT and contains no Google companion
-//! protocol code, no AGPL source, and no protobuf definitions. It speaks
-//! the coarse JSON contract on stdin/stdout and delegates relay work to a
-//! [`Relay`] implementation. The only bundled relay is [`LoopbackRelay`],
-//! an in-memory stand-in built only with the `loopback-test` feature. The
-//! production adapter lives in the sibling `handover-gmessages` repository
-//! (see `docs/gmessages-helper.md`).
-//!
-//! The helper owns credential bundles (0600 files via [`secrets`]), pairing
-//! ceremony state, relay RPCs, polling/recovery, and media transfer. It
-//! never logs bundles, tokens, keys, message bodies, or media bytes.
+//! Simulates accounts, pairing, messages, and delivery events through helper IPC.
+//! The production helper lives in `handover-google-messages`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, Write};
@@ -66,7 +56,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         }
     };
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return Err("invalid base64 length".into());
     }
     let mut output = Vec::with_capacity(clean.len() / 4 * 3);
@@ -92,90 +82,6 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         }
     }
     Ok(output)
-}
-
-/// A relay backend behind the helper boundary. Production relays implement
-/// this trait against the upstream bridge process; the loopback fakes it
-/// in memory. Returning `false` from a command means "not accepted"; the
-/// helper reports that without inventing delivery state.
-trait Relay {
-    fn login(&mut self, account: &str, bundle: &[u8]) -> Vec<HelperEvent>;
-    fn logout(&mut self, account: &str) -> Vec<HelperEvent>;
-    fn sync(&mut self, account: &str) -> Vec<HelperEvent>;
-    fn fetch_message(
-        &mut self,
-        account: &str,
-        conversation: &str,
-        message: &str,
-    ) -> Option<WireMessage>;
-    fn fetch_history(
-        &mut self,
-        account: &str,
-        conversation: &str,
-        limit: u32,
-        cursor: Option<&str>,
-    ) -> Vec<HelperEvent>;
-    fn send_text(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        conversation: &str,
-        text: &str,
-        reply_to: Option<&str>,
-    ) -> Vec<HelperEvent>;
-    fn send_media(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        conversation: &str,
-        path: &str,
-        caption: Option<&str>,
-    ) -> Vec<HelperEvent> {
-        self.send_media_batch(
-            request_id,
-            account,
-            conversation,
-            &[path.to_owned()],
-            caption,
-        )
-    }
-    fn send_media_batch(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        conversation: &str,
-        paths: &[String],
-        caption: Option<&str>,
-    ) -> Vec<HelperEvent>;
-    fn react(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        conversation: &str,
-        message: &str,
-        emoji: &str,
-        add: bool,
-    ) -> Vec<HelperEvent>;
-    fn mark_read(
-        &mut self,
-        account: &str,
-        conversation: &str,
-        message: Option<&str>,
-    ) -> Vec<HelperEvent>;
-    fn typing(&mut self, account: &str, conversation: &str) -> Vec<HelperEvent>;
-    fn delete_message(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        conversation: &str,
-        message: &str,
-    ) -> Vec<HelperEvent>;
-    fn open_conversation(
-        &mut self,
-        request_id: &str,
-        account: &str,
-        addresses: &[String],
-    ) -> Vec<HelperEvent>;
 }
 
 struct StoredConversation {
@@ -213,18 +119,16 @@ impl LoopbackRelay {
             _media_staging: None,
         };
         // One real staged file so inbound attachment paths validate.
-        if let Ok(root) = default_staging_directory() {
-            if std::fs::create_dir_all(&root).is_ok() {
-                if let Ok(staging) = tempfile::Builder::new()
-                    .prefix("loopback-")
-                    .tempdir_in(root)
-                {
-                    let path = staging.path().join("sample.bin");
-                    if std::fs::write(&path, b"loopback sample attachment").is_ok() {
-                        relay.media_sample = Some(path);
-                        relay._media_staging = Some(staging);
-                    }
-                }
+        if let Ok(root) = default_staging_directory()
+            && std::fs::create_dir_all(&root).is_ok()
+            && let Ok(staging) = tempfile::Builder::new()
+                .prefix("loopback-")
+                .tempdir_in(root)
+        {
+            let path = staging.path().join("sample.bin");
+            if std::fs::write(&path, b"loopback sample attachment").is_ok() {
+                relay.media_sample = Some(path);
+                relay._media_staging = Some(staging);
             }
         }
         relay
@@ -472,7 +376,24 @@ fn text_message(local_id: &str, sender: &str, sent_at: i64, text: &str) -> WireM
     }
 }
 
-impl Relay for LoopbackRelay {
+impl LoopbackRelay {
+    fn send_media(
+        &mut self,
+        request_id: &str,
+        account: &str,
+        conversation: &str,
+        path: &str,
+        caption: Option<&str>,
+    ) -> Vec<HelperEvent> {
+        self.send_media_batch(
+            request_id,
+            account,
+            conversation,
+            &[path.to_owned()],
+            caption,
+        )
+    }
+
     fn login(&mut self, account: &str, bundle: &[u8]) -> Vec<HelperEvent> {
         if bundle.is_empty() {
             return vec![HelperEvent::Error {
@@ -480,13 +401,7 @@ impl Relay for LoopbackRelay {
                 fetch_id: None,
             }];
         }
-        self.accounts
-            .entry(account.into())
-            .or_insert(StoredAccount {
-                label: format!("Loopback {account}"),
-                authenticated: false,
-                conversations: BTreeMap::new(),
-            });
+        self.ensure_account(account);
         vec![
             HelperEvent::Account {
                 account: account.into(),
@@ -1112,13 +1027,13 @@ impl LoopbackHelper {
             }
         };
         // Bundle size is enforced before decode cost grows.
-        if let HelperCommand::Login { bundle_b64, .. } = &command {
-            if bundle_b64.len() > MAX_BUNDLE_BYTES {
-                return vec![encode(&HelperEvent::Error {
-                    message: "credential bundle too large".into(),
-                    fetch_id: None,
-                })];
-            }
+        if let HelperCommand::Login { bundle_b64, .. } = &command
+            && bundle_b64.len() > MAX_BUNDLE_BYTES
+        {
+            return vec![encode(&HelperEvent::Error {
+                message: "credential bundle too large".into(),
+                fetch_id: None,
+            })];
         }
         let events = self.dispatch(command);
         events.iter().map(encode).collect()
