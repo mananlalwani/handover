@@ -680,7 +680,24 @@ where
     if serde_json::to_vec(&response).map_or(true, |encoded| {
         encoded.len() + 1 > handover_ipc::PREFERRED_LINE_BYTES
     }) {
-        write_conversation_chunks(writer, conversations).await?;
+        write_list_chunks(
+            writer,
+            conversations,
+            |items| {
+                Ok(
+                    serde_json::to_vec(&ServerMessage::new(ServerPayload::ConversationsChunk {
+                        conversations: items.to_vec(),
+                        done: false,
+                    }))?
+                    .len(),
+                )
+            },
+            |conversations, done| ServerPayload::ConversationsChunk {
+                conversations,
+                done,
+            },
+        )
+        .await?;
     } else {
         write_json_line(writer, &response).await?;
     }
@@ -3016,6 +3033,59 @@ mod messaging_failure_tests {
             }),
         )));
         Arc::new(RwLock::new(store))
+    }
+
+    #[tokio::test]
+    async fn large_conversation_lists_keep_order_and_terminal_chunk() {
+        let state = seeded_state();
+        let account = MessagingAccountId::new("gmessages:test");
+        let expected = {
+            let mut store = state.write().unwrap();
+            let mut template = store.messaging().snapshot_conversations().remove(0);
+            template.kind = ConversationKind::Group;
+            template.latest_message_id = None;
+            template.participants = (0..16)
+                .map(|index| Participant {
+                    local_id: format!("participant-{index}"),
+                    display_name: Some("x".repeat(128)),
+                    address: None,
+                    is_self: index == 0,
+                })
+                .collect();
+            for index in 0..400 {
+                let mut conversation = template.clone();
+                conversation.id = ConversationId::new(account.clone(), format!("group-{index}"));
+                store.apply(StateEvent::Messaging(CoreEvent::Conversation(
+                    ConversationEvent::Added(conversation),
+                )));
+            }
+            store.messaging().snapshot_conversations()
+        };
+        assert_eq!(expected.len(), 401);
+        let mut bytes = Vec::new();
+        handle_conversations(account, &mut bytes, &state)
+            .await
+            .unwrap();
+        let lines: Vec<_> = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert!(lines.len() > 1);
+        let mut actual = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            assert!(line.len() < handover_ipc::PREFERRED_LINE_BYTES);
+            let response: ServerMessage = serde_json::from_slice(line).unwrap();
+            let ServerPayload::ConversationsChunk {
+                conversations,
+                done,
+            } = response.payload
+            else {
+                panic!("expected conversation chunk");
+            };
+            assert_eq!(done, index + 1 == lines.len());
+            actual.extend(conversations);
+        }
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

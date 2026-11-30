@@ -75,34 +75,11 @@ where
         .await;
     }
 
-    let mut chunk = Vec::new();
-    for contact in contacts {
-        chunk.push(contact);
-        if !fits_collection_line(contacts_line_len(&chunk, Some(false))?, chunk.len()) {
-            let last = chunk.pop().ok_or(IpcError::LineTooLong)?;
-            if chunk.is_empty() {
-                return Err(IpcError::LineTooLong);
-            }
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::ContactsChunk {
-                    contacts: chunk,
-                    done: false,
-                }),
-            )
-            .await?;
-            chunk = vec![last];
-            if !fits_collection_line(contacts_line_len(&chunk, Some(false))?, chunk.len()) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
-    }
-    write_json_line(
+    write_list_chunks(
         writer,
-        &ServerMessage::new(ServerPayload::ContactsChunk {
-            contacts: chunk,
-            done: true,
-        }),
+        contacts,
+        |items| contacts_line_len(items, Some(false)),
+        |contacts, done| ServerPayload::ContactsChunk { contacts, done },
     )
     .await
 }
@@ -200,27 +177,43 @@ where
         return write_json_line(writer, &full).await;
     }
 
+    write_list_chunks(
+        writer,
+        items,
+        |items| Ok(serde_json::to_vec(&ServerMessage::new(chunk_payload(items, false)))?.len()),
+        |items, done| chunk_payload(&items, done),
+    )
+    .await
+}
+
+pub(super) async fn write_list_chunks<T, W, Measure, Payload>(
+    writer: &mut W,
+    items: Vec<T>,
+    line_len: Measure,
+    payload: Payload,
+) -> Result<(), IpcError>
+where
+    W: AsyncWrite + Unpin,
+    Measure: Fn(&[T]) -> Result<usize, IpcError>,
+    Payload: Fn(Vec<T>, bool) -> ServerPayload,
+{
     let mut chunk = Vec::new();
     for item in items {
         chunk.push(item);
-        let candidate = ServerMessage::new(chunk_payload(&chunk, false));
-        if fits_collection_line(serde_json::to_vec(&candidate)?.len(), chunk.len()) {
+        if fits_collection_line(line_len(&chunk)?, chunk.len()) {
             continue;
         }
-
         let last = chunk.pop().ok_or(IpcError::LineTooLong)?;
         if chunk.is_empty() {
             return Err(IpcError::LineTooLong);
         }
-        write_json_line(writer, &ServerMessage::new(chunk_payload(&chunk, false))).await?;
+        write_json_line(writer, &ServerMessage::new(payload(chunk, false))).await?;
         chunk = vec![last];
-        let singleton = ServerMessage::new(chunk_payload(&chunk, false));
-        if !fits_collection_line(serde_json::to_vec(&singleton)?.len(), 1) {
+        if !fits_collection_line(line_len(&chunk)?, 1) {
             return Err(IpcError::LineTooLong);
         }
     }
-
-    write_json_line(writer, &ServerMessage::new(chunk_payload(&chunk, true))).await
+    write_json_line(writer, &ServerMessage::new(payload(chunk, true))).await
 }
 
 pub(crate) fn snapshot(state: &Arc<RwLock<StateStore>>) -> StateSnapshot {

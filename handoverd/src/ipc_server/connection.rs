@@ -122,48 +122,6 @@ where
         .ok()
 }
 
-pub(crate) async fn write_conversation_chunks<W>(
-    writer: &mut W,
-    conversations: Vec<handover_core::Conversation>,
-) -> Result<(), IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    let mut chunk = Vec::new();
-    for conversation in conversations {
-        chunk.push(conversation);
-        let candidate = ServerMessage::new(ServerPayload::ConversationsChunk {
-            conversations: chunk.clone(),
-            done: false,
-        });
-        if serde_json::to_vec(&candidate)
-            .is_ok_and(|encoded| !fits_collection_line(encoded.len(), chunk.len()))
-        {
-            let last = chunk.pop().expect("chunk contains the candidate");
-            if chunk.is_empty() {
-                return Err(IpcError::LineTooLong);
-            }
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::ConversationsChunk {
-                    conversations: chunk,
-                    done: false,
-                }),
-            )
-            .await?;
-            chunk = vec![last];
-        }
-    }
-    write_json_line(
-        writer,
-        &ServerMessage::new(ServerPayload::ConversationsChunk {
-            conversations: chunk,
-            done: true,
-        }),
-    )
-    .await
-}
-
 pub(crate) async fn write_state_response<W>(
     writer: &mut W,
     payload: ServerPayload,
