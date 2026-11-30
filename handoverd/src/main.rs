@@ -19,6 +19,7 @@ mod screensaver;
 mod send_staging;
 mod startup;
 mod state;
+mod storage;
 mod transfer_activity;
 mod volume;
 mod wayland_input;

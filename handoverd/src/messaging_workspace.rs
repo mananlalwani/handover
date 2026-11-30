@@ -7,8 +7,7 @@ use handover_core::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::BTreeMap,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 use thiserror::Error;
@@ -64,32 +63,13 @@ impl Default for Workspace {
 
 impl Workspace {
     pub(crate) fn open_default() -> Result<Arc<Self>, Error> {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-            })
-            .ok_or("state directory unavailable")?;
-        Self::open(&base.join("handover/messaging-workspace.sqlite"))
+        let directory = crate::storage::directory().ok_or("state directory unavailable")?;
+        Self::open(&directory.join("messaging-workspace.sqlite"))
     }
 
     pub(crate) fn open(path: &Path) -> Result<Arc<Self>, Error> {
         let parent = path.parent().ok_or("workspace parent unavailable")?;
-        std::fs::create_dir_all(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        let db = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let db = crate::storage::open_private_database(path, parent)?;
         db.pragma_update(None, "journal_mode", "DELETE")?;
         let page_size: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
         let page_count: i64 = db.pragma_query_value(None, "page_count", |row| row.get(0))?;

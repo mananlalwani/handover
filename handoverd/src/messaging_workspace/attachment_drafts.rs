@@ -3,6 +3,8 @@ use handover_core::{Attachment, MessageAttachmentDraft};
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
 };
 
 const FILE_LIMIT: u64 = 50 * 1024 * 1024;
@@ -510,6 +512,7 @@ fn validate_saved(root: &Path, draft: &MessageAttachmentDraft) -> Result<(), Err
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     fn id() -> ConversationId {
         ConversationId::new(handover_core::MessagingAccountId::new("fixture"), "thread")
     }
