@@ -839,32 +839,10 @@ where
                 .as_str()
                 .strip_prefix("native:")
                 .unwrap_or_default();
-            match native_backend().map(|native| native.send_notification(peer_id, app, title, body))
-            {
-                Some(Ok(())) => ServerPayload::NativeAccepted,
-                Some(Err(error)) => ServerPayload::Error {
-                    code: match error {
-                        handover_native::NativeCommandError::RemoteDesktopUnavailable
-                        | handover_native::NativeCommandError::Unsupported
-                        | handover_native::NativeCommandError::InvalidResource => {
-                            ErrorCode::BackendRejected
-                        }
-                        handover_native::NativeCommandError::Offline => {
-                            ErrorCode::DeviceDisconnected
-                        }
-                        handover_native::NativeCommandError::QueueFull => {
-                            ErrorCode::BackendRejected
-                        }
-                    },
-                    message: "notification was not accepted".into(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "native backend unavailable".into(),
-                    conversation_id: None,
-                },
-            }
+            native_send_response(
+                native_backend().map(|native| native.send_notification(peer_id, app, title, body)),
+                "notification",
+            )
         }
         Method::ClipboardSend {
             device_id,
@@ -876,31 +854,10 @@ where
                 .as_str()
                 .strip_prefix("native:")
                 .unwrap_or_default();
-            match native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)) {
-                Some(Ok(())) => ServerPayload::NativeAccepted,
-                Some(Err(error)) => ServerPayload::Error {
-                    code: match error {
-                        handover_native::NativeCommandError::RemoteDesktopUnavailable
-                        | handover_native::NativeCommandError::Unsupported
-                        | handover_native::NativeCommandError::InvalidResource => {
-                            ErrorCode::BackendRejected
-                        }
-                        handover_native::NativeCommandError::Offline => {
-                            ErrorCode::DeviceDisconnected
-                        }
-                        handover_native::NativeCommandError::QueueFull => {
-                            ErrorCode::BackendRejected
-                        }
-                    },
-                    message: "clipboard was not accepted".into(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "native backend unavailable".into(),
-                    conversation_id: None,
-                },
-            }
+            native_send_response(
+                native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)),
+                "clipboard",
+            )
         }
         Method::ClipboardMirror { enable } => match crate::mirror() {
             Some(mirror) => {
@@ -1335,22 +1292,9 @@ where
         read_states,
     } = response
     {
-        let full = ServerMessage::new(ServerPayload::Subscribed {
-            devices: devices.clone(),
-            notifications: notifications.clone(),
-            media_sessions: media_sessions.clone(),
-            calls: calls.clone(),
-            messaging_accounts: messaging_accounts.clone(),
-            conversations: conversations.clone(),
-            typing_states: typing_states.clone(),
-            read_states: read_states.clone(),
-        });
-        if serde_json::to_vec(&full).map_or(true, |encoded| {
-            encoded.len() + 1 > handover_ipc::PREFERRED_LINE_BYTES
-        }) {
-            write_state_chunks(
-                writer,
-                SnapshotChunkKind::Subscribed,
+        write_state_response(
+            writer,
+            ServerPayload::Subscribed {
                 devices,
                 notifications,
                 media_sessions,
@@ -1359,11 +1303,9 @@ where
                 conversations,
                 typing_states,
                 read_states,
-            )
-            .await?;
-        } else {
-            write_json_line(writer, &full).await?;
-        }
+            },
+        )
+        .await?;
         if flags.audio {
             write_json_line(
                 writer,

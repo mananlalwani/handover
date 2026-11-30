@@ -4,6 +4,21 @@ pub(crate) fn native_command_response(
     result: Option<Result<(), handover_native::NativeCommandError>>,
     operation: &str,
 ) -> ServerPayload {
+    native_response(result, operation, ErrorCode::MalformedRequest)
+}
+
+pub(crate) fn native_send_response(
+    result: Option<Result<(), handover_native::NativeCommandError>>,
+    operation: &str,
+) -> ServerPayload {
+    native_response(result, operation, ErrorCode::BackendRejected)
+}
+
+fn native_response(
+    result: Option<Result<(), handover_native::NativeCommandError>>,
+    operation: &str,
+    invalid_resource: ErrorCode,
+) -> ServerPayload {
     match result {
         Some(Ok(())) => ServerPayload::NativeAccepted,
         Some(Err(error)) => ServerPayload::Error {
@@ -12,7 +27,7 @@ pub(crate) fn native_command_response(
                 handover_native::NativeCommandError::QueueFull => ErrorCode::BackendRejected,
                 handover_native::NativeCommandError::RemoteDesktopUnavailable
                 | handover_native::NativeCommandError::Unsupported => ErrorCode::BackendRejected,
-                handover_native::NativeCommandError::InvalidResource => ErrorCode::MalformedRequest,
+                handover_native::NativeCommandError::InvalidResource => invalid_resource,
             },
             message: format!("{operation} was not accepted"),
             conversation_id: None,
@@ -25,9 +40,110 @@ pub(crate) fn native_command_response(
     }
 }
 
+pub(crate) fn native_execution_response(
+    result: Option<Result<ServerPayload, handover_native::NativeCommandError>>,
+    operation: &str,
+) -> ServerPayload {
+    use handover_native::NativeCommandError;
+    match result {
+        Some(Ok(payload)) => payload,
+        Some(Err(error)) => {
+            let (code, message) = match error {
+                NativeCommandError::Offline => (
+                    ErrorCode::DeviceDisconnected,
+                    "native device is disconnected".to_owned(),
+                ),
+                NativeCommandError::QueueFull => (
+                    ErrorCode::BackendRejected,
+                    format!("native backend could not accept the {operation}"),
+                ),
+                NativeCommandError::RemoteDesktopUnavailable
+                | NativeCommandError::Unsupported
+                | NativeCommandError::InvalidResource => (
+                    ErrorCode::BackendRejected,
+                    format!("native backend rejected the {operation}"),
+                ),
+            };
+            ServerPayload::Error {
+                code,
+                message,
+                conversation_id: None,
+            }
+        }
+        None => ServerPayload::Error {
+            code: ErrorCode::BackendUnavailable,
+            message: "native backend unavailable".into(),
+            conversation_id: None,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_command_families_preserve_their_error_contracts() {
+        use handover_native::NativeCommandError;
+        for (error, code) in [
+            (NativeCommandError::Offline, ErrorCode::DeviceDisconnected),
+            (NativeCommandError::QueueFull, ErrorCode::BackendRejected),
+            (
+                NativeCommandError::RemoteDesktopUnavailable,
+                ErrorCode::BackendRejected,
+            ),
+            (NativeCommandError::Unsupported, ErrorCode::BackendRejected),
+            (
+                NativeCommandError::InvalidResource,
+                ErrorCode::MalformedRequest,
+            ),
+        ] {
+            assert_eq!(
+                native_command_response(Some(Err(error)), "operation"),
+                ServerPayload::Error {
+                    code,
+                    message: "operation was not accepted".into(),
+                    conversation_id: None,
+                }
+            );
+        }
+        assert_eq!(
+            native_send_response(Some(Err(NativeCommandError::InvalidResource)), "clipboard"),
+            ServerPayload::Error {
+                code: ErrorCode::BackendRejected,
+                message: "clipboard was not accepted".into(),
+                conversation_id: None,
+            }
+        );
+        for operation in ["command", "share"] {
+            for (error, code, message) in [
+                (
+                    NativeCommandError::Offline,
+                    ErrorCode::DeviceDisconnected,
+                    "native device is disconnected".to_owned(),
+                ),
+                (
+                    NativeCommandError::QueueFull,
+                    ErrorCode::BackendRejected,
+                    format!("native backend could not accept the {operation}"),
+                ),
+                (
+                    NativeCommandError::InvalidResource,
+                    ErrorCode::BackendRejected,
+                    format!("native backend rejected the {operation}"),
+                ),
+            ] {
+                assert_eq!(
+                    native_execution_response(Some(Err(error)), operation),
+                    ServerPayload::Error {
+                        code,
+                        message,
+                        conversation_id: None
+                    }
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn audio_subscription_is_opt_in_and_starts_with_current_state() {

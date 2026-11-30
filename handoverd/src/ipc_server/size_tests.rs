@@ -119,38 +119,48 @@ async fn ordinary_snapshot_batches_keep_the_existing_one_mib_target() {
         typing_states: vec![],
         read_states: vec![],
     };
-    let size = serde_json::to_vec(&ServerMessage::new(payload.clone()))
-        .unwrap()
-        .len();
-    assert!(size > handover_ipc::PREFERRED_LINE_BYTES && size < handover_ipc::MAX_LINE_BYTES);
-    let (mut writer, mut reader) = tokio::io::duplex(2 * handover_ipc::MAX_LINE_BYTES);
-    write_snapshot_response(&mut writer, payload).await.unwrap();
-    drop(writer);
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes).await.unwrap();
-    let lines: Vec<_> = bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    assert!(
-        lines.len() > 1,
-        "the higher individual-record bound must not enlarge ordinary batches"
-    );
-    let mut actual = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        assert!(line.len() < handover_ipc::PREFERRED_LINE_BYTES);
-        let ServerPayload::SnapshotChunk {
-            notifications,
-            done,
-            ..
-        } = serde_json::from_slice::<ServerMessage>(line)
+    for kind in ["snapshot", "subscribed"] {
+        let mut wire = serde_json::to_value(&payload).unwrap();
+        wire["type"] = kind.into();
+        let payload: ServerPayload = serde_json::from_value(wire).unwrap();
+        let size = serde_json::to_vec(&ServerMessage::new(payload.clone()))
             .unwrap()
-            .payload
-        else {
-            panic!("expected snapshot chunk")
-        };
-        assert_eq!(done, index + 1 == lines.len());
-        actual.extend(notifications);
+            .len();
+        assert!(size > handover_ipc::PREFERRED_LINE_BYTES && size < handover_ipc::MAX_LINE_BYTES);
+        let (mut writer, mut reader) = tokio::io::duplex(2 * handover_ipc::MAX_LINE_BYTES);
+        write_state_response(&mut writer, payload).await.unwrap();
+        drop(writer);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        let lines: Vec<_> = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert!(
+            lines.len() > 1,
+            "the higher individual-record bound must not enlarge ordinary batches"
+        );
+        let mut actual = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            assert!(line.len() < handover_ipc::PREFERRED_LINE_BYTES);
+            let response = serde_json::from_slice::<ServerMessage>(line).unwrap();
+            let (chunk_kind, notifications, done) = match response.payload {
+                ServerPayload::SnapshotChunk {
+                    notifications,
+                    done,
+                    ..
+                } => ("snapshot", notifications, done),
+                ServerPayload::SubscribedChunk {
+                    notifications,
+                    done,
+                    ..
+                } => ("subscribed", notifications, done),
+                other => panic!("expected state chunk, got {other:?}"),
+            };
+            assert_eq!(chunk_kind, kind);
+            assert_eq!(done, index + 1 == lines.len());
+            actual.extend(notifications);
+        }
+        assert_eq!(actual, notifications);
     }
-    assert_eq!(actual, notifications);
 }
