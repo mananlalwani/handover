@@ -16,6 +16,8 @@ import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -184,16 +186,9 @@ private fun NativeTransport.receiveRegularFile(input: BufferedInputStream, trans
     val deadline = inboundTransferDeadline()
     try {
         FileOutputStream(temporary).use { outputStream ->
-            val buffer = ByteArray(STREAM_BUFFER_BYTES)
-            var remaining = size
-            while (remaining > 0) {
+            copyTransferBytes(input, outputStream, size, "interrupted file transfer") {
                 checkInboundTransferDeadline(deadline)
                 configureInboundReadTimeout(deadline)
-                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (count < 0) throw EOFException("interrupted file transfer")
-                if (count == 0) continue
-                outputStream.write(buffer, 0, count)
-                remaining -= count
             }
             outputStream.fd.sync()
         }
@@ -213,6 +208,25 @@ private fun NativeTransport.receiveRegularFile(input: BufferedInputStream, trans
         sendTransferFailureAndClose(transferId, inboundFailureReason(error, deadline))
     } finally {
         restoreInboundReadTimeout()
+    }
+}
+
+internal fun copyTransferBytes(
+    input: InputStream,
+    output: OutputStream,
+    size: Long,
+    interruptedMessage: String,
+    beforeRead: () -> Unit,
+) {
+    val buffer = ByteArray(STREAM_BUFFER_BYTES)
+    var remaining = size
+    while (remaining > 0) {
+        beforeRead()
+        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+        if (count < 0) throw EOFException(interruptedMessage)
+        if (count == 0) continue
+        output.write(buffer, 0, count)
+        remaining -= count
     }
 }
 
@@ -273,16 +287,9 @@ private fun NativeTransport.receiveClipboardFileWithinQuota(
     val deadline = inboundTransferDeadline()
     try {
         context.contentResolver.openOutputStream(uri)?.use { output ->
-            val buffer = ByteArray(STREAM_BUFFER_BYTES)
-            var remaining = size
-            while (remaining > 0) {
+            copyTransferBytes(input, output, size, "interrupted clipboard transfer") {
                 checkInboundTransferDeadline(deadline)
                 configureInboundReadTimeout(deadline)
-                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (count < 0) throw EOFException("interrupted clipboard transfer")
-                if (count == 0) continue
-                output.write(buffer, 0, count)
-                remaining -= count
             }
             output.flush()
         } ?: throw java.io.IOException("clipboard output unavailable")
@@ -322,17 +329,9 @@ private fun NativeTransport.receivePublicDownload(
     val deadline = inboundTransferDeadline()
     try {
         resolver.openOutputStream(destination, "w")!!.use { output ->
-            val buffer = ByteArray(STREAM_BUFFER_BYTES)
-            var remaining = size
-            while (remaining > 0) {
+            copyTransferBytes(input, output, size, "interrupted file transfer") {
                 checkInboundTransferDeadline(deadline)
                 configureInboundReadTimeout(deadline)
-                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (count < 0) throw EOFException("interrupted file transfer")
-                if (count > 0) {
-                    output.write(buffer, 0, count)
-                    remaining -= count
-                }
             }
         }
         resolver.update(destination, ContentValues().apply {
