@@ -1,3 +1,4 @@
+// Modified by Handover: Dalek 3 RNG compatibility.
 // Copyright 2023 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::RcRng;
+use crate::{RcRng, RngCompat};
 use core::marker::PhantomData;
 use crypto_provider::elliptic_curve::{EcdhProvider, EphemeralSecret, PublicKey};
 use crypto_provider::x25519::X25519;
@@ -46,7 +47,7 @@ impl<R: CryptoRng + RngCore + SeedableRng + Send> EphemeralSecret<X25519>
 
     fn generate_random(rng: &mut Self::Rng) -> Self {
         Self {
-            secret: x25519_dalek::EphemeralSecret::random_from_rng(&mut rng.0),
+            secret: x25519_dalek::EphemeralSecret::random_from_rng(&mut RngCompat(&mut rng.0)),
             marker: Default::default(),
         }
     }
@@ -74,9 +75,11 @@ impl<R: CryptoRng + RngCore + SeedableRng + Send>
         _public_key: &X25519PublicKey,
     ) -> Result<Self, Self::Error> {
         Ok(Self {
-            secret: x25519_dalek::EphemeralSecret::random_from_rng(crate::testing::MockCryptoRng {
-                values: private_bytes.iter(),
-            }),
+            secret: x25519_dalek::EphemeralSecret::random_from_rng(&mut RngCompat(
+                &mut crate::testing::MockCryptoRng {
+                    values: private_bytes.iter(),
+                },
+            )),
             marker: Default::default(),
         })
     }

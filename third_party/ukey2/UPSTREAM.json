@@ -322,7 +322,7 @@
       "path": "crypto/crypto_provider_rustcrypto/src/ed25519.rs",
       "upstream_path": "nearby/crypto/crypto_provider_rustcrypto/src/ed25519.rs",
       "upstream_sha256": "a218f29e6d439691ea0ee5142f55db3aee65315e6e4170258b1dfa7f86056014",
-      "included_sha256": "c4f0a803d45e27b6831c0b6cd4ec9f87886690b73d96ffb681e4a6179966cf6b",
+      "included_sha256": "68b97738930efac8cf72666ecfb87c59b60438cd976ed146527959aa021bba0d",
       "modified": true
     },
     {
@@ -371,14 +371,14 @@
       "path": "crypto/crypto_provider_rustcrypto/src/x25519.rs",
       "upstream_path": "nearby/crypto/crypto_provider_rustcrypto/src/x25519.rs",
       "upstream_sha256": "9a9e77f25cd00bade6c730b368096a6df0d0b3d1bebb4333bb765b92d8d3c2e7",
-      "included_sha256": "9a9e77f25cd00bade6c730b368096a6df0d0b3d1bebb4333bb765b92d8d3c2e7",
-      "modified": false
+      "included_sha256": "e5412d635dbcd6b55734d1cd988e5ed6ca2e633eb941fd2985a4b0e2f331b50d",
+      "modified": true
     },
     {
       "path": "Cargo.toml",
       "upstream_path": "nearby/Cargo.toml",
       "upstream_sha256": "831d1f2c5a08e5849ec64b86fe17b5df1578ae76d0386894617f19c0655f15f0",
-      "included_sha256": "b33dd49e9fb768147bd1c51fc70d328a7327034ced16be774d5dec7fb3089b33",
+      "included_sha256": "1ec2d41717b52251f844a0539f47ec65e36d4caf3ec0223eef02d56ad38ad136",
       "modified": true
     },
     {

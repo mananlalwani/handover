@@ -1,4 +1,4 @@
-// Modified by Handover: rustfmt formatting only.
+// Modified by Handover: Dalek 3 RNG compatibility and rustfmt formatting.
 // Copyright 2023 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -52,7 +52,9 @@ impl crypto_provider::ed25519::KeyPairImpl for KeyPair {
     #[cfg(feature = "std")]
     fn generate() -> Self {
         let mut csprng = rand::rngs::ThreadRng::default();
-        Self(ed25519_dalek::SigningKey::generate(&mut csprng))
+        Self(ed25519_dalek::SigningKey::generate(&mut crate::RngCompat(
+            &mut csprng,
+        )))
     }
 
     fn public_key(&self) -> Self::PublicKey {

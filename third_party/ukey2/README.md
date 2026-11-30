@@ -31,8 +31,10 @@ modified-file notice.
 
 ## Runtime changes
 
-The RustCrypto provider uses P-256 0.14 and SEC1 0.8. A private adapter delegates
-the new RNG traits to the existing provider RNG. The provider interface, SEC1
+The RustCrypto provider uses P-256 0.14, SEC1 0.8, and the Dalek 3 APIs.
+Both lockfiles use curve25519-dalek 5.1.0, which fixes the AVX-512 arithmetic
+bug in RUSTSEC-2026-0620. A private adapter delegates the new RNG traits to
+the existing provider RNG. The provider interface, SEC1
 point encoding, and UKEY2 transcript format are unchanged. Both lockfiles use
 `crypto-bigint` 0.7.10, which includes the timing fixes for RUSTSEC-2026-0387.
 
