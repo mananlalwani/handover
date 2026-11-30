@@ -52,7 +52,7 @@ pub(crate) async fn handle_client(
                                 // older values over it. Events arriving during the snapshot
                                 // remain queued on the new receiver.
                                 *receiver = receiver.resubscribe();
-                                write_snapshot_response(
+                                write_state_response(
                                     &mut writer,
                                     snapshot_payload(&state, flags.media, flags.messages),
                                 )
@@ -164,14 +164,25 @@ where
     .await
 }
 
-pub(crate) async fn write_snapshot_response<W>(
+pub(crate) async fn write_state_response<W>(
     writer: &mut W,
     payload: ServerPayload,
 ) -> Result<(), IpcError>
 where
     W: AsyncWrite + Unpin,
 {
-    let ServerPayload::Snapshot {
+    let kind = match &payload {
+        ServerPayload::Snapshot { .. } => SnapshotChunkKind::Snapshot,
+        ServerPayload::Subscribed { .. } => SnapshotChunkKind::Subscribed,
+        _ => return Err(IpcError::UnexpectedResponse("not a state snapshot".into())),
+    };
+    let full = ServerMessage::new(payload);
+    if serde_json::to_vec(&full)
+        .is_ok_and(|encoded| encoded.len() < handover_ipc::PREFERRED_LINE_BYTES)
+    {
+        return write_json_line(writer, &full).await;
+    }
+    let (ServerPayload::Snapshot {
         devices,
         notifications,
         media_sessions,
@@ -180,65 +191,23 @@ where
         conversations,
         typing_states,
         read_states,
-    } = payload
-    else {
-        return Err(IpcError::UnexpectedResponse("not a snapshot".into()));
-    };
-    let full = ServerMessage::new(ServerPayload::Snapshot {
-        devices: devices.clone(),
-        notifications: notifications.clone(),
-        media_sessions: media_sessions.clone(),
-        calls: calls.clone(),
-        messaging_accounts: messaging_accounts.clone(),
-        conversations: conversations.clone(),
-        typing_states: typing_states.clone(),
-        read_states: read_states.clone(),
-    });
-    if serde_json::to_vec(&full).map_or(true, |encoded| {
-        encoded.len() + 1 > handover_ipc::PREFERRED_LINE_BYTES
-    }) {
-        write_snapshot_chunks(
-            writer,
-            devices,
-            notifications,
-            media_sessions,
-            calls,
-            messaging_accounts,
-            conversations,
-            typing_states,
-            read_states,
-        )
-        .await
-    } else {
-        write_json_line(writer, &full).await
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-#[derive(Clone, Copy)]
-pub(crate) enum SnapshotChunkKind {
-    Snapshot,
-    Subscribed,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn write_snapshot_chunks<W>(
-    writer: &mut W,
-    devices: Vec<handover_core::Device>,
-    notifications: Vec<handover_core::Notification>,
-    media_sessions: Vec<handover_core::MediaSession>,
-    calls: Vec<handover_core::CallState>,
-    messaging_accounts: Vec<handover_core::MessagingAccount>,
-    conversations: Vec<handover_core::Conversation>,
-    typing_states: Vec<handover_core::TypingState>,
-    read_states: Vec<handover_core::ReadState>,
-) -> Result<(), IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
+    | ServerPayload::Subscribed {
+        devices,
+        notifications,
+        media_sessions,
+        calls,
+        messaging_accounts,
+        conversations,
+        typing_states,
+        read_states,
+    }) = full.payload
+    else {
+        unreachable!("validated state snapshot");
+    };
     write_state_chunks(
         writer,
-        SnapshotChunkKind::Snapshot,
+        kind,
         devices,
         notifications,
         media_sessions,
@@ -249,6 +218,13 @@ where
         read_states,
     )
     .await
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum SnapshotChunkKind {
+    #[default]
+    Snapshot,
+    Subscribed,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -272,72 +248,33 @@ where
         ..Default::default()
     };
     for item in devices {
-        if !chunk.push_device(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_device(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_device(writer, item).await?;
     }
     for item in notifications {
-        if !chunk.push_notification(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_notification(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_notification(writer, item).await?;
     }
     for item in media_sessions {
-        if !chunk.push_media_session(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_media_session(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_media_session(writer, item).await?;
     }
     for item in calls {
-        if !chunk.push_call(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_call(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_call(writer, item).await?;
     }
     for item in messaging_accounts {
-        if !chunk.push_account(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_account(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_account(writer, item).await?;
     }
     for item in conversations {
-        if !chunk.push_conversation(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_conversation(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_conversation(writer, item).await?;
     }
     for item in typing_states {
-        if !chunk.push_typing(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_typing(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_typing(writer, item).await?;
     }
     for item in read_states {
-        if !chunk.push_read(item.clone()) {
-            flush_snapshot_chunk(writer, &mut chunk).await?;
-            if !chunk.push_read(item) {
-                return Err(IpcError::LineTooLong);
-            }
-        }
+        chunk.push_read(writer, item).await?;
     }
     write_json_line(writer, &chunk.message(true)).await
 }
 
+#[derive(Default)]
 pub(crate) struct SnapshotChunkData {
     kind: SnapshotChunkKind,
     devices: Vec<handover_core::Device>,
@@ -348,22 +285,6 @@ pub(crate) struct SnapshotChunkData {
     conversations: Vec<handover_core::Conversation>,
     typing_states: Vec<handover_core::TypingState>,
     read_states: Vec<handover_core::ReadState>,
-}
-
-impl Default for SnapshotChunkData {
-    fn default() -> Self {
-        Self {
-            kind: SnapshotChunkKind::Snapshot,
-            devices: Vec::new(),
-            notifications: Vec::new(),
-            media_sessions: Vec::new(),
-            calls: Vec::new(),
-            messaging_accounts: Vec::new(),
-            conversations: Vec::new(),
-            typing_states: Vec::new(),
-            read_states: Vec::new(),
-        }
-    }
 }
 
 impl SnapshotChunkData {
@@ -413,14 +334,21 @@ impl SnapshotChunkData {
 
 macro_rules! snapshot_push {
     ($name:ident, $field:ident, $ty:ty) => {
-        fn $name(&mut self, item: $ty) -> bool {
+        async fn $name<W: AsyncWrite + Unpin>(
+            &mut self,
+            writer: &mut W,
+            item: $ty,
+        ) -> Result<(), IpcError> {
             self.$field.push(item);
-            if self.fits() {
-                true
-            } else {
-                self.$field.pop();
-                false
+            if !self.fits() {
+                let last = self.$field.pop().expect("chunk contains the candidate");
+                flush_snapshot_chunk(writer, self).await?;
+                self.$field.push(last);
+                if !self.fits() {
+                    return Err(IpcError::LineTooLong);
+                }
             }
+            Ok(())
         }
     };
 }

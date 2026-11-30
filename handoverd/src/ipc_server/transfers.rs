@@ -149,29 +149,14 @@ where
                 native.share_url(peer_id, url)
             }
         });
-    let payload = match result {
-        Ok(transfer_id) => ServerMessage::new(ServerPayload::ShareAccepted {
+    let response = native_execution_response(
+        Some(result.map(|transfer_id| ServerPayload::ShareAccepted {
             device_id,
             transfer_id: Some(transfer_id),
-        }),
-        Err(handover_native::NativeCommandError::Offline) => ServerMessage::protocol_error(
-            ErrorCode::DeviceDisconnected,
-            "native device is disconnected",
-        ),
-        Err(handover_native::NativeCommandError::QueueFull) => ServerMessage::protocol_error(
-            ErrorCode::BackendRejected,
-            "native backend could not accept the share",
-        ),
-        Err(
-            handover_native::NativeCommandError::RemoteDesktopUnavailable
-            | handover_native::NativeCommandError::Unsupported
-            | handover_native::NativeCommandError::InvalidResource,
-        ) => ServerMessage::protocol_error(
-            ErrorCode::BackendRejected,
-            "native backend rejected the share",
-        ),
-    };
-    write_json_line(writer, &payload).await?;
+        })),
+        "share",
+    );
+    write_json_line(writer, &ServerMessage::new(response)).await?;
     Ok(true)
 }
 

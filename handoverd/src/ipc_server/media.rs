@@ -36,66 +36,19 @@ where
     }
 
     let id = command.id().clone();
-    handle_native_media_command(command, id, writer).await
-}
-
-/// Route a validated media command to the paired native session.
-/// A successful response means the command was accepted for delivery to the
-/// phone, not that Android changed playback. Authoritative state arrives as
-/// a later media update.
-pub(crate) async fn handle_native_media_command<W>(
-    command: MediaCommand,
-    id: handover_core::MediaSessionId,
-    writer: &mut W,
-) -> Result<bool, IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    let Some(native) = native_backend() else {
-        write_json_line(
-            writer,
-            &ServerMessage::protocol_error(
-                ErrorCode::BackendUnavailable,
-                "native backend unavailable",
-            ),
-        )
-        .await?;
-        return Ok(true);
-    };
     let peer_id = id
         .device_id
         .as_str()
         .strip_prefix("native:")
         .unwrap_or_default();
-    match native.execute_media(peer_id, &command) {
-        Ok(()) => {
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::MediaAccepted { id }),
-            )
-            .await?;
-        }
-        Err(error) => {
-            use handover_native::NativeCommandError;
-            let (code, message) = match error {
-                NativeCommandError::Offline => (
-                    ErrorCode::DeviceDisconnected,
-                    "native device is disconnected",
-                ),
-                NativeCommandError::QueueFull => (
-                    ErrorCode::BackendRejected,
-                    "native backend could not accept the command",
-                ),
-                NativeCommandError::RemoteDesktopUnavailable
-                | NativeCommandError::Unsupported
-                | NativeCommandError::InvalidResource => (
-                    ErrorCode::BackendRejected,
-                    "native backend rejected the command",
-                ),
-            };
-            warn!(device_id = %id.device_id, player_id = %id.player_id, "native media command not accepted");
-            write_json_line(writer, &ServerMessage::protocol_error(code, message)).await?;
-        }
+    let result = native_backend().map(|native| native.execute_media(peer_id, &command));
+    if matches!(result, Some(Err(_))) {
+        warn!(device_id = %id.device_id, player_id = %id.player_id, "native media command not accepted");
     }
+    let response = native_execution_response(
+        result.map(|result| result.map(|()| ServerPayload::MediaAccepted { id })),
+        "command",
+    );
+    write_json_line(writer, &ServerMessage::new(response)).await?;
     Ok(true)
 }

@@ -1286,8 +1286,9 @@ mod tests {
             })
             .collect();
         let (mut reader, mut writer) = tokio::io::duplex(4 * 1024 * 1024);
-        write_snapshot_chunks(
+        write_state_chunks(
             &mut writer,
+            SnapshotChunkKind::Snapshot,
             vec![],
             notifications,
             vec![],
