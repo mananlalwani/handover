@@ -114,8 +114,7 @@ fun NativeTransport.sendAutomaticClipboardToLinux(): Boolean {
 }
 
 internal fun NativeTransport.isSensitiveClip(clip: android.content.ClipData): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-        clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+    clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
 
 internal fun NativeTransport.sendClipboardPayload(clip: android.content.ClipData?): Boolean {
     val item = clip?.getItemAt(0) ?: return false

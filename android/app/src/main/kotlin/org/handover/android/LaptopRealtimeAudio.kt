@@ -91,7 +91,7 @@ internal class LaptopRealtimeAudio(
             runCatching { audioModule?.release() }
             audioModule = null
             val manager = appContext.getSystemService(AudioManager::class.java)
-            runCatching { if (Build.VERSION.SDK_INT >= 26) focusRequest?.let(manager::abandonAudioFocusRequest) }
+            runCatching { focusRequest?.let(manager::abandonAudioFocusRequest) }
             focusHeld = false
             runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
             wifiLock = null
@@ -235,31 +235,25 @@ internal class LaptopRealtimeAudio(
                 }
             }.getOrNull()
             val manager = appContext.getSystemService(AudioManager::class.java)
-            if (Build.VERSION.SDK_INT >= 26) {
-                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(MEDIA_ATTRIBUTES)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setWillPauseWhenDucked(true)
-                    .setOnAudioFocusChangeListener { change ->
-                        if (!current() || standby) return@setOnAudioFocusChangeListener
-                        focusHeld = change == AudioManager.AUDIOFOCUS_GAIN
-                        runCatching { peer?.setAudioPlayout(focusHeld && !standby) }
-                        if (focusHeld) maybeReportPlaying() else {
-                            reportedPlaying.set(false)
-                            stateChanged(id, "suspended")
-                        }
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(MEDIA_ATTRIBUTES)
+                .setAcceptsDelayedFocusGain(true)
+                .setWillPauseWhenDucked(true)
+                .setOnAudioFocusChangeListener { change ->
+                    if (!current() || standby) return@setOnAudioFocusChangeListener
+                    focusHeld = change == AudioManager.AUDIOFOCUS_GAIN
+                    runCatching { peer?.setAudioPlayout(focusHeld && !standby) }
+                    if (focusHeld) maybeReportPlaying() else {
+                        reportedPlaying.set(false)
+                        stateChanged(id, "suspended")
                     }
-                    .build()
-                focusRequest = request
-                val result = manager.requestAudioFocus(request)
-                focusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                if (!focusHeld) stateChanged(id, "suspended")
-                return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
-            } else {
-                @Suppress("DEPRECATION")
-                focusHeld = manager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            }
-            return focusHeld
+                }
+                .build()
+            focusRequest = request
+            val result = manager.requestAudioFocus(request)
+            focusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!focusHeld) stateChanged(id, "suspended")
+            return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
         }
 
         fun changeStandby(value: Boolean) {
@@ -271,7 +265,7 @@ internal class LaptopRealtimeAudio(
                 audioTrackStarted.set(false)
                 peer?.setAudioPlayout(false)
                 val manager = appContext.getSystemService(AudioManager::class.java)
-                if (Build.VERSION.SDK_INT >= 26) focusRequest?.let(manager::abandonAudioFocusRequest)
+                focusRequest?.let(manager::abandonAudioFocusRequest)
                 focusHeld = false
                 runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
                 wifiLock = null
@@ -297,7 +291,7 @@ internal class LaptopRealtimeAudio(
         }
 
         fun resumeAfterCall() {
-            if (!current() || standby || focusHeld || Build.VERSION.SDK_INT < 26) return
+            if (!current() || standby || focusHeld) return
             val request = focusRequest ?: return
             val manager = appContext.getSystemService(AudioManager::class.java)
             val result = manager.requestAudioFocus(request)
