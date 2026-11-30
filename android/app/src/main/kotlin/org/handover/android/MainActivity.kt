@@ -64,6 +64,7 @@ class MainActivity : android.app.Activity() {
     private var testCounter = 1
     private var reconnectPromptShown = false
     private val checkingShare = java.util.concurrent.atomic.AtomicBoolean()
+    private var transferFailureToast: android.widget.Toast? = null
     internal var sharedFolderStatus: TextView? = null
     internal fun refreshSharedFolderStatus() {
         val prefs = getSharedPreferences("handover_native_peers", MODE_PRIVATE)
@@ -445,7 +446,8 @@ class MainActivity : android.app.Activity() {
             } else "Time unavailable"
             val details = TextView(this).apply {
                 text = "${record.kind.replaceFirstChar { it.uppercase() }} · ${record.status.replaceFirstChar { it.uppercase() }}\n" +
-                    "${label.take(120)}\n$timestamp"
+                    "${label.take(120)}\n" +
+                    (if (record.status == "failed") "${TransferHistory.failureMessage(record.reason)}\n" else "") + timestamp
                 textSize = 14f
                 setTextColor(Color.rgb(28, 34, 48))
             }
@@ -539,6 +541,15 @@ class MainActivity : android.app.Activity() {
                 return
             }
             if (intent.action == NativeTransport.ACTION_TRANSFER_RESULT) {
+                val result = runCatching {
+                    org.json.JSONObject(intent.getStringExtra(NativeTransport.EXTRA_JSON).orEmpty())
+                }.getOrNull()
+                if (result?.optString("status") == "failed") {
+                    transferFailureToast?.cancel()
+                    transferFailureToast = android.widget.Toast.makeText(this@MainActivity,
+                        "${result.optString("name").take(80)}: ${TransferHistory.failureMessage(result.optString("reason"))}",
+                        android.widget.Toast.LENGTH_LONG).also { it.show() }
+                }
                 refreshStatus()
                 return
             }
@@ -730,6 +741,7 @@ class MainActivity : android.app.Activity() {
     }
 
     override fun onStop() {
+        transferFailureToast?.cancel()
         unregisterReceiver(pairReceiver)
         super.onStop()
     }
