@@ -384,7 +384,7 @@ impl Browser {
                     AttachmentKind::of_mime(attachment.mime.as_deref()),
                     AttachmentKind::Audio | AttachmentKind::Video
                 ) {
-                    item.append(&crate::playback::widget(attachment, &parent));
+                    item.append(&crate::playback::widget(attachment));
                 } else {
                     item.append(&file_row(attachment));
                 }
@@ -423,7 +423,7 @@ fn file_row(attachment: &Attachment) -> gtk::Widget {
     title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     let detail_text = attachment
         .size_bytes
-        .map(format_size)
+        .map(crate::attachments::format_size)
         .unwrap_or_else(|| attachment.mime.clone().unwrap_or_else(|| "File".into()));
     let detail = gtk::Label::new(Some(&detail_text));
     detail.set_xalign(0.0);
@@ -446,19 +446,4 @@ fn file_row(attachment: &Attachment) -> gtk::Widget {
         detail.set_label(&format!("{detail_text} · Not available locally"));
     }
     row.upcast()
-}
-
-fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }

@@ -4494,7 +4494,7 @@ impl Window {
                     AttachmentKind::of_mime(attachment.mime.as_deref()),
                     AttachmentKind::Audio | AttachmentKind::Video
                 ) {
-                    bubble.append(&crate::playback::widget(attachment, &self.window));
+                    bubble.append(&crate::playback::widget(attachment));
                     bubble.append(&crate::file_actions::save_button(&self.window, attachment));
                     continue;
                 }
