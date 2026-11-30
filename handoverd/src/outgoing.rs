@@ -1,6 +1,5 @@
 //! Durable send metadata. Journal entries never contain payloads and never replay.
-use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -32,13 +31,7 @@ pub(crate) fn now() -> u64 {
 pub(crate) fn new_id() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(format!(
-        "send-{}",
-        bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    ))
+    Ok(format!("send-{}", hex::encode(bytes)))
 }
 
 #[cfg(test)]
@@ -66,26 +59,13 @@ pub(crate) fn restore(state: &mut StateStore) -> io::Result<()> {
 }
 
 fn restore_at(state: &mut StateStore, path: &Path) -> io::Result<()> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "outgoing journal exceeds bounds",
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "outgoing journal exceeds bounds",
-        ));
-    }
+    let bytes =
+        match crate::storage::read_bounded_file(path, MAX_BYTES, "outgoing journal exceeds bounds")
+        {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
     let journal: Journal = serde_json::from_slice(&bytes)?;
     if journal.version != 1 || journal.operations.len() > MAX_OPERATIONS {
         return Err(io::Error::new(
@@ -137,12 +117,7 @@ fn write_at(path: &Path, operations: Vec<OutgoingOperation>) -> io::Result<()> {
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("missing journal directory"))?;
-    std::fs::create_dir_all(directory)?;
-    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    temporary.as_file_mut().write_all(&encoded)?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
+    crate::storage::write_private_file(path, &encoded)?;
     std::fs::File::open(directory)?.sync_all()?;
     Ok(())
 }
@@ -360,6 +335,7 @@ pub(crate) async fn run_expiry(
 mod tests {
     use super::*;
     use handover_core::{ConversationId, MessagingAccountId, OutgoingOperationKind};
+    use std::os::unix::fs::PermissionsExt;
 
     fn operation(id: &str, outcome: OutgoingOutcome) -> OutgoingOperation {
         OutgoingOperation {
