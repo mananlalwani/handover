@@ -1781,6 +1781,7 @@ name = "handoverctl"
 version = "0.4.5"
 dependencies = [
  "assert_cmd",
+ "base64 0.22.1",
  "clap",
  "clap_complete",
  "clap_mangen",
