@@ -58,7 +58,7 @@ pub fn selection(
             let detail = gtk::Label::new(Some(
                 &file
                     .size_bytes
-                    .map(format_size)
+                    .map(crate::attachments::format_size)
                     .unwrap_or_else(|| "File".into()),
             ));
             detail.set_xalign(0.0);
@@ -93,19 +93,4 @@ pub fn selection(
     scrolled.set_propagate_natural_height(true);
     scrolled.set_child(Some(&grid));
     scrolled
-}
-
-fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }

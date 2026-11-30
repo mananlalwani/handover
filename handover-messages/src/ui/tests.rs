@@ -2172,7 +2172,7 @@ fn native_window_round_trips_real_frontend_actions() {
         size_bytes: None,
         staged_path: Some(damaged_path.to_string_lossy().into_owned()),
     };
-    let damaged_widget = crate::playback::widget(&damaged_part, &ui.window);
+    let damaged_widget = crate::playback::widget(&damaged_part);
     let damaged_window = gtk::Window::builder()
         .application(&app)
         .transient_for(&ui.window)

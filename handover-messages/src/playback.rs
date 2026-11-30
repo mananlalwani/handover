@@ -93,7 +93,7 @@ fn make_room() {
     }
 }
 
-pub fn widget(attachment: &Attachment, _parent: &adw::ApplicationWindow) -> gtk::Widget {
+pub fn widget(attachment: &Attachment) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("inline-media");
     root.set_width_request(240);
