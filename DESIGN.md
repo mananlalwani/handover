@@ -28,9 +28,15 @@ comes from the two certificate fingerprints with each nonce bound to its
 owner. Discovery never creates a device or a trust record.
 
 The native listener advertises `_handover._tcp.local.` through DNS-SD and binds
-TCP port `24837`. The advertisement record has unit tests. Manual
-`address:port` entry is available when discovery cannot reach the desktop,
-including across Tailscale.
+TCP port `24837`. The advertisement record has unit tests. Manual IP address or
+hostname entry is available when discovery cannot reach the desktop, including
+across Tailscale. Android retains a bounded set of connection hints for its
+paired computer and resolves hostnames on each reconnect. Successful routes
+are preferred; failed routes fall back to other saved addresses. Network loss
+releases stale network bindings and wakes reconnect attempts. Discovery hints
+can add addresses but cannot interrupt a healthy connection. Unpairing removes
+all connection hints. Android VPN-loss alerts observe VPN link addresses in
+Tailscale's ranges and do not infer an outage from socket failures.
 TLS 1.3 with peer certificates authenticates the
 stream. The stored fingerprint is the pairing decision. Discovery addresses
 and TXT values are untrusted hints.

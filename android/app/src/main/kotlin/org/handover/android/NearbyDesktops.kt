@@ -138,8 +138,7 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
                             val pin = transport.serverFingerprint
                             if (
                                 pin != null &&
-                                (identity == pin || info.serviceName.startsWith("Handover-${pin.take(12)}")) &&
-                                !transport.manualEndpoint
+                                (identity == pin || info.serviceName.startsWith("Handover-${pin.take(12)}"))
                             ) {
                                 transport.selectNearby(entry.key, reconnect = false)
                             }

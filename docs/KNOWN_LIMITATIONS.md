@@ -25,8 +25,12 @@ Handover is pre-1.0. Public interfaces may change.
   relative Seek.
 - Android restricts background clipboard access. Use the companion's in-app
   send action when automatic phone-to-Linux clipboard access is unavailable.
-- Network discovery requires multicast reachability. Use manual `address:port`
-  entry when discovery is blocked, including across Tailscale networks.
+- Network discovery requires multicast reachability. Use a manual IP address or
+  MagicDNS name when discovery is blocked, including across Tailscale networks.
+  VPN-loss alerts observe Android VPNs with Tailscale-range addresses while the
+  Handover service runs. They cannot verify Tailscale login state, tailnet
+  permissions, or whether a remote desktop is reachable. Other VPNs using the
+  shared IPv4 range can also trigger an alert.
 - The native [Messages app](messages-app.md) currently covers existing
   conversations, saved-message search, drafts, quoted replies, attachment
   composing, saved photos/files, and capability-gated reactions. Attachment

@@ -127,9 +127,26 @@ handoverctl native pair <pending-id> <eight-digit-code>
 handoverctl devices
 ```
 
-If discovery does not find the computer, enter its address and port `24837` in
-the Android app. A reachable Tailscale address works too. Grant the Android
-permissions for the capabilities you want to use.
+If discovery does not find the computer, enter its IP address or MagicDNS name
+in the Android app. The default port is `24837`, or `24838` in Dev builds; an
+explicit `host:port` works too. Both devices must have Tailscale connected, and
+tailnet permissions and the desktop firewall must allow the connection.
+
+Android retains up to 16 address hints for the paired computer, including QR,
+manual, and discovered addresses. Add a Tailscale address through Manual
+connection while paired to keep it alongside the LAN address. Reconnects try
+the last successful address first and fall back to other saved addresses.
+Hostnames are resolved on each attempt using Android's DNS resolver. Network
+changes wake retries; a healthy connection stays in place. Unpairing clears
+all saved addresses. Every connection still authenticates the paired identity.
+
+While the Handover service runs, Android watches VPNs using Tailscale's address
+ranges. If an observed VPN disappears for three seconds, Handover posts a
+"VPN connection lost" notification. Returning VPN connectivity clears it. This
+observes Android's network state, not Tailscale login state or desktop
+reachability. Other VPNs using the shared `100.64.0.0/10` range can also trigger
+it. Enable Handover notifications and its Network alerts channel to see alerts.
+Grant the Android permissions for the capabilities you want to use.
 
 ### Send from Android to PC
 

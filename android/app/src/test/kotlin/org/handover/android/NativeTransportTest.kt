@@ -56,18 +56,6 @@ class NativeTransportTest {
         )
     }
 
-    @Test fun savedEndpointPrefersManualThenLast() {
-        assertEquals(
-            "10.0.0.2:24837",
-            NativeTransport.savedEndpointAddress("10.0.0.2:24837", "100.64.0.1:24837"),
-        )
-        assertEquals("100.64.0.1:24837", NativeTransport.savedEndpointAddress(null, "100.64.0.1:24837"))
-        assertEquals(null, NativeTransport.savedEndpointAddress("  ", null))
-        assertEquals(true, NativeTransport.endpointIsManual("10.0.0.2:24837", "10.0.0.2:24837"))
-        assertEquals(false, NativeTransport.endpointIsManual("10.0.0.2:24837", "100.64.0.1:24837"))
-        assertEquals(false, NativeTransport.endpointIsManual(null, "100.64.0.1:24837"))
-    }
-
     @Test fun autoStartsOnlyWhenAPeerIsPaired() {
         assertEquals(true, NativeTransport.shouldAutoStartService("aa".repeat(32)))
         assertEquals(false, NativeTransport.shouldAutoStartService(null))
