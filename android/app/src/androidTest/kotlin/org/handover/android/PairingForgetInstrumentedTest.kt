@@ -31,11 +31,15 @@ class PairingForgetInstrumentedTest {
                 .putString("last_endpoint", "192.0.2.1:24837")
                 .putString("manual_endpoint", "192.0.2.1:24837")
                 .putString("qr_endpoints", "old invitation")
+                .putStringSet("saved_endpoints", setOf("192.0.2.1:24837", "100.64.0.1:24837"))
                 .putString(NativeTransport.PENDING_CODE_KEY, "12345678").commit()
             transport.serverFingerprint = "ab".repeat(32)
+            transport.connectToSavedEndpoint()
+            assertTrue(transport.connectTo("laptop.tail123.ts.net"))
+            assertEquals(setOf("192.0.2.1:24837", "100.64.0.1:24837", "laptop.tail123.ts.net:24837"),
+                transport.preferences.getStringSet("saved_endpoints", emptySet()))
             transport.qrFingerprint = transport.serverFingerprint
             transport.endpoint = InetAddress.getByName("192.0.2.1") to 24837
-            transport.manualEndpoint = true
             transport.pendingCode = "12345678"
             transport.approvalGranted = true
             transport.socket = socket
@@ -49,11 +53,14 @@ class PairingForgetInstrumentedTest {
             assertNull(transport.qrFingerprint)
             assertNull(transport.pendingCode)
             assertFalse(transport.approvalGranted)
-            for (key in listOf(NativeTransport.PIN_KEY, "last_endpoint", "manual_endpoint", "qr_endpoints", NativeTransport.PENDING_CODE_KEY)) {
+            for (key in listOf(NativeTransport.PIN_KEY, "last_endpoint", "manual_endpoint", "qr_endpoints", "saved_endpoints", NativeTransport.PENDING_CODE_KEY)) {
                 assertFalse("Forget must remove $key", transport.preferences.contains(key))
             }
             transport.connectToSavedEndpoint()
             assertNull("A forgotten desktop must stay forgotten", transport.endpoint)
+            transport.persistEndpoints()
+            assertTrue("Forget must also clear the in-memory fallback addresses",
+                transport.preferences.getStringSet("saved_endpoints", emptySet()).orEmpty().isEmpty())
         } finally {
             transport.stop()
             transport.preferences.edit().clear().commit()

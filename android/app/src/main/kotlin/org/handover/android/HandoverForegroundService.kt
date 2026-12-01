@@ -18,6 +18,7 @@ class HandoverForegroundService : Service() {
     private lateinit var mediaObserver: MediaObserver
     private lateinit var transport: NativeTransport
     private lateinit var connectivityManager: ConnectivityManager
+    private lateinit var tailscaleMonitor: TailscaleNetworkMonitor
     private lateinit var connectivityCallback: ConnectivityManager.NetworkCallback
 
     override fun onCreate() {
@@ -27,8 +28,18 @@ class HandoverForegroundService : Service() {
         transport = NativeTransport(applicationContext)
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityCallback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = transport.publishConnectivity()
-            override fun onLost(network: Network) = transport.publishConnectivity()
+            override fun onAvailable(network: Network) {
+                transport.publishConnectivity()
+                transport.networkChanged()
+            }
+            override fun onLost(network: Network) {
+                transport.publishConnectivity()
+                // Losing default status does not necessarily remove the underlying network.
+                transport.networkChanged(network.takeIf { connectivityManager.getNetworkCapabilities(it) == null })
+            }
+            override fun onLinkPropertiesChanged(network: Network, properties: android.net.LinkProperties) {
+                transport.networkChanged()
+            }
             override fun onCapabilitiesChanged(network: Network, capabilities: android.net.NetworkCapabilities) {
                 transport.publishConnectivity()
             }
@@ -39,7 +50,8 @@ class HandoverForegroundService : Service() {
         HandoverNotificationService.transport = transport
         MediaObserver.transport = transport
         transport.start()
-        transport.connectToSavedEndpoint()
+        tailscaleMonitor = TailscaleNetworkMonitor(this) { lost -> transport.networkChanged(lost) }
+        tailscaleMonitor.start()
         batteryObserver = BatteryObserver(this) { reading ->
             transport.publishBattery(reading)
         }
@@ -81,6 +93,7 @@ class HandoverForegroundService : Service() {
         batteryObserver.stop()
         mediaObserver.stop()
         connectivityManager.unregisterNetworkCallback(connectivityCallback)
+        tailscaleMonitor.stop()
         if (activeTransport === transport) activeTransport = null
         if (activeService === this) activeService = null
         transport.stop()

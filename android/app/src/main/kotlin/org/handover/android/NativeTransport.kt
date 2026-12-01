@@ -37,7 +37,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
@@ -219,11 +218,14 @@ class NativeTransport(internal val context: Context) {
     internal val pairingLock = Any()
     private val connectionGeneration = java.util.concurrent.atomic.AtomicLong()
     internal val nearby = NearbyDesktops(this)
-    @Volatile internal var endpointNetwork: android.net.Network? = null
     @Volatile internal var qrFingerprint: String? = null
-    @Volatile private var qrEndpoints: List<Pair<InetAddress, Int>> = emptyList()
+    private val targets = ConnectionTargets<android.net.Network>()
+    private val reconnectSignal = Object()
+    private var networkRevision = 0L
+    @Volatile private var attemptSocket: Socket? = null
+    @Volatile private var connectionNetwork: android.net.Network? = null
+    @Volatile private var activeTarget: ConnectionTargets.Target<android.net.Network>? = null
     @Volatile internal var endpoint: Pair<InetAddress, Int>? = null
-    @Volatile internal var manualEndpoint = false
     @Volatile internal var workerStarted = false
     @Volatile internal var remoteClipboardHash: String? = null
     @Volatile internal var connectionStatus = "offline"
@@ -234,19 +236,25 @@ class NativeTransport(internal val context: Context) {
     internal var connectionWakeLock: android.os.PowerManager.WakeLock? = null
 
     /** Reconnects to a stored endpoint after a restart when already paired. */
-    fun connectToSavedEndpoint() {
-        if (trustedPeerFingerprint(context) == null) return
+    fun connectToSavedEndpoint() = synchronized(pairingLock) {
+        if (serverFingerprint == null || trustedPeerFingerprint(context) != serverFingerprint) return@synchronized
+        preferences.getStringSet("saved_endpoints", emptySet()).orEmpty().sorted().forEach { raw ->
+            parseEndpoint(raw)?.let { targets.add(ConnectionTargets.Target(it)) }
+        }
         preferences.getString("qr_endpoints", null)?.let { raw ->
             PairingInvitation.parse(raw, if (BuildConfig.BUILD_TYPE == "dev") "dev" else "stable")?.let { invitation ->
-                if (invitation.fingerprint == trustedPeerFingerprint(context)) {
-                    qrEndpoints = invitation.endpoints.map { InetAddress.getByName(it.substringBeforeLast(':')) to it.substringAfterLast(':').toInt() }
+                if (invitation.fingerprint == serverFingerprint) {
+                    invitation.endpoints.forEach { address ->
+                        parseEndpoint(address)?.let { targets.add(ConnectionTargets.Target(it)) }
+                    }
                 }
             }
         }
         val manual = preferences.getString(MANUAL_ENDPOINT_KEY, null)
         val last = preferences.getString(LAST_ENDPOINT_KEY, null)
-        val address = savedEndpointAddress(manual, last) ?: return
-        applyEndpoint(address, persistManual = false, markManual = endpointIsManual(manual, address))
+        manual?.let { parseEndpoint(it) }?.let { targets.add(ConnectionTargets.Target(it), prefer = true) }
+        last?.let { parseEndpoint(it) }?.let { targets.add(ConnectionTargets.Target(it), prefer = true) }
+        wakeReconnect()
     }
 
     fun start() {
@@ -283,6 +291,9 @@ class NativeTransport(internal val context: Context) {
         nearby.stop()
         if (multicastLock.isHeld) multicastLock.release()
         endpoint = null
+        targets.clear()
+        wakeReconnect()
+        attemptSocket?.let { runCatching(it::close) }
         socket?.close()
         socket = null
         output = null
@@ -353,59 +364,97 @@ class NativeTransport(internal val context: Context) {
 
     internal fun selectNearby(key: String, reconnect: Boolean = true): Boolean {
         val selected = nearby.snapshot().firstOrNull { it.key == key } ?: return false
-        if (reconnect) {
-            qrFingerprint = null
-            qrEndpoints = emptyList()
-            preferences.edit().remove(MANUAL_ENDPOINT_KEY).remove("qr_endpoints").apply()
-        }
         synchronized(pairingLock) {
             if (!reconnect && serverFingerprint == null) return false
-            endpointNetwork = selected.network
-            endpoint = selected.host to selected.port
-            manualEndpoint = false
+            if (reconnect) cancelConnectionAttempt()
+            if (reconnect && serverFingerprint == null) {
+                targets.clear()
+                qrFingerprint = null
+                preferences.edit().remove(MANUAL_ENDPOINT_KEY).remove("qr_endpoints").apply()
+            }
+            val address = ConnectionAddress(selected.host.hostAddress ?: return false, selected.port)
+            targets.add(ConnectionTargets.Target(address, selected.network), prefer = reconnect)
+            if (serverFingerprint != null) persistEndpoints()
         }
         if (reconnect) socket?.let { runCatching(it::close) }
+        wakeReconnect()
         startWorker()
         return true
     }
+
     internal fun connectQr(raw: String): Boolean {
         val invitation = PairingInvitation.parse(raw, if (BuildConfig.BUILD_TYPE == "dev") "dev" else "stable") ?: return false
-        if (serverFingerprint != null && serverFingerprint != invitation.fingerprint) return false
-        qrEndpoints = invitation.endpoints.map { address ->
-            InetAddress.getByName(address.substringBeforeLast(':')) to address.substringAfterLast(':').toInt()
+        synchronized(pairingLock) {
+            if (serverFingerprint != null && serverFingerprint != invitation.fingerprint) return false
+            cancelConnectionAttempt()
+            if (serverFingerprint == null) {
+                targets.clear()
+                preferences.edit().remove(MANUAL_ENDPOINT_KEY).apply()
+            }
+            invitation.endpoints.reversed().forEach { address ->
+                targets.add(ConnectionTargets.Target(requireNotNull(parseEndpoint(address))), prefer = true)
+            }
+            qrFingerprint = invitation.fingerprint
+            preferences.edit().putString("qr_endpoints", raw).apply()
         }
-        qrFingerprint = invitation.fingerprint
-        preferences.edit().remove(MANUAL_ENDPOINT_KEY).putString("qr_endpoints", raw).apply()
-        endpointNetwork = null
-        endpoint = qrEndpoints.first()
-        manualEndpoint = true
         socket?.let { runCatching(it::close) }
-        startWorker()
-        return true
-    }
-    fun connectTo(rawAddress: String): Boolean =
-        applyEndpoint(rawAddress, persistManual = true, markManual = true)
-
-    internal fun applyEndpoint(rawAddress: String, persistManual: Boolean, markManual: Boolean): Boolean {
-        Log.i(TAG, "LAN endpoint requested")
-        val address = rawAddress.trim()
-        val separator = address.lastIndexOf(':')
-        if (separator <= 0) { Log.w(TAG, "Endpoint format invalid"); return false }
-        val port = address.substring(separator + 1).toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: return false.also { Log.w(TAG, "Endpoint port invalid") }
-        val host = runCatching { InetAddress.getByName(address.substring(0, separator)) }.getOrNull()
-            ?: return false.also { Log.w(TAG, "Endpoint address invalid") }
-        Log.i(TAG, "Endpoint accepted")
-        if (persistManual) { qrFingerprint = null; qrEndpoints = emptyList(); endpointNetwork = null; preferences.edit().remove("qr_endpoints").apply() }
-        manualEndpoint = markManual
-        endpoint = host to port
-        if (persistManual) preferences.edit().putString(MANUAL_ENDPOINT_KEY, address).apply()
-        socket?.let { runCatching(it::close) }
+        wakeReconnect()
         startWorker()
         return true
     }
 
-    internal fun startWorker() {
+    fun connectTo(rawAddress: String): Boolean {
+        val address = parseEndpoint(rawAddress) ?: return false
+        synchronized(pairingLock) {
+            cancelConnectionAttempt()
+            if (serverFingerprint == null) {
+                targets.clear()
+                qrFingerprint = null
+                preferences.edit().remove("qr_endpoints").apply()
+            }
+            targets.add(ConnectionTargets.Target(address), prefer = true)
+            preferences.edit().putString(MANUAL_ENDPOINT_KEY, address.toString()).apply()
+            if (serverFingerprint != null) persistEndpoints()
+        }
+        socket?.let { runCatching(it::close) }
+        wakeReconnect()
+        startWorker()
+        return true
+    }
+
+    private fun parseEndpoint(raw: String): ConnectionAddress? =
+        ConnectionAddress.parse(raw, if (BuildConfig.BUILD_TYPE == "dev") 24838 else 24837)
+
+    internal fun persistEndpoints() {
+        preferences.edit().putStringSet("saved_endpoints", targets.addresses().toSet()).apply()
+    }
+
+    private fun cancelConnectionAttempt() {
+        connectionGeneration.incrementAndGet()
+        attemptSocket?.let { runCatching(it::close) }
+    }
+
+    private fun wakeReconnect() = synchronized(reconnectSignal) {
+        networkRevision++
+        reconnectSignal.notifyAll()
+    }
+
+    internal fun networkChanged(lost: android.net.Network? = null) {
+        if (lost != null) {
+            targets.removeNetwork(lost)
+            if (connectionNetwork == lost) {
+                attemptSocket?.let { runCatching(it::close) }
+                socket?.let { runCatching(it::close) }
+            }
+        }
+        wakeReconnect()
+    }
+
+    private fun awaitReconnect(revision: Long) = synchronized(reconnectSignal) {
+        if (running && networkRevision == revision) reconnectSignal.wait(RECONNECT_DELAY_MS)
+    }
+
+    @Synchronized internal fun startWorker() {
         if (!workerStarted) {
             workerStarted = true
             executor.execute { connectionLoop() }
@@ -424,15 +473,13 @@ class NativeTransport(internal val context: Context) {
         val previous = synchronized(pairingLock) {
             val paired = pairedOutput()
             val oldSocket = socket
-            connectionGeneration.incrementAndGet()
+            cancelConnectionAttempt()
             preferences.edit().remove(PIN_KEY).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
-                .remove("qr_endpoints").remove(PENDING_CODE_KEY).apply()
+                .remove("qr_endpoints").remove("saved_endpoints").remove(PENDING_CODE_KEY).apply()
             serverFingerprint = null
             qrFingerprint = null
-            qrEndpoints = emptyList()
+            targets.clear()
             endpoint = null
-            endpointNetwork = null
-            manualEndpoint = false
             pendingCode = null
             approvalGranted = false
             serverId = null
@@ -565,13 +612,14 @@ class NativeTransport(internal val context: Context) {
         broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "reconnecting"))
         while (running) {
             contactsChunkedSupported = false
+            val revision = synchronized(reconnectSignal) { networkRevision }
             val generation = connectionGeneration.get()
-            val target = endpoint
+            val target = targets.next()
             var connectingSocket: Socket? = null
             var setupDeadline: ConnectionSetupDeadline? = null
             try {
                 if (target == null) {
-                    Thread.sleep(RECONNECT_DELAY_MS)
+                    awaitReconnect(revision)
                     continue
                 }
                 pendingCode = null
@@ -581,11 +629,16 @@ class NativeTransport(internal val context: Context) {
                 ownNonce = generatePairingNonce()
                 serverCommit = null
                 socket?.close()
-                val raw = endpointNetwork?.socketFactory?.createSocket() ?: Socket()
-                connectingSocket = raw
-                setupDeadline = ConnectionSetupDeadline(raw, connectionTimeout, PAIRING_TIMEOUT_MS)
-                raw.connect(InetSocketAddress(target.first, target.second), 5_000)
-                val ssl = sslContext().socketFactory.createSocket(raw, target.first.hostAddress, target.second, true) as SSLSocket
+                connectionNetwork = target.network ?: context.getSystemService(ConnectivityManager::class.java).activeNetwork
+                val connected = connectEndpoint(target.address,
+                    resolve = { host -> target.network?.getAllByName(host) ?: InetAddress.getAllByName(host) },
+                    createSocket = { target.network?.socketFactory?.createSocket() ?: Socket() },
+                    checkActive = { check(running && generation == connectionGeneration.get()) { "Connection cancelled" } },
+                    trackSocket = { attemptSocket = it },
+                )
+                connectingSocket = connected
+                setupDeadline = ConnectionSetupDeadline(connected, connectionTimeout, if (serverFingerprint != null) 15_000 else PAIRING_TIMEOUT_MS)
+                val ssl = sslContext().socketFactory.createSocket(connected, target.address.host, target.address.port, true) as SSLSocket
                 connectingSocket = ssl
                 ssl.enabledProtocols = arrayOf("TLSv1.3")
                 ssl.tcpNoDelay = true
@@ -598,9 +651,12 @@ class NativeTransport(internal val context: Context) {
                 write(stream, hello())
                 val session = synchronized(pairingLock) {
                     check(generation == connectionGeneration.get()) { "Connection cancelled" }
-                    attachOutput(ssl, stream, certificate.fingerprint())
+                    val attached = attachOutput(ssl, stream, certificate.fingerprint())
+                    attemptSocket = null
+                    endpoint = connected.inetAddress to target.address.port
+                    activeTarget = target
+                    attached
                 }
-                rememberLastEndpoint(target.first, target.second)
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
                 val input = BufferedInputStream(ssl.inputStream)
                 var missedPongs = 0
@@ -631,17 +687,15 @@ class NativeTransport(internal val context: Context) {
                 Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
                 synchronized(pairingLock) {
                     if (generation == connectionGeneration.get()) {
-                        val candidates = qrEndpoints
-                        if (candidates.size > 1) {
-                            val index = candidates.indexOf(target)
-                            endpoint = candidates[(index + 1).mod(candidates.size)]
-                        }
                         broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
                     }
                 }
             } finally {
                 setupDeadline?.close()
                 runCatching { connectingSocket?.close() }
+                attemptSocket = null
+                activeTarget = null
+                connectionNetwork = null
                 devUpdateRequestId = null
                 remoteDesktop.close()
                 RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
@@ -662,13 +716,16 @@ class NativeTransport(internal val context: Context) {
                 ownNonce = null
                 serverCommit = null
             }
-            if (running) try { Thread.sleep(RECONNECT_DELAY_MS) } catch (_: InterruptedException) { return }
+            if (running) try { awaitReconnect(revision) } catch (_: InterruptedException) { return }
         }
     }
 
-    internal fun rememberLastEndpoint(host: InetAddress, port: Int) {
-        val text = host.hostAddress ?: return
-        preferences.edit().putString(LAST_ENDPOINT_KEY, "$text:$port").apply()
+    internal fun rememberConnectedEndpoint() {
+        activeTarget?.let { target ->
+            targets.succeeded(target)
+            preferences.edit().putString(LAST_ENDPOINT_KEY, target.address.toString()).apply()
+            persistEndpoints()
+        }
     }
 
     internal fun holdConnectionWakeLock() {
@@ -1004,11 +1061,7 @@ class NativeTransport(internal val context: Context) {
         private const val MANUAL_ENDPOINT_KEY = "manual_endpoint"
         private const val LAST_ENDPOINT_KEY = "last_endpoint"
 
-        internal fun savedEndpointAddress(manual: String?, last: String?): String? =
-            manual?.takeIf { it.isNotBlank() } ?: last?.takeIf { it.isNotBlank() }
 
-        internal fun endpointIsManual(manual: String?, chosen: String?): Boolean =
-            !manual.isNullOrBlank() && chosen == manual
 
         fun shouldAutoStartService(pairedFingerprint: String?): Boolean =
             !pairedFingerprint.isNullOrEmpty()

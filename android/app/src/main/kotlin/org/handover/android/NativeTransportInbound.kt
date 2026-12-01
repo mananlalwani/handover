@@ -193,6 +193,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             val fingerprint = peerFingerprint() ?: return
             preferences.edit().putString(PIN_KEY, fingerprint).apply()
             serverFingerprint = fingerprint
+            rememberConnectedEndpoint()
             preferences.edit().remove(PENDING_CODE_KEY).apply()
             broadcast(ACTION_PAIRED, JSONObject().put("server_id", serverId))
             send(JSONObject().put("type", "audio_ready").put("protocol", 1).put("realtime", true).put("managed", true).put("silence_standby", true)

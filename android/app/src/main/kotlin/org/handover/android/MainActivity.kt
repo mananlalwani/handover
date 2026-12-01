@@ -808,7 +808,7 @@ class MainActivity : android.app.Activity() {
             setOnClickListener { startService(Intent(this@MainActivity, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE)) }
         }
         val address = EditText(this).apply {
-            hint = if (BuildConfig.BUILD_TYPE == "dev") "Laptop IP:24838" else "Laptop IP:24837"
+            hint = "Laptop IP or MagicDNS name"
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
@@ -956,7 +956,7 @@ class MainActivity : android.app.Activity() {
         refreshPermissionButtons()
 
         val connectionPage = featurePage(
-            "Connection", "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address and port. 3. Compare the pairing code on both screens and approve on each device.",
+            "Connection", "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address or MagicDNS name. The port is optional. 3. Compare the pairing code on both screens and approve on each device.",
             panel(sectionTitle("Handover service"), start),
             panel(sectionTitle("Manual connection"), address, manualConnect),
             panel(sectionTitle("Pairing details"), connectionDetails, revoke),
