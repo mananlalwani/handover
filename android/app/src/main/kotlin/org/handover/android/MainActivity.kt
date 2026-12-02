@@ -660,7 +660,7 @@ class MainActivity : android.app.Activity() {
                 val accepted = message.optBoolean("accepted")
                 val failure = message.optString("failure").takeIf { it.isNotEmpty() }
                 if (accepted) {
-                    "Command accepted (exit ${message.optInt("exit_code", 0)})"
+                    "Command accepted by laptop"
                 } else {
                     "Command rejected${failure?.let { " ($it)" } ?: ""}"
                 }
@@ -1239,7 +1239,7 @@ class MainActivity : android.app.Activity() {
             addView(navigationGroup("Control your laptop",
                 menuButton("Remote desktop", "Screen, mouse and keyboard") { showPage(remoteInputPage) },
                 menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
-                menuButton("Files & commands", "Browse files and run configured commands") { showPage(remotePage) },
+                menuButton("Files, power & commands", "Browse files, sleep or power off your laptop") { showPage(remotePage) },
                 menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
                 menuButton("System volume", "Audio output level") { showPage(volumePage) },
             ))

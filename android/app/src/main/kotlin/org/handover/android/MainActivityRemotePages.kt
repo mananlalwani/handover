@@ -1,5 +1,6 @@
 package org.handover.android
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.view.View
@@ -127,6 +128,28 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
                 )
             },
             remoteResult,
+        ),
+        panel(
+            sectionTitle("Laptop power"),
+            *listOf("Sleep" to "sleep", "Power off" to "power-off").map { (label, command) ->
+                secondary(Button(this).apply {
+                    text = label
+                    setOnClickListener {
+                        AlertDialog.Builder(activity)
+                            .setTitle("$label laptop?")
+                            .setMessage(if (command == "power-off")
+                                "Save your work on the laptop first. Powering off disconnects Handover."
+                            else "Sleeping disconnects Handover until the laptop wakes.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton(label) { _, _ ->
+                                remoteResult.text = if (HandoverForegroundService.runLinuxCommand(command))
+                                    "$label request queued. The laptop may disconnect before replying."
+                                else "Connect to your laptop first"
+                            }
+                            .show()
+                    }
+                })
+            }.toTypedArray(),
         ),
         panel(
             sectionTitle("Configured commands"),
