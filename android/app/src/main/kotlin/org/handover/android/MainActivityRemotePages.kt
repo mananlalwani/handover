@@ -138,8 +138,8 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
                         AlertDialog.Builder(activity)
                             .setTitle("$label laptop?")
                             .setMessage(if (command == "power-off")
-                                "Save your work on the laptop first. Powering off disconnects Handover."
-                            else "Sleeping disconnects Handover until the laptop wakes.")
+                                "Save your work on the laptop first. This overrides apps blocking power off and disconnects Handover."
+                            else "This overrides apps keeping the laptop awake. Handover disconnects until the laptop wakes.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton(label) { _, _ ->
                                 remoteResult.text = if (HandoverForegroundService.runLinuxCommand(command))
