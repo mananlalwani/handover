@@ -127,12 +127,15 @@ pub(crate) fn list_directory_under(
 }
 
 pub(crate) fn native_custom_commands() -> Vec<(String, Vec<String>)> {
+    // Explicit, confirmed power requests must override keep-awake locks,
+    // including the daemon's own connected-phone inhibitor.
     let mut commands = vec![
         (
             "sleep".into(),
             vec![
                 "systemctl".into(),
                 "--no-ask-password".into(),
+                "--check-inhibitors=no".into(),
                 "suspend".into(),
             ],
         ),
@@ -141,6 +144,7 @@ pub(crate) fn native_custom_commands() -> Vec<(String, Vec<String>)> {
             vec![
                 "systemctl".into(),
                 "--no-ask-password".into(),
+                "--check-inhibitors=no".into(),
                 "poweroff".into(),
             ],
         ),
@@ -371,7 +375,15 @@ mod power_command_tests {
         for (name, action) in [("sleep", "suspend"), ("power-off", "poweroff")] {
             let matches: Vec<_> = commands.iter().filter(|(key, _)| key == name).collect();
             assert_eq!(matches.len(), 1);
-            assert_eq!(matches[0].1, ["systemctl", "--no-ask-password", action]);
+            assert_eq!(
+                matches[0].1,
+                [
+                    "systemctl",
+                    "--no-ask-password",
+                    "--check-inhibitors=no",
+                    action
+                ]
+            );
         }
     }
 }
