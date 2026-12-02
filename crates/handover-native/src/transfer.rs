@@ -127,13 +127,34 @@ pub(crate) fn list_directory_under(
 }
 
 pub(crate) fn native_custom_commands() -> Vec<(String, Vec<String>)> {
-    let Some(base) = config_home() else {
-        return Vec::new();
-    };
-    let Ok(contents) = fs::read_to_string(base.join("handover/custom-commands.toml")) else {
-        return Vec::new();
-    };
-    parse_custom_commands(&contents)
+    let mut commands = vec![
+        (
+            "sleep".into(),
+            vec![
+                "systemctl".into(),
+                "--no-ask-password".into(),
+                "suspend".into(),
+            ],
+        ),
+        (
+            "power-off".into(),
+            vec![
+                "systemctl".into(),
+                "--no-ask-password".into(),
+                "poweroff".into(),
+            ],
+        ),
+    ];
+    if let Some(base) = config_home()
+        && let Ok(contents) = fs::read_to_string(base.join("handover/custom-commands.toml"))
+    {
+        commands.extend(
+            parse_custom_commands(&contents)
+                .into_iter()
+                .filter(|(name, _)| name != "sleep" && name != "power-off"),
+        );
+    }
+    commands
 }
 
 pub(crate) fn run_native_custom_command(name: &str) -> (bool, Option<i32>, Option<String>) {
@@ -159,7 +180,14 @@ pub(crate) fn run_native_custom_command(name: &str) -> (bool, Option<i32>, Optio
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return (true, status.code(), None),
+            Ok(Some(status)) => {
+                return (
+                    status.success() || !matches!(name, "sleep" | "power-off"),
+                    status.code(),
+                    (!status.success() && matches!(name, "sleep" | "power-off"))
+                        .then(|| "command_failed".into()),
+                );
+            }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -332,5 +360,18 @@ mod browse_tests {
         assert_eq!(listing.len(), 1);
         assert_eq!(listing[0].name, "shared.txt");
         assert!(list_directory_for_peer(fixture.path(), &other, ".").is_err());
+    }
+}
+
+#[cfg(test)]
+mod power_command_tests {
+    #[test]
+    fn power_commands_use_fixed_system_actions_without_password_prompts() {
+        let commands = super::native_custom_commands();
+        for (name, action) in [("sleep", "suspend"), ("power-off", "poweroff")] {
+            let matches: Vec<_> = commands.iter().filter(|(key, _)| key == name).collect();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].1, ["systemctl", "--no-ask-password", action]);
+        }
     }
 }
