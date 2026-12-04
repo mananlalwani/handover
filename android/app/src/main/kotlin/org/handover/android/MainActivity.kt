@@ -1113,6 +1113,29 @@ class MainActivity : android.app.Activity() {
                     }), LinearLayout.LayoutParams(0, -2, 1f))
                 }
             }),
+            panel(sectionTitle("During a phone call"), TextView(this).apply {
+                text = "Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."
+                textSize = 14f
+                setTextColor(Color.rgb(70, 77, 94))
+            }, secondary(Button(this).apply {
+                text = "Try listening during this call"
+                setOnClickListener {
+                    val queued = HandoverForegroundService.listenDuringCall(true)
+                    android.widget.Toast.makeText(this@MainActivity,
+                        if (queued) "Listening requested. Android may still mute audio."
+                        else "Start a stream during a phone call first. Check Phone permission.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }), secondary(Button(this).apply {
+                text = "Use normal call audio handling"
+                setOnClickListener {
+                    val queued = HandoverForegroundService.listenDuringCall(false)
+                    android.widget.Toast.makeText(this@MainActivity,
+                        if (queued) "Normal audio focus handling restored"
+                        else "No active audio stream",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }
+            })),
             panel(sectionTitle("Streaming preset"), TextView(this).apply {
                 text = "Choose a preset. The confirmed preset changes after the laptop reports it."
                 textSize = 14f

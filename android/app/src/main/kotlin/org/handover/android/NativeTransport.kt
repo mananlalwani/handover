@@ -69,6 +69,7 @@ class NativeTransport(internal val context: Context) {
     private fun handleAudioCallPhase(phase: String) {
         val callEnded = phase == "idle" && previousAudioCallPhase in listOf("ringing", "off_hook")
         previousAudioCallPhase = phase
+        realtimeAudio.setCallActive(phase in listOf("ringing", "off_hook"))
         if (callEnded) realtimeAudio.resumeAfterCall()
     }
     @Volatile internal var managedAudioServer = false
@@ -169,6 +170,8 @@ class NativeTransport(internal val context: Context) {
         return send(JSONObject().put("type", "audio_playback_toggle")
             .put("protocol", 1).put("stream_id", id))
     }
+    internal fun listenDuringCall(enabled: Boolean): Boolean = realtimeAudio.listenDuringCall(enabled)
+
     internal fun stopLaptopAudio(id: String? = null) {
         laptopAudio.stop(id)
         realtimeAudio.stop(id)

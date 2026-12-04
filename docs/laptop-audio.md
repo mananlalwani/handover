@@ -140,6 +140,19 @@ cannot fit the bounded queue; reconnecting rebuilds their view from current
 state. Neither network RTT nor jitter-buffer measurements include Bluetooth,
 DAC, headphone buffering, or total audible delay. Those remain unmeasured.
 
+## Listening during a phone call
+
+The Android Laptop audio page offers **Try listening during this call** for an
+active stream and a detected phone call. This explicit action allows local
+playout while audio focus is unavailable. **Use normal call audio handling**
+removes the exception. The exception also clears when the call ends or the stream
+is replaced. Call detection requires Phone permission and covers calls reported
+by Android telephony, not every third-party calling app.
+
+This does not change call volume, Bluetooth routing, or the microphone. Android
+and the headset may still mute media during calls. Starting playout is not proof
+that audio is audible. See [Android audio focus](https://developer.android.com/media/optimize/audio-focus).
+
 ## Transport and compatibility
 
 Public IPC uses `audio.controls` and `audio.configure` for shared routing, plus
