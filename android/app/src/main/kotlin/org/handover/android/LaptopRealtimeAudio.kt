@@ -34,6 +34,7 @@ internal class LaptopRealtimeAudio(
 ) {
     private val appContext = context.applicationContext
     private var active: Session? = null
+    @Volatile private var callActive = false
 
     private inner class Session(val id: String, val profile: String) {
         val executor = Executors.newSingleThreadExecutor { task ->
@@ -59,6 +60,8 @@ internal class LaptopRealtimeAudio(
         var focusRequest: AudioFocusRequest? = null
         @Volatile var focusHeld = false
         @Volatile var standby = false
+        val callPolicy = LaptopCallAudioPolicy().apply { setCallActive(callActive) }
+        fun playoutAllowed() = callPolicy.mayPlay(focusHeld)
 
         fun current(): Boolean = !closed.get() && synchronized(this@LaptopRealtimeAudio) { active === this }
 
@@ -136,7 +139,7 @@ internal class LaptopRealtimeAudio(
                         override fun onWebRtcAudioTrackStop() {
                             audioTrackStarted.set(false)
                             reportedPlaying.set(false)
-                            if (current() && focusHeld && !standby) {
+                            if (current() && playoutAllowed() && !standby) {
                                 if (outputStoppedAt == 0L) outputStoppedAt = SystemClock.elapsedRealtime()
                                 stateChanged(id, "output_suspended")
                             }
@@ -187,7 +190,7 @@ internal class LaptopRealtimeAudio(
                 val createdPeer = createdFactory.createPeerConnection(rtcConfig, observer)
                     ?: error("PeerConnection unavailable")
                 peer = createdPeer
-                createdPeer.setAudioPlayout(focusHeld)
+                createdPeer.setAudioPlayout(playoutAllowed())
                 observations.scheduleWithFixedDelay({ observe() }, 2, 2, TimeUnit.SECONDS)
                 createdPeer.setRemoteDescription(object : SdpObserver {
                     override fun onCreateSuccess(description: SessionDescription) = Unit
@@ -242,8 +245,8 @@ internal class LaptopRealtimeAudio(
                 .setOnAudioFocusChangeListener { change ->
                     if (!current() || standby) return@setOnAudioFocusChangeListener
                     focusHeld = change == AudioManager.AUDIOFOCUS_GAIN
-                    runCatching { peer?.setAudioPlayout(focusHeld && !standby) }
-                    if (focusHeld) maybeReportPlaying() else {
+                    runCatching { peer?.setAudioPlayout(playoutAllowed() && !standby) }
+                    if (playoutAllowed()) maybeReportPlaying() else {
                         reportedPlaying.set(false)
                         stateChanged(id, "suspended")
                     }
@@ -272,7 +275,7 @@ internal class LaptopRealtimeAudio(
                 stateChanged(id, "standby")
             } else {
                 if (!acquireResources()) { stateChanged(id, "focus_unavailable"); finish(); return }
-                peer?.setAudioPlayout(focusHeld)
+                peer?.setAudioPlayout(playoutAllowed())
                 maybeReportPlaying()
             }
         }
@@ -284,10 +287,18 @@ internal class LaptopRealtimeAudio(
         }
 
         private fun maybeReportPlaying() {
-            if (current() && !standby && focusHeld && peerConnected.get() && audioTrackStarted.get() &&
+            if (current() && !standby && playoutAllowed() && peerConnected.get() && audioTrackStarted.get() &&
                 reportedPlaying.compareAndSet(false, true)) {
                 runCatching { playing(id) }
             }
+        }
+
+        fun applyCallPolicy() {
+            if (!current() || standby) return
+            reportedPlaying.set(false)
+            outputStoppedAt = 0L
+            runCatching { peer?.setAudioPlayout(playoutAllowed()) }
+            if (playoutAllowed()) maybeReportPlaying() else stateChanged(id, "suspended")
         }
 
         fun resumeAfterCall() {
@@ -297,7 +308,7 @@ internal class LaptopRealtimeAudio(
             val result = manager.requestAudioFocus(request)
             if (!current()) return
             focusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            runCatching { peer?.setAudioPlayout(focusHeld && !standby) }
+            runCatching { peer?.setAudioPlayout(playoutAllowed() && !standby) }
             if (focusHeld) maybeReportPlaying()
         }
 
@@ -307,7 +318,7 @@ internal class LaptopRealtimeAudio(
                 fail("connection recovery timed out")
                 return
             }
-            if (!standby && outputStoppedAt != 0L && focusHeld && SystemClock.elapsedRealtime() - outputStoppedAt >= 6_000) {
+            if (!standby && outputStoppedAt != 0L && playoutAllowed() && SystemClock.elapsedRealtime() - outputStoppedAt >= 6_000) {
                 fail("audio output recovery timed out")
                 return
             }
@@ -350,6 +361,23 @@ internal class LaptopRealtimeAudio(
         val session = synchronized(this) { active } ?: return
         if (session.id != id) return
         runCatching { session.executor.execute { if (session.current()) session.changeStandby(standby) } }
+    }
+
+    fun setCallActive(value: Boolean) {
+        if (callActive == value) return
+        callActive = value
+        val session = synchronized(this) { active } ?: return
+        session.callPolicy.setCallActive(value)
+        runCatching { session.executor.execute { session.applyCallPolicy() } }
+    }
+
+    fun listenDuringCall(enabled: Boolean): Boolean {
+        val session = synchronized(this) { active } ?: return false
+        if (!session.current() || !session.callPolicy.setOverride(enabled)) return false
+        return runCatching {
+            session.executor.execute { session.applyCallPolicy() }
+            true
+        }.getOrDefault(false)
     }
 
     fun resumeAfterCall() {

@@ -181,6 +181,7 @@ class HandoverForegroundService : Service() {
         }
         fun setLaptopAudioStreaming(enabled: Boolean): Boolean =
             activeTransport?.setLaptopAudioStreaming(enabled) == true
+        fun listenDuringCall(enabled: Boolean): Boolean = activeTransport?.listenDuringCall(enabled) == true
         fun toggleLaptopPlayback(): Boolean {
             val id = activeService?.laptopAudioId ?: return false
             return activeTransport?.toggleLaptopPlayback(id) == true
