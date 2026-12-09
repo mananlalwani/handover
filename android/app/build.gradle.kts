@@ -48,7 +48,8 @@ android {
         }
         release {
             signingConfig = signingConfigs.findByName("handoverRelease")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
