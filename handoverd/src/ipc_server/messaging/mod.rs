@@ -117,6 +117,43 @@ where
     .await
 }
 
+async fn stage_send_url(
+    file_url: &str,
+) -> Result<(String, PathBuf, String), (ErrorCode, &'static str)> {
+    let url = validate_file_url(file_url)
+        .await
+        .map_err(|code| (code, "invalid file"))?;
+    let path = Url::parse(&url)
+        .ok()
+        .and_then(|url| url.to_file_path().ok())
+        .and_then(|path| path.to_str().map(str::to_string))
+        .ok_or((ErrorCode::InvalidResource, "invalid file"))?;
+    let staged = tokio::task::spawn_blocking(move || {
+        let metadata = std::fs::metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.len() > handover_gmessages::staging::MAX_STAGED_BYTES {
+            return None;
+        }
+        handover_gmessages::staging::stage_send_copy(&path).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or((ErrorCode::InvalidMessagingCommand, "file is not usable"))?;
+    let Some(staged_str) = staged.to_str().map(str::to_owned) else {
+        cleanup_staged(&[staged]);
+        return Err((ErrorCode::InvalidMessagingCommand, "invalid file"));
+    };
+    Ok((url, staged, staged_str))
+}
+
+fn cleanup_staged(staged_files: &[PathBuf]) {
+    for staged in staged_files {
+        if let Some(dir) = staged.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 pub(crate) async fn handle_send_file<W>(
     conversation_id: ConversationId,
     file_url: String,
@@ -129,63 +166,19 @@ pub(crate) async fn handle_send_file<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    let url = match validate_file_url(&file_url).await {
-        Ok(url) => url,
-        Err(code) => {
-            write_json_line(writer, &ServerMessage::protocol_error(code, "invalid file")).await?;
+    let (url, _staged, path) = match stage_send_url(&file_url).await {
+        Ok(result) => result,
+        Err((code, message)) => {
+            write_json_line(writer, &ServerMessage::protocol_error(code, message)).await?;
             return Ok(true);
         }
-    };
-    let path = Url::parse(&url)
-        .ok()
-        .and_then(|url| url.to_file_path().ok())
-        .and_then(|path| path.to_str().map(str::to_string));
-    let Some(path) = path else {
-        write_json_line(
-            writer,
-            &ServerMessage::protocol_error(ErrorCode::InvalidResource, "invalid file"),
-        )
-        .await?;
-        return Ok(true);
-    };
-    // Bound and copy outbound attachments into daemon-owned staging off the
-    // async worker thread before the helper opens them.
-    let staged = tokio::task::spawn_blocking(move || {
-        let metadata = std::fs::metadata(&path).ok()?;
-        if !metadata.is_file() || metadata.len() > handover_gmessages::staging::MAX_STAGED_BYTES {
-            return None;
-        }
-        handover_gmessages::staging::stage_send_copy(&path).ok()
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(staged) = staged else {
-        write_json_line(
-            writer,
-            &ServerMessage::protocol_error(
-                ErrorCode::InvalidMessagingCommand,
-                "file is not usable",
-            ),
-        )
-        .await?;
-        return Ok(true);
-    };
-    let path = staged.to_str().map(str::to_string);
-    let Some(path) = path else {
-        write_json_line(
-            writer,
-            &ServerMessage::protocol_error(ErrorCode::InvalidMessagingCommand, "invalid file"),
-        )
-        .await?;
-        return Ok(true);
     };
     let account = conversation_id.account_id.as_str().to_string();
     let conversation = conversation_id.local_id.clone();
     request_send(
         MessagingCommand::SendMedia {
             conversation_id,
-            file_url: url.clone(),
+            file_url: url,
             caption: caption.clone(),
         },
         move |request_id| handover_gmessages::contract::HelperCommand::SendMedia {
@@ -227,77 +220,27 @@ where
         .await?;
         return Ok(true);
     }
-    let mut staged_files: Vec<PathBuf> = Vec::new();
+    let mut staged_files = Vec::new();
     let mut paths = Vec::new();
     for file_url in &file_urls {
-        let path = match validate_file_url(file_url)
-            .await
-            .ok()
-            .and_then(|url| Url::parse(&url).ok())
-            .and_then(|url| url.to_file_path().ok())
-        {
-            Some(path) => path,
-            None => {
-                for staged in &staged_files {
-                    if let Some(dir) = staged.parent() {
-                        let _ = std::fs::remove_dir_all(dir);
-                    }
-                }
+        match stage_send_url(file_url).await {
+            Ok((_url, staged, staged_str)) => {
+                staged_files.push(staged);
+                paths.push(staged_str);
+            }
+            Err((_code, _)) => {
+                cleanup_staged(&staged_files);
                 write_json_line(
                     writer,
                     &ServerMessage::protocol_error(
                         ErrorCode::InvalidMessagingCommand,
-                        "invalid attachment",
+                        "attachment is not usable",
                     ),
                 )
                 .await?;
                 return Ok(true);
             }
-        };
-        let staged = tokio::task::spawn_blocking(move || {
-            path.to_str()
-                .and_then(|path| handover_gmessages::staging::stage_send_copy(path).ok())
-        })
-        .await
-        .ok()
-        .flatten();
-        let Some(staged_path) = staged else {
-            for staged in &staged_files {
-                if let Some(dir) = staged.parent() {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
-            }
-            write_json_line(
-                writer,
-                &ServerMessage::protocol_error(
-                    ErrorCode::InvalidMessagingCommand,
-                    "attachment is not usable",
-                ),
-            )
-            .await?;
-            return Ok(true);
-        };
-        let Some(staged_str) = staged_path.to_str().map(str::to_owned) else {
-            if let Some(dir) = staged_path.parent() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-            for staged in &staged_files {
-                if let Some(dir) = staged.parent() {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
-            }
-            write_json_line(
-                writer,
-                &ServerMessage::protocol_error(
-                    ErrorCode::InvalidMessagingCommand,
-                    "attachment is not usable",
-                ),
-            )
-            .await?;
-            return Ok(true);
-        };
-        staged_files.push(staged_path);
-        paths.push(staged_str);
+        }
     }
     let account = conversation_id.account_id.as_str().to_owned();
     let conversation = conversation_id.local_id.clone();
@@ -492,15 +435,29 @@ where
     .await
 }
 
-pub(crate) async fn handle_sync<W>(
+async fn fire_account_command<W: AsyncWrite + Unpin>(
+    account_id: MessagingAccountId,
+    command: handover_gmessages::contract::HelperCommand,
+    writer: &mut W,
+    hub: &MessagingHub,
+) -> Result<bool, IpcError> {
+    let response = match hub.fire(command).await {
+        Ok(()) => ServerMessage::new(ServerPayload::AccountAccepted { account_id }),
+        Err(error) => {
+            let (code, message) = helper_call_error(error);
+            ServerMessage::protocol_error(code, message)
+        }
+    };
+    write_json_line(writer, &response).await?;
+    Ok(true)
+}
+
+pub(crate) async fn handle_sync<W: AsyncWrite + Unpin>(
     account_id: MessagingAccountId,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
     messaging: &Option<MessagingHub>,
-) -> Result<bool, IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
+) -> Result<bool, IpcError> {
     let known = state
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -525,37 +482,22 @@ where
             return Ok(true);
         }
     };
-    match hub
-        .fire(handover_gmessages::contract::HelperCommand::Sync {
-            account: account_id.as_str().into(),
-        })
-        .await
-    {
-        Ok(()) => {
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::AccountAccepted { account_id }),
-            )
-            .await?;
-            Ok(true)
-        }
-        Err(error) => {
-            let (code, message) = helper_call_error(error);
-            write_json_line(writer, &ServerMessage::protocol_error(code, message)).await?;
-            Ok(true)
-        }
-    }
+    let account = account_id.as_str().into();
+    fire_account_command(
+        account_id,
+        handover_gmessages::contract::HelperCommand::Sync { account },
+        writer,
+        hub,
+    )
+    .await
 }
 
-pub(crate) async fn handle_login<W>(
+pub(crate) async fn handle_login<W: AsyncWrite + Unpin>(
     account_id: MessagingAccountId,
     bundle_b64: String,
     writer: &mut W,
     messaging: &Option<MessagingHub>,
-) -> Result<bool, IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
+) -> Result<bool, IpcError> {
     if account_id.as_str().is_empty() || account_id.as_str().len() > 128 {
         write_json_line(
             writer,
@@ -601,37 +543,23 @@ where
     // The bundle travels the local socket and the local helper pipe only.
     // It is never logged, never stored by the daemon, and never argv.
     let account = account_id.as_str().to_string();
-    match hub
-        .fire(handover_gmessages::contract::HelperCommand::Login {
+    fire_account_command(
+        account_id,
+        handover_gmessages::contract::HelperCommand::Login {
             account,
             bundle_b64,
-        })
-        .await
-    {
-        Ok(()) => {
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::AccountAccepted { account_id }),
-            )
-            .await?;
-            Ok(true)
-        }
-        Err(error) => {
-            let (code, message) = helper_call_error(error);
-            write_json_line(writer, &ServerMessage::protocol_error(code, message)).await?;
-            Ok(true)
-        }
-    }
+        },
+        writer,
+        hub,
+    )
+    .await
 }
 
-pub(crate) async fn handle_logout<W>(
+pub(crate) async fn handle_logout<W: AsyncWrite + Unpin>(
     account_id: MessagingAccountId,
     writer: &mut W,
     messaging: &Option<MessagingHub>,
-) -> Result<bool, IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
+) -> Result<bool, IpcError> {
     let hub = match require_messaging_hub(messaging) {
         Ok(hub) => hub,
         Err((code, message)) => {
@@ -642,26 +570,14 @@ where
     // Revocation happens helper-side (remote revoke plus local secret
     // deletion); the daemon drops its copy when AccountRemoved arrives.
     // Acceptance here means the request was queued, not that access is gone.
-    match hub
-        .fire(handover_gmessages::contract::HelperCommand::Logout {
-            account: account_id.as_str().into(),
-        })
-        .await
-    {
-        Ok(()) => {
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::AccountAccepted { account_id }),
-            )
-            .await?;
-            Ok(true)
-        }
-        Err(error) => {
-            let (code, message) = helper_call_error(error);
-            write_json_line(writer, &ServerMessage::protocol_error(code, message)).await?;
-            Ok(true)
-        }
-    }
+    let account = account_id.as_str().into();
+    fire_account_command(
+        account_id,
+        handover_gmessages::contract::HelperCommand::Logout { account },
+        writer,
+        hub,
+    )
+    .await
 }
 
 pub(crate) async fn handle_conversations<W>(

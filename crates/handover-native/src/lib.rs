@@ -777,34 +777,24 @@ impl NativeBackend {
     /// Ask the live session to request a fresh notification sync. Returns
     /// false when the peer has no active session.
     pub fn request_notifications_sync(&self, peer_id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.active.contains_key(peer_id) {
-            return false;
-        }
-        let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER {
-            return false;
-        }
-        queue.push(Message::NotificationsRequest {
-            protocol: WIRE_VERSION,
-        });
-        true
+        self.queue_simple(
+            peer_id,
+            Message::NotificationsRequest {
+                protocol: WIRE_VERSION,
+            },
+        )
+        .is_ok()
     }
 
     pub fn request_contacts_sync(&self, peer_id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.active.contains_key(peer_id) {
-            return false;
-        }
-        let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER {
-            return false;
-        }
-        queue.push(Message::ContactsRequest {
-            protocol: WIRE_VERSION,
-            chunked: true,
-        });
-        true
+        self.queue_simple(
+            peer_id,
+            Message::ContactsRequest {
+                protocol: WIRE_VERSION,
+                chunked: true,
+            },
+        )
+        .is_ok()
     }
 
     pub fn call_control(
@@ -817,22 +807,17 @@ impl NativeBackend {
         if !matches!(action, "place" | "answer" | "decline" | "hangup") {
             return Err(NativeCommandError::QueueFull);
         }
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.active.contains_key(peer_id) {
-            return Err(NativeCommandError::Offline);
-        }
-        let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER {
-            return Err(NativeCommandError::QueueFull);
-        }
         let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        queue.push(Message::CallControl {
-            protocol: WIRE_VERSION,
-            request_id: request_id.clone(),
-            action: action.into(),
-            address,
-            generation,
-        });
+        self.queue_simple(
+            peer_id,
+            Message::CallControl {
+                protocol: WIRE_VERSION,
+                request_id: request_id.clone(),
+                action: action.into(),
+                address,
+                generation,
+            },
+        )?;
         Ok(request_id)
     }
 
@@ -860,40 +845,25 @@ impl NativeBackend {
             ),
             MediaCommand::Seek { .. } => return Err(NativeCommandError::QueueFull),
         };
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.active.contains_key(peer_id) {
-            return Err(NativeCommandError::Offline);
-        }
-        let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER {
-            return Err(NativeCommandError::QueueFull);
-        }
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        queue.push(Message::MediaControl {
+        self.queue_request(peer_id, |request_id| Message::MediaControl {
             protocol: WIRE_VERSION,
             request_id,
             player,
             action,
             position_ms,
-        });
-        Ok(())
+        })
     }
 
     /// Ask the live session to report its current media sessions. Returns
     /// false when the peer has no active session.
     pub fn request_media_sync(&self, peer_id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.active.contains_key(peer_id) {
-            return false;
-        }
-        let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER {
-            return false;
-        }
-        queue.push(Message::MediaRequest {
-            protocol: WIRE_VERSION,
-        });
-        true
+        self.queue_simple(
+            peer_id,
+            Message::MediaRequest {
+                protocol: WIRE_VERSION,
+            },
+        )
+        .is_ok()
     }
 
     /// Queue a user-visible liveness ping for a live native session.
