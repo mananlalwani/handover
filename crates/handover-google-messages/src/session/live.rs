@@ -431,12 +431,13 @@ impl RecoveredSession {
         http: &reqwest::Client,
         endpoint: &str,
         addresses: &[String],
+        rcs_group: bool,
         correlation: &std::sync::Mutex<(Zeroizing<String>, i32)>,
         replies: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
     ) -> Result<(Option<Conversation>, Zeroizing<String>), ProbeError> {
         let id = Uuid::new_v4().to_string();
         *correlation.lock().map_err(|_| ProbeError::NativeError)? = (Zeroizing::new(id.clone()), 9);
-        let payload = crate::mutation::open_conversation(addresses)?;
+        let payload = crate::mutation::open_conversation(addresses, rcs_group)?;
         let request = self.build_request(&id, 9, &payload, 2, Some(20_000_000))?;
         self.post_request(http, endpoint, &request).await?;
         let reply = replies.recv().await.ok_or(ProbeError::ReceiveFailed)?;
@@ -994,29 +995,50 @@ impl RecoveredSession {
                         let _ = result.send(false);
                         continue;
                     }
-                    let outcome = {
-                        let open = tokio::time::timeout(
-                            Duration::from_secs(20),
-                            self.open_conversation_on_stream(
-                                &short,
-                                endpoint,
-                                &addresses,
-                                &correlation,
-                                &mut reply_rx,
-                            ),
-                        );
-                        tokio::pin!(open);
-                        loop {
-                            tokio::select! {
-                                receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
-                                _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                outcome = &mut open => break outcome,
-                                push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
+                    // For group chats, try RCS first; fall back to MMS only if
+                    // the phone explicitly rejects RCS group creation.
+                    let attempts: &[bool] = if addresses.len() > 1 {
+                        &[true, false]
+                    } else {
+                        &[false]
+                    };
+                    let mut final_outcome = None;
+                    for &rcs_group in attempts {
+                        let outcome = {
+                            let open = tokio::time::timeout(
+                                Duration::from_secs(20),
+                                self.open_conversation_on_stream(
+                                    &short,
+                                    endpoint,
+                                    &addresses,
+                                    rcs_group,
+                                    &correlation,
+                                    &mut reply_rx,
+                                ),
+                            );
+                            tokio::pin!(open);
+                            loop {
+                                tokio::select! {
+                                    receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
+                                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
+                                    outcome = &mut open => break outcome,
+                                    push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
+                                }
+                            }
+                        };
+                        match outcome {
+                            Ok(Ok((None, inbox_id))) if rcs_group => {
+                                self.acknowledge(&short, endpoint, inbox_id).await?;
+                                continue;
+                            }
+                            other => {
+                                final_outcome = Some(other);
+                                break;
                             }
                         }
-                    };
-                    match outcome {
-                        Ok(Ok((Some(record), inbox_id))) => {
+                    }
+                    match final_outcome {
+                        Some(Ok(Ok((Some(record), inbox_id)))) => {
                             let mut records = vec![record];
                             state.conversations(&mut records, false)?;
                             self.rcs.conversations(&state.known);
@@ -1024,12 +1046,12 @@ impl RecoveredSession {
                             let _ = result.send(true);
                             self.acknowledge(&short, endpoint, inbox_id).await?;
                         }
-                        Ok(Ok((None, inbox_id))) => {
+                        Some(Ok(Ok((None, inbox_id)))) => {
                             let _ = result.send(false);
                             self.acknowledge(&short, endpoint, inbox_id).await?;
                         }
-                        Ok(Err(error)) => return Err(error),
-                        Err(_) => {
+                        Some(Ok(Err(error))) => return Err(error),
+                        Some(Err(_)) | None => {
                             let _ = result.send(false);
                             *correlation.lock().map_err(|_| ProbeError::NativeError)? =
                                 (Zeroizing::new(String::new()), 0);
