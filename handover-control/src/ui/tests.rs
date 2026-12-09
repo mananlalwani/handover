@@ -494,8 +494,8 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());
     assert_eq!(
         received.try_recv().unwrap(),
-        Method::NativeRing {
-            id: "phone-a".into()
+        Method::DeviceRing {
+            device_id: device(true).id,
         }
     );
     assert!(ui.model.borrow().notice.contains("queued"));
@@ -624,8 +624,8 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());
     assert_eq!(
         received.try_recv().unwrap(),
-        Method::NativePing {
-            id: "phone-a".into()
+        Method::DevicePing {
+            device_id: device(true).id,
         }
     );
     expand(&ui.body, "Desktop behavior");

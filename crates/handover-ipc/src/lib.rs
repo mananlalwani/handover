@@ -129,6 +129,16 @@ pub enum Method {
     DevicesList,
     #[serde(rename = "devices.rename")]
     DeviceRename { device_id: DeviceId, name: String },
+    #[serde(rename = "device.ping")]
+    DevicePing { device_id: DeviceId },
+    #[serde(rename = "device.ring")]
+    DeviceRing { device_id: DeviceId },
+    #[serde(rename = "device.lock")]
+    DeviceLock { device_id: DeviceId },
+    #[serde(rename = "device.keep_awake")]
+    DeviceKeepAwake { device_id: DeviceId, inhibit: bool },
+    #[serde(rename = "device.tethering")]
+    DeviceTethering { device_id: DeviceId },
     #[serde(rename = "native.peers")]
     NativePeers,
     #[serde(rename = "native.pending")]
@@ -139,16 +149,22 @@ pub enum Method {
     NativePair { id: String, code: String },
     #[serde(rename = "native.unpair")]
     NativeUnpair { id: String },
+    /// Legacy alias for `device.ping`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.ping")]
     NativePing { id: String },
+    /// Legacy alias for `device.ring`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.ring")]
     NativeRing { id: String },
+    /// Legacy alias for `device.lock`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.lock")]
     NativeLock { id: String },
+    /// Legacy alias for `device.keep_awake`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.keep_awake")]
     NativeKeepAwake { id: String, inhibit: bool },
+    /// Legacy alias for `device.tethering`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.tethering")]
     NativeTethering { id: String },
+    /// Legacy alias for `files.list`; kept for IPC v1 wire compatibility.
     #[serde(rename = "native.filesystem_list")]
     NativeFilesystemList { id: String, path: String },
     #[serde(rename = "screensaver.inhibit")]
@@ -1311,18 +1327,51 @@ impl Client {
         self.request_accepted(Method::NativeUnpair { id }).await
     }
 
+    pub async fn device_ping(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
+        self.request_accepted(Method::DevicePing { device_id })
+            .await
+    }
+
+    pub async fn device_ring(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
+        self.request_accepted(Method::DeviceRing { device_id })
+            .await
+    }
+
+    pub async fn device_lock(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
+        self.request_accepted(Method::DeviceLock { device_id })
+            .await
+    }
+
+    pub async fn device_keep_awake(
+        &mut self,
+        device_id: DeviceId,
+        inhibit: bool,
+    ) -> Result<(), IpcError> {
+        self.request_accepted(Method::DeviceKeepAwake { device_id, inhibit })
+            .await
+    }
+
+    pub async fn device_tethering(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
+        self.request_accepted(Method::DeviceTethering { device_id })
+            .await
+    }
+
+    #[deprecated(note = "use Client::device_ping with a DeviceId")]
     pub async fn native_ping(&mut self, id: String) -> Result<(), IpcError> {
         self.request_accepted(Method::NativePing { id }).await
     }
 
+    #[deprecated(note = "use Client::device_ring with a DeviceId")]
     pub async fn native_ring(&mut self, id: String) -> Result<(), IpcError> {
         self.request_accepted(Method::NativeRing { id }).await
     }
 
+    #[deprecated(note = "use Client::device_lock with a DeviceId")]
     pub async fn native_lock(&mut self, id: String) -> Result<(), IpcError> {
         self.request_accepted(Method::NativeLock { id }).await
     }
 
+    #[deprecated(note = "use Client::device_keep_awake with a DeviceId")]
     pub async fn native_keep_awake(&mut self, id: String, inhibit: bool) -> Result<(), IpcError> {
         self.request_accepted(Method::NativeKeepAwake { id, inhibit })
             .await
@@ -1413,10 +1462,12 @@ impl Client {
         .await
     }
 
+    #[deprecated(note = "use Client::device_tethering with a DeviceId")]
     pub async fn native_tethering(&mut self, id: String) -> Result<(), IpcError> {
         self.request_accepted(Method::NativeTethering { id }).await
     }
 
+    #[deprecated(note = "use Client::filesystem_page with a DeviceId")]
     pub async fn native_filesystem_list(
         &mut self,
         id: String,
@@ -1547,6 +1598,7 @@ impl Client {
         }
     }
 
+    #[deprecated(note = "use Client::call_control with a DeviceId")]
     pub async fn native_call(
         &mut self,
         id: String,
@@ -2911,6 +2963,48 @@ mod tests {
             serde_json::from_str::<Request>(&json).expect("request deserializes"),
             tethering
         );
+
+        let device_cases = [
+            (
+                Request::new(Method::DevicePing {
+                    device_id: DeviceId::new("native:peer-1"),
+                }),
+                r#"{"protocol":1,"method":"device.ping","device_id":"native:peer-1"}"#,
+            ),
+            (
+                Request::new(Method::DeviceRing {
+                    device_id: DeviceId::new("native:peer-1"),
+                }),
+                r#"{"protocol":1,"method":"device.ring","device_id":"native:peer-1"}"#,
+            ),
+            (
+                Request::new(Method::DeviceLock {
+                    device_id: DeviceId::new("native:peer-1"),
+                }),
+                r#"{"protocol":1,"method":"device.lock","device_id":"native:peer-1"}"#,
+            ),
+            (
+                Request::new(Method::DeviceKeepAwake {
+                    device_id: DeviceId::new("native:peer-1"),
+                    inhibit: true,
+                }),
+                r#"{"protocol":1,"method":"device.keep_awake","device_id":"native:peer-1","inhibit":true}"#,
+            ),
+            (
+                Request::new(Method::DeviceTethering {
+                    device_id: DeviceId::new("native:peer-1"),
+                }),
+                r#"{"protocol":1,"method":"device.tethering","device_id":"native:peer-1"}"#,
+            ),
+        ];
+        for (request, expected) in device_cases {
+            let json = serde_json::to_string(&request).expect("device request serializes");
+            assert_eq!(json, expected);
+            assert_eq!(
+                serde_json::from_str::<Request>(&json).expect("device request deserializes"),
+                request
+            );
+        }
     }
 
     #[test]
