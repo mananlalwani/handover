@@ -91,6 +91,7 @@ impl Window {
                 group,
                 replies,
                 reactions: model.can(MessagingCapability::Reactions),
+                delete_own: model.can(MessagingCapability::MessageDeleteOwn),
                 quote: message
                     .reply_to
                     .as_ref()

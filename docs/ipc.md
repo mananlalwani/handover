@@ -86,8 +86,13 @@ These protocol 1 methods operate on normalized IDs and work even while offline (
 | `messages.attachment_draft` / `messages.save_attachment_draft` | `conversation_id` / optional `file_url`, `mime`, `queued_files`, `revision` | `message_attachment_draft` |
 | `messages.send_files` | `conversation_id`, file URLs, optional caption | `message_accepted` |
 | `messages.attachment_send` | bound attachment draft (`resolve: true` to finalize) | `message_attachment_draft` |
+| `messages.open` | `account_id`, `addresses` | `message_accepted` (`request_id`) |
+| `messages.typing` | `conversation_id` | `conversation_accepted` |
+| `messages.delete` | `message_id` | `message_accepted` (`request_id`) |
+| `messages.archive_conversation` | `conversation_id`, `archived` | `message_accepted` (`request_id`) |
+| `messages.delete_conversation` | `conversation_id` | `message_accepted` (`request_id`) |
 
-- **Conversation settings:** desktop-only flags (`pinned`, `archived`, `muted`, `unread_reminder`) with optimistic `revision` checks, up to 512 records.
+- **Conversation settings:** desktop-only flags (`pinned`, `archived`, `muted`, `unread_reminder`) with optimistic `revision` checks, up to 512 records. Archiving in the UI also calls `messages.archive_conversation` when the account is online to sync archive state to the phone.
 - **Search, media & previews:** read saved history only (never fetch from the provider). Search caps queries at 256 chars / 16 prefix terms and returns up to 25 hits per page; media returns up to 16 attachment messages per page; context returns up to 22 messages around the anchor with an optional `cursor_next`.
 - **Drafts & attachment queues:** text and attachment drafts carry independent revisions (conflicts return `draft_conflict`). Up to 10 queued attachments per conversation; all uploads finish before submitting one message. Binding a draft to a `pending_operation` prevents concurrent edits until resolved (`Sent`/`Delivered`/`Displayed` clears the draft; `Failed`/`Rejected`/`Unknown` releases the binding and keeps the draft for manual review).
 

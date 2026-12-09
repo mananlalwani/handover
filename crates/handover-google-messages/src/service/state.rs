@@ -208,6 +208,8 @@ impl NativeHelper {
             | HelperCommand::SendMediaBatch { request_id, .. }
             | HelperCommand::React { request_id, .. }
             | HelperCommand::DeleteMessage { request_id, .. }
+            | HelperCommand::ArchiveConversation { request_id, .. }
+            | HelperCommand::DeleteConversation { request_id, .. }
             | HelperCommand::OpenConversation { request_id, .. } => {
                 vec![HelperEvent::CommandResult {
                     request_id,

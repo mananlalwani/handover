@@ -522,6 +522,26 @@ impl Client {
             .await
     }
 
+    pub async fn archive_conversation(
+        &mut self,
+        conversation_id: ConversationId,
+        archived: bool,
+    ) -> Result<String, IpcError> {
+        self.request_message_accepted(Method::MessagesArchiveConversation {
+            conversation_id,
+            archived,
+        })
+        .await
+    }
+
+    pub async fn delete_conversation(
+        &mut self,
+        conversation_id: ConversationId,
+    ) -> Result<String, IpcError> {
+        self.request_message_accepted(Method::MessagesDeleteConversation { conversation_id })
+            .await
+    }
+
     pub async fn open_conversation(
         &mut self,
         account_id: MessagingAccountId,

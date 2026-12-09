@@ -957,12 +957,19 @@ fn fake_server(
                             response("message_draft", json!({"draft":draft})),
                         );
                     }
-                    "messages.read" => send_json(
+                    "messages.read" | "messages.typing" => send_json(
                         &mut stream,
                         response(
                             "conversation_accepted",
                             json!({"conversation_id":conversation.id}),
                         ),
+                    ),
+                    "messages.archive_conversation"
+                    | "messages.delete"
+                    | "messages.delete_conversation"
+                    | "messages.open" => send_json(
+                        &mut stream,
+                        response("message_accepted", json!({"request_id": "fake-op"})),
                     ),
                     "contacts.list" => send_json(
                         &mut stream,

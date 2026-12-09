@@ -152,6 +152,9 @@ impl Window {
                         ServerPayload::ConversationUpdated { conversation } => {
                             selected == Some(&conversation.id)
                         }
+                        ServerPayload::ConversationRemoved { conversation_id } => {
+                            selected == Some(conversation_id)
+                        }
                         ServerPayload::AccountUpdated { account } => {
                             selected.is_some_and(|id| id.account_id == account.id)
                         }
@@ -808,11 +811,15 @@ impl Window {
                     self.schedule_sidebar();
                 }
             }
-            Reply::Accepted => {
-                if matches!(request, Request::Sync(_)) {
+            Reply::Accepted => match request {
+                Request::Sync(_) => {
                     self.model.borrow_mut().notice = "Reconnect requested.".into();
                 }
-            }
+                Request::OpenConversation(..) => {
+                    self.model.borrow_mut().notice = "Conversation opened.".into();
+                }
+                _ => {}
+            },
         }
         self.reconcile_attachment_sends();
     }
@@ -916,6 +923,30 @@ impl Window {
                     draft.error = error.message;
                     draft.conflict = error.code == Some(handover_ipc::ErrorCode::DraftConflict);
                 }
+            }
+            Request::Typing(_) => {}
+            Request::DeleteMessage(_) => {
+                self.model.borrow_mut().notice = if error.uncertain {
+                    "Delete outcome unknown. Check the conversation before trying again.".into()
+                } else {
+                    error.message
+                };
+            }
+            Request::ArchiveConversation(..) => {
+                self.model.borrow_mut().notice = format!(
+                    "Saved archive state on this computer, but phone sync failed: {}",
+                    error.message
+                );
+            }
+            Request::DeleteConversation(_) => {
+                self.model.borrow_mut().notice = if error.uncertain {
+                    "Delete outcome unknown. Check your phone before trying again.".into()
+                } else {
+                    error.message
+                };
+            }
+            Request::OpenConversation(..) => {
+                self.model.borrow_mut().notice = error.message;
             }
             Request::React(id, ..) => {
                 let message = if error.uncertain {

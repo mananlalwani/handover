@@ -775,6 +775,42 @@ where
                             publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
                         }
                     }
+                    HelperCommand::ArchiveConversation { request_id, account, conversation, archived } => {
+                        let allowed = helper.online.contains(&account)
+                            && !sends.contains_key(&account)
+                            && !mutating.contains(&account)
+                            && helper.conversations.contains_key(&(account.clone(), conversation.clone()));
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let command = LiveCommand::ArchiveConversation { conversation, archived, result };
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, Some(request_id), ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        }
+                    }
+                    HelperCommand::DeleteConversation { request_id, account, conversation } => {
+                        let allowed = helper.online.contains(&account)
+                            && !sends.contains_key(&account)
+                            && !mutating.contains(&account)
+                            && helper.conversations.get(&(account.clone(), conversation.clone())).is_some_and(|model| model.capabilities.contains(&handover_core::messaging::MessagingCapability::ConversationDelete));
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let command = LiveCommand::DeleteConversation { conversation, result };
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, Some(request_id), ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        }
+                    }
                     HelperCommand::Typing { account, conversation } => {
                         let allowed = helper.online.contains(&account)
                             && !mutating.contains(&account)
@@ -924,7 +960,7 @@ where
                 let (account, request_id, ok) = result.map_err(std::io::Error::other)?;
                 mutating.remove(&account);
                 if let Some(request_id) = request_id {
-                    publish(events, HelperEvent::CommandResult { request_id, ok, error: (!ok).then(|| "Reaction was not confirmed. Check the message before retrying.".into()) }).await?;
+                    publish(events, HelperEvent::CommandResult { request_id, ok, error: (!ok).then(|| "Action was not confirmed. Check the conversation before retrying.".into()) }).await?;
                     if !workers.contains_key(&account) && helper.confirmed.contains_key(&account) {
                         // Restore receive ownership without replaying the mutation.
                         helper.pending_sync = Some(account);
@@ -995,6 +1031,10 @@ where
                             LiveEvent::ConversationUpdates(records) => {
                                 for record in &records { helper.conversations.insert((account.clone(), record.id.local_id.clone()), record.clone()); }
                                 publish_page(events, account.clone(), records, None).await?;
+                            }
+                            LiveEvent::ConversationRemoved(conversation) => {
+                                helper.conversations.remove(&(account.clone(), conversation.clone()));
+                                publish(events, HelperEvent::ConversationRemoved { account: account.clone(), conversation }).await?;
                             }
                             LiveEvent::History { conversation, fetch_id, page } => {
                                 if helper.inflight_history.as_ref().is_some_and(|request| request.account == account) {

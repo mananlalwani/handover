@@ -61,6 +61,9 @@ pub(super) fn wire_conversation(
                 handover_core::messaging::MessagingCapability::MessageDeleteOwn => {
                     Some("message_delete_own".to_owned())
                 }
+                handover_core::messaging::MessagingCapability::ConversationDelete => {
+                    Some("conversation_delete".to_owned())
+                }
                 _ => None,
             })
             .collect(),

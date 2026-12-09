@@ -409,6 +409,63 @@ where
     .await
 }
 
+pub(crate) async fn handle_archive_conversation<W>(
+    conversation_id: ConversationId,
+    archived: bool,
+    writer: &mut W,
+    state: &Arc<RwLock<StateStore>>,
+    messaging: &Option<MessagingHub>,
+) -> Result<bool, IpcError>
+where
+    W: AsyncWrite + Unpin,
+{
+    let account = conversation_id.account_id.as_str().to_string();
+    let conversation = conversation_id.local_id.clone();
+    request_messaging(
+        MessagingCommand::ArchiveConversation {
+            conversation_id: conversation_id.clone(),
+            archived,
+        },
+        move |request_id| handover_google_messages::contract::HelperCommand::ArchiveConversation {
+            request_id,
+            account,
+            conversation,
+            archived,
+        },
+        writer,
+        state,
+        messaging,
+    )
+    .await
+}
+
+pub(crate) async fn handle_delete_conversation<W>(
+    conversation_id: ConversationId,
+    writer: &mut W,
+    state: &Arc<RwLock<StateStore>>,
+    messaging: &Option<MessagingHub>,
+) -> Result<bool, IpcError>
+where
+    W: AsyncWrite + Unpin,
+{
+    let account = conversation_id.account_id.as_str().to_string();
+    let conversation = conversation_id.local_id.clone();
+    request_messaging(
+        MessagingCommand::DeleteConversation {
+            conversation_id: conversation_id.clone(),
+        },
+        move |request_id| handover_google_messages::contract::HelperCommand::DeleteConversation {
+            request_id,
+            account,
+            conversation,
+        },
+        writer,
+        state,
+        messaging,
+    )
+    .await
+}
+
 pub(crate) async fn handle_open_conversation<W>(
     account_id: MessagingAccountId,
     addresses: Vec<String>,

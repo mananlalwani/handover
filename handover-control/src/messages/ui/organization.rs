@@ -2,7 +2,7 @@ use super::*;
 
 impl Window {
     pub(super) fn change_organization(self: &Rc<Self>, index: usize, value: bool) {
-        let settings = {
+        let (settings, sync_archive) = {
             let model = self.model.borrow();
             let Some(id) = model.selected.clone() else {
                 return;
@@ -12,16 +12,23 @@ impl Window {
                 .settings
                 .get(&id)
                 .cloned()
-                .unwrap_or_else(|| ConversationSettings::new(id));
+                .unwrap_or_else(|| ConversationSettings::new(id.clone()));
             match index {
                 0 => settings.pinned = value,
                 1 => settings.archived = value,
                 2 => settings.muted = value,
                 _ => settings.unread_reminder = value,
             }
-            settings
+            let online = model.accounts.iter().any(|account| {
+                account.id == id.account_id && account.connected && account.authenticated
+            });
+            let sync_archive = (index == 1 && online).then_some((id, value));
+            (settings, sync_archive)
         };
         self.request(Request::SaveSettings(settings));
+        if let Some((id, archived)) = sync_archive {
+            self.request(Request::ArchiveConversation(id, archived));
+        }
         self.render_organization();
     }
     pub(super) fn render_organization(&self) {

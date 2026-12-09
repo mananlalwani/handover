@@ -335,7 +335,11 @@ impl MessagingStore {
             }
             | MessagingCommand::TypingStart {
                 conversation_id, ..
-            } => {
+            }
+            | MessagingCommand::ArchiveConversation {
+                conversation_id, ..
+            }
+            | MessagingCommand::DeleteConversation { conversation_id } => {
                 let conversation = self
                     .conversations
                     .get(conversation_id)

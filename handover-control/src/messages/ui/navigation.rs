@@ -689,6 +689,29 @@ impl Window {
                 content.append(&button);
             }
         }
+        if message.sender.is_self
+            && !message.deleted
+            && self
+                .model
+                .borrow()
+                .can(MessagingCapability::MessageDeleteOwn)
+        {
+            let delete = gtk::Button::with_label("Delete message…");
+            delete.add_css_class("flat");
+            delete.add_css_class("error");
+            let weak = Rc::downgrade(self);
+            let id = message.id.clone();
+            let popup = popover.downgrade();
+            delete.connect_clicked(move |_| {
+                if let Some(popup) = popup.upgrade() {
+                    popup.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.confirm_delete_message(id.clone());
+                }
+            });
+            content.append(&delete);
+        }
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .max_content_height(420)
@@ -718,6 +741,243 @@ impl Window {
         self.request(Request::React(id.clone(), emoji.into(), remove));
         self.render_status();
     }
+    pub(super) fn confirm_delete_message(self: &Rc<Self>, id: MessageId) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Delete message?"),
+            Some("This removes your message on your phone and on this computer."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("delete", "Delete");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if response == "delete"
+                && let Some(this) = weak.upgrade()
+            {
+                this.delete_message(&id);
+            }
+        });
+        dialog.present();
+    }
+    pub(super) fn delete_message(&self, id: &MessageId) {
+        let model = self.model.borrow();
+        if model.selected.as_ref() != Some(&id.conversation_id)
+            || !model.can(MessagingCapability::MessageDeleteOwn)
+            || self
+                .pending
+                .borrow()
+                .values()
+                .any(|request| matches!(request, Request::DeleteMessage(target) if target == id))
+        {
+            return;
+        }
+        drop(model);
+        self.request(Request::DeleteMessage(id.clone()));
+        self.render_status();
+    }
+    pub(super) fn confirm_delete_conversation(self: &Rc<Self>, id: ConversationId) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Delete conversation?"),
+            Some("This removes the conversation on your phone and on this computer."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("delete", "Delete");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if response == "delete"
+                && let Some(this) = weak.upgrade()
+            {
+                this.delete_conversation(&id);
+            }
+        });
+        dialog.present();
+    }
+    pub(super) fn delete_conversation(&self, id: &ConversationId) {
+        let model = self.model.borrow();
+        if model.selected.as_ref() != Some(id)
+            || !model.can(MessagingCapability::ConversationDelete)
+            || self.pending.borrow().values().any(
+                |request| matches!(request, Request::DeleteConversation(target) if target == id),
+            )
+        {
+            return;
+        }
+        drop(model);
+        self.request(Request::DeleteConversation(id.clone()));
+        self.render_status();
+    }
+    pub(super) fn open_new_conversation_dialog(self: &Rc<Self>) {
+        let online_accounts = {
+            let model = self.model.borrow();
+            if !model.connected {
+                return;
+            }
+            model
+                .accounts
+                .iter()
+                .filter(|account| account.connected && account.authenticated)
+                .map(|account| (account.id.clone(), account.label.clone()))
+                .collect::<Vec<_>>()
+        };
+        if online_accounts.is_empty() {
+            return;
+        }
+        let dialog = gtk::Window::builder()
+            .title("New conversation")
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .default_width(380)
+            .build();
+        close_on_escape(&dialog);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        body.set_margin_top(16);
+        body.set_margin_bottom(16);
+        body.set_margin_start(16);
+        body.set_margin_end(16);
+
+        let account_picker = if online_accounts.len() > 1 {
+            let labels = online_accounts
+                .iter()
+                .map(|(_, label)| label.as_str())
+                .collect::<Vec<_>>();
+            let dropdown = gtk::DropDown::from_strings(&labels);
+            if let Some(current) = self.filter.borrow().as_ref()
+                && let Some(index) = online_accounts.iter().position(|(id, _)| id == current)
+            {
+                dropdown.set_selected(index as u32);
+            }
+            let account_label = gtk::Label::new(Some("Account"));
+            account_label.set_xalign(0.0);
+            account_label.add_css_class("dim-label");
+            body.append(&account_label);
+            body.append(&dropdown);
+            Some(dropdown)
+        } else {
+            None
+        };
+
+        let recipients_label = gtk::Label::new(Some("Phone number or numbers"));
+        recipients_label.set_xalign(0.0);
+        recipients_label.add_css_class("dim-label");
+        body.append(&recipients_label);
+
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some("+1 555 010 9999 (comma-separated for group)"));
+        entry.set_activates_default(true);
+        body.append(&entry);
+
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        actions.set_halign(gtk::Align::End);
+        let cancel = gtk::Button::with_label("Cancel");
+        let start = gtk::Button::with_label("Start");
+        start.add_css_class("suggested-action");
+        start.set_sensitive(false);
+        actions.append(&cancel);
+        actions.append(&start);
+        body.append(&actions);
+
+        dialog.set_child(Some(&body));
+        dialog.set_default_widget(Some(&start));
+
+        let parse_addresses = |raw: &str| -> Vec<String> {
+            raw.split([',', ';'])
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+
+        let start_weak = start.downgrade();
+        entry.connect_changed(move |entry| {
+            if let Some(start) = start_weak.upgrade() {
+                start.set_sensitive(!parse_addresses(entry.text().as_str()).is_empty());
+            }
+        });
+
+        let dialog_weak = dialog.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(dialog) = dialog_weak.upgrade() {
+                dialog.close();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        let dialog_weak = dialog.downgrade();
+        let entry_weak = entry.downgrade();
+        let picker_weak = account_picker.as_ref().map(gtk::DropDown::downgrade);
+        let account_ids = online_accounts
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        start.connect_clicked(move |_| {
+            let Some(entry) = entry_weak.upgrade() else {
+                return;
+            };
+            let addresses = parse_addresses(entry.text().as_str());
+            if addresses.is_empty() {
+                return;
+            }
+            let selected_index = picker_weak
+                .as_ref()
+                .and_then(|picker| picker.upgrade())
+                .map(|picker| picker.selected() as usize)
+                .unwrap_or(0);
+            let Some(account_id) = account_ids.get(selected_index).cloned() else {
+                return;
+            };
+            if let Some(this) = weak.upgrade() {
+                this.model.borrow_mut().notice = "Opening conversation…".into();
+                this.request(Request::OpenConversation(account_id, addresses));
+                this.render_status();
+            }
+            if let Some(dialog) = dialog_weak.upgrade() {
+                dialog.close();
+            }
+        });
+
+        dialog.present();
+        entry.grab_focus();
+    }
+    pub(super) fn maybe_send_typing(&self, id: &ConversationId, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        {
+            let model = self.model.borrow();
+            if model.selected.as_ref() != Some(id) || !model.can(MessagingCapability::TypingSend) {
+                return;
+            }
+        }
+        if self
+            .pending
+            .borrow()
+            .values()
+            .any(|request| matches!(request, Request::Typing(target) if target == id))
+        {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let throttled = self
+            .last_typing
+            .borrow()
+            .as_ref()
+            .is_some_and(|(last_id, sent_at)| {
+                last_id == id && now.duration_since(*sent_at) < std::time::Duration::from_secs(5)
+            });
+        if throttled {
+            return;
+        }
+        *self.last_typing.borrow_mut() = Some((id.clone(), now));
+        self.request(Request::Typing(id.clone()));
+    }
     pub(super) fn edited(self: &Rc<Self>) {
         if self.updating.get() {
             return;
@@ -733,13 +993,11 @@ impl Window {
             )
         };
         if let Some(id) = id.clone() {
-            self.model.borrow_mut().edit(
-                id.clone(),
-                buffer
-                    .text(&buffer.start_iter(), &buffer.end_iter(), false)
-                    .to_string(),
-                reply,
-            );
+            let text = buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                .to_string();
+            self.maybe_send_typing(&id, &text);
+            self.model.borrow_mut().edit(id.clone(), text, reply);
         }
         if let Some(id) = id
             && let Some(draft) = self.model.borrow_mut().drafts.get_mut(&id)

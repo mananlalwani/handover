@@ -549,6 +549,13 @@ pub enum MessagingCommand {
     DeleteMessage {
         message_id: MessageId,
     },
+    ArchiveConversation {
+        conversation_id: ConversationId,
+        archived: bool,
+    },
+    DeleteConversation {
+        conversation_id: ConversationId,
+    },
     OpenConversation {
         account_id: MessagingAccountId,
         addresses: Vec<String>,
@@ -589,7 +596,11 @@ impl MessagingCommand {
             }
             | Self::TypingStart {
                 conversation_id, ..
-            } => conversation_id.clone(),
+            }
+            | Self::ArchiveConversation {
+                conversation_id, ..
+            }
+            | Self::DeleteConversation { conversation_id } => conversation_id.clone(),
             Self::React { message_id, .. }
             | Self::Unreact { message_id, .. }
             | Self::DeleteMessage { message_id } => message_id.conversation_id.clone(),
@@ -840,6 +851,19 @@ pub fn validate_command(
             if !target.sender.is_self {
                 return Err(ValidationError::NotOwnMessage);
             }
+            Ok(())
+        }
+        MessagingCommand::ArchiveConversation {
+            conversation_id, ..
+        } => {
+            let conversation = conversation.ok_or(ValidationError::UnknownConversation)?;
+            require_conversation_match(&conversation.id, conversation_id)?;
+            Ok(())
+        }
+        MessagingCommand::DeleteConversation { conversation_id } => {
+            let conversation = conversation.ok_or(ValidationError::UnknownConversation)?;
+            require_conversation_match(&conversation.id, conversation_id)?;
+            require_capability(conversation, MessagingCapability::ConversationDelete)?;
             Ok(())
         }
         MessagingCommand::OpenConversation {

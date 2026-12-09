@@ -37,6 +37,11 @@ pub enum Request {
     Send(MessageDraft),
     Attachment(MessageDraft, Vec<String>, u64),
     Read(ConversationId, Option<MessageId>),
+    Typing(ConversationId),
+    DeleteMessage(MessageId),
+    ArchiveConversation(ConversationId, bool),
+    DeleteConversation(ConversationId),
+    OpenConversation(MessagingAccountId, Vec<String>),
 }
 
 pub enum Reply {
@@ -248,7 +253,11 @@ async fn retry(
 async fn execute(path: PathBuf, request: Request) -> Result<Reply, Failure> {
     let sending = matches!(
         request,
-        Request::Send(_) | Request::Attachment(..) | Request::React(..)
+        Request::Send(_)
+            | Request::Attachment(..)
+            | Request::React(..)
+            | Request::DeleteMessage(_)
+            | Request::DeleteConversation(_)
     );
     let result = tokio::time::timeout(Duration::from_secs(255), async {
         let mut client = Client::connect_to(path).await?;
@@ -337,6 +346,26 @@ async fn execute(path: PathBuf, request: Request) -> Result<Reply, Failure> {
             }
             Request::Read(id, message) => {
                 client.mark_conversation_read(id, message).await?;
+                Reply::Accepted
+            }
+            Request::Typing(id) => {
+                client.start_typing(id).await?;
+                Reply::Accepted
+            }
+            Request::DeleteMessage(id) => {
+                client.delete_message(id).await?;
+                Reply::Accepted
+            }
+            Request::ArchiveConversation(id, archived) => {
+                client.archive_conversation(id, archived).await?;
+                Reply::Accepted
+            }
+            Request::DeleteConversation(id) => {
+                client.delete_conversation(id).await?;
+                Reply::Accepted
+            }
+            Request::OpenConversation(account, addresses) => {
+                client.open_conversation(account, addresses).await?;
                 Reply::Accepted
             }
         })
