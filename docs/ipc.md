@@ -44,19 +44,9 @@ response carries `"protocol":1`. A socket read can contain part of a record or
 several records. Retain partial bytes until their newline, including when other
 async work completes. Escaped newlines inside strings are JSON content.
 
-Collection responses with chunk variants and snapshot chunks target 1 MiB. An individual
-normalized record can use the 2 MiB hard line limit. This headroom matters when
-a helper event fits its own 1 MiB limit but grows as normalization adds scoped
-IDs or sender details. Writers reserve a byte for the trailing newline. Readers
-must accept the larger records while bounding incomplete input. Older clients
-that only accept 1 MiB cannot read these exceptional records.
-
-Subscription and recovery snapshots have aggregate limits of 16 MiB of JSON
-content and 256 chunks. Count envelopes as well as records. Reject an excessive
-or interrupted assembly and reconnect. Never publish part of a snapshot or
-silently discard a record to make a response fit. Rust clients return
-`IpcError::SnapshotTooLarge` on aggregate overflow and `IpcError::LineTooLong` on
-line overflow.
+Each record is bounded to 16 MiB (`MAX_LINE_BYTES`), including the trailing
+newline. Writers reject oversized lines with `IpcError::LineTooLong` instead of
+truncating records. Readers bound incomplete input to the same limit.
 
 The daemon admits at most 64 IPC connections. Pre-subscription reads and writes
 have 15-second deadlines. A slow connection can be closed without stopping other
@@ -103,16 +93,10 @@ typing/read state, and messaging events. `shares` enables transient received,
 progress, and result events. `audio.subscribe` separately enables audio state.
 Contacts and message history have their own requests.
 
-The initial response is `subscribed`, or a contiguous sequence of
-`subscribed_chunk` records. Its collections are:
+The initial response is `subscribed`. Its collections are:
 
 - `devices`, `notifications`, `media_sessions`, and `calls`;
 - `messaging_accounts`, `conversations`, `typing_states`, and `read_states`.
-
-Each chunk has `done:false` until the final `done:true`. Concatenate each
-collection in order, then replace the published view once. Do not combine
-`subscribed_chunk` with `snapshot_chunk`, or accept another response or event
-inside an unfinished sequence.
 
 ## Events and recovery
 
@@ -128,26 +112,23 @@ ID; do not duplicate entries or replay historical alerts just because a client
 reconnected.
 
 The daemon's broadcast channel retains 64 events. A lagging subscriber receives
-`snapshot`, or contiguous `snapshot_chunk` records, containing current state for
-its subscribed collections. Replace that state after the whole snapshot arrives.
+a `snapshot` containing current state for its subscribed collections. Replace
+that state when the snapshot arrives.
 Before taking the recovery snapshot, the daemon drops the stale event backlog
 and registers for new events. Events arriving during snapshot delivery follow it;
 superseded events do not replay older values over the replacement state.
 The daemon does not promise to replay each missed transition or transient event.
 Messaging outgoing-operation state and audio state can follow separately.
 
-On EOF, malformed framing, unsupported protocol, or incomplete assembly, discard
-the connection and its partial buffers. Reconnect and subscribe again. Cached
-views must not become authoritative, and previously accepted commands must not
-be resent as part of recovery.
+On EOF, malformed framing, or unsupported protocol, discard the connection and
+its partial buffers. Reconnect and subscribe again. Cached views must not
+become authoritative, and previously accepted commands must not be resent as
+part of recovery.
 
-The same Rust assembly budget also applies to complete-list responses. These include `notifications_chunk`, `media_chunk`, `contacts_chunk`, `conversations_chunk`,
-and `outgoing_operations`, each with `done` marking completion. These are distinct
-from subscription snapshot chunks. Message history uses `messages.history` and
-returns `history` with an optional `cursor_next`. Treat that cursor as opaque;
-stop paging when it is absent or repeats. History pages can contain one large
-message, so the hard line limit applies even though ordinary pages target a
-smaller budget.
+Message history uses `messages.history` and returns `history` with an optional
+`cursor_next`. Treat that cursor as opaque; stop paging when it is absent or
+repeats. History pages target a smaller budget, with the 16 MiB hard line limit
+still bounding any single large message.
 
 ## Acceptance and outcomes
 

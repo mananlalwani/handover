@@ -7,7 +7,7 @@ use handover_core::{
 };
 use handover_ipc::{Client, ServerPayload};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 
 use super::*;
 
@@ -53,53 +53,6 @@ fn oversized_history_page_is_cut_newest_first() {
         kept.first().map(|message| message.id.local_id.as_str())
     );
     assert_eq!(kept.last().map(|m| m.id.local_id.as_str()), Some("m099"));
-}
-
-#[tokio::test]
-async fn oversized_snapshot_chunks_every_collection() {
-    let notifications = (0..2)
-        .map(|index| Notification {
-            id: NotificationId::new(DeviceId::new("phone"), index.to_string()),
-            app_name: "Messages".into(),
-            title: "Large".into(),
-            body: "x".repeat(700 * 1024),
-            icon_path: None,
-            clearable: true,
-            actions: vec![],
-            reply_supported: false,
-        })
-        .collect();
-    let (mut reader, mut writer) = tokio::io::duplex(4 * 1024 * 1024);
-    write_state_chunks(
-        &mut writer,
-        SnapshotChunkKind::Snapshot,
-        vec![],
-        notifications,
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-    )
-    .await
-    .expect("snapshot chunks fit");
-    drop(writer);
-
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes).await.expect("read chunks");
-    let lines = bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty());
-    let mut total_notifications = 0;
-    for line in lines {
-        assert!(line.len() < handover_ipc::PREFERRED_LINE_BYTES);
-        let message: ServerMessage = serde_json::from_slice(line).expect("valid chunk");
-        if let ServerPayload::SnapshotChunk { notifications, .. } = message.payload {
-            total_notifications += notifications.len();
-        }
-    }
-    assert_eq!(total_notifications, 2);
 }
 
 fn device(name: &str, percentage: u8) -> Device {

@@ -11,9 +11,9 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::protocol::{
-    ClipboardHistoryEntry, IpcError, MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_CHUNKS, Method,
-    NativePairingInfo, NativePeer, NativePendingPeer, PROTOCOL_VERSION, Request, ServerMessage,
-    ServerPayload, read_json_line, socket_path, write_json_line,
+    ClipboardHistoryEntry, IpcError, Method, NativePairingInfo, NativePeer, NativePendingPeer,
+    PROTOCOL_VERSION, Request, ServerMessage, ServerPayload, read_json_line, socket_path,
+    write_json_line,
 };
 
 pub struct Client {
@@ -61,11 +61,8 @@ impl Client {
         &mut self,
     ) -> Result<Vec<handover_core::TransferActivity>, IpcError> {
         let values = self
-            .request_list(Method::TransfersList, |p| match p {
-                ServerPayload::TransferActivity { activities } => Some((activities, true)),
-                ServerPayload::TransferActivityChunk { activities, done } => {
-                    Some((activities, done))
-                }
+            .request_map(Method::TransfersList, |p| match p {
+                ServerPayload::TransferActivity { activities } => Some(activities),
                 _ => None,
             })
             .await?;
@@ -490,21 +487,16 @@ impl Client {
     }
 
     pub async fn notifications(&mut self) -> Result<Vec<Notification>, IpcError> {
-        self.request_list(Method::NotificationsList, |p| match p {
-            ServerPayload::Notifications { notifications } => Some((notifications, true)),
-            ServerPayload::NotificationsChunk {
-                notifications,
-                done,
-            } => Some((notifications, done)),
+        self.request_map(Method::NotificationsList, |p| match p {
+            ServerPayload::Notifications { notifications } => Some(notifications),
             _ => None,
         })
         .await
     }
 
     pub async fn contacts(&mut self) -> Result<Vec<handover_core::Contact>, IpcError> {
-        self.request_list(Method::ContactsList, |p| match p {
-            ServerPayload::Contacts { contacts } => Some((contacts, true)),
-            ServerPayload::ContactsChunk { contacts, done } => Some((contacts, done)),
+        self.request_map(Method::ContactsList, |p| match p {
+            ServerPayload::Contacts { contacts } => Some(contacts),
             _ => None,
         })
         .await
@@ -561,12 +553,8 @@ impl Client {
     }
 
     pub async fn media_sessions(&mut self) -> Result<Vec<MediaSession>, IpcError> {
-        self.request_list(Method::MediaList, |p| match p {
-            ServerPayload::Media { media_sessions } => Some((media_sessions, true)),
-            ServerPayload::MediaChunk {
-                media_sessions,
-                done,
-            } => Some((media_sessions, done)),
+        self.request_map(Method::MediaList, |p| match p {
+            ServerPayload::Media { media_sessions } => Some(media_sessions),
             _ => None,
         })
         .await
@@ -759,17 +747,30 @@ impl Client {
             messages,
         })
         .await?;
-        let mut budget = SnapshotBudget::default();
-        let first = self.receive().await?;
-        budget.record(&first)?;
-        let snapshot = match SnapshotFields::from_subscribed(first.payload)? {
-            (snapshot, true) => snapshot,
-            (mut snapshot, false) => {
-                collect_snapshot_chunks(&mut self.reader, &mut budget, &mut snapshot, true).await?;
-                snapshot
-            }
-        };
-        Ok(snapshot.into_subscription(self.reader, self.writer))
+        match self.receive().await?.payload {
+            ServerPayload::Subscribed {
+                devices,
+                notifications,
+                media_sessions,
+                calls,
+                messaging_accounts,
+                conversations,
+                typing_states,
+                read_states,
+            } => Ok(Subscription {
+                devices,
+                notifications,
+                media_sessions,
+                calls,
+                messaging_accounts,
+                conversations,
+                typing_states,
+                read_states,
+                reader: self.reader,
+                _writer: self.writer,
+            }),
+            payload => Err(unexpected(payload)),
+        }
     }
 
     async fn request_share_accepted(
@@ -821,15 +822,6 @@ impl Client {
         })
     }
 
-    pub(super) async fn request_list<T>(
-        &mut self,
-        method: Method,
-        decode: impl FnMut(ServerPayload) -> Option<(Vec<T>, bool)>,
-    ) -> Result<Vec<T>, IpcError> {
-        self.send(method).await?;
-        self.collect_list(decode).await
-    }
-
     async fn send(&mut self, method: Method) -> Result<(), IpcError> {
         write_json_line(&mut self.writer, &Request::new(method)).await
     }
@@ -850,221 +842,11 @@ pub struct Subscription {
     pub read_states: Vec<ReadState>,
     reader: BufReader<OwnedReadHalf>,
     _writer: OwnedWriteHalf,
-    pending: Option<ServerMessage>,
 }
 
 impl Subscription {
     pub async fn next_message(&mut self) -> Result<ServerMessage, IpcError> {
-        loop {
-            let mut budget = SnapshotBudget::default();
-            let message = match self.pending.take() {
-                Some(message) => message,
-                None => receive_message(&mut self.reader).await?,
-            };
-            if matches!(&message.payload, ServerPayload::SnapshotChunk { .. }) {
-                budget.record(&message)?;
-            }
-            match message.payload {
-                ServerPayload::ConversationsChunk { .. } => continue,
-                payload @ ServerPayload::SnapshotChunk { .. } => {
-                    let (mut snapshot, done) = SnapshotFields::from_snapshot_chunk(payload)?;
-                    if !done {
-                        collect_snapshot_chunks(
-                            &mut self.reader,
-                            &mut budget,
-                            &mut snapshot,
-                            false,
-                        )
-                        .await?;
-                    }
-                    return Ok(ServerMessage::new(snapshot.into_snapshot_payload()));
-                }
-                payload => return Ok(ServerMessage::new(payload)),
-            }
-        }
-    }
-}
-
-struct SnapshotFields {
-    devices: Vec<Device>,
-    notifications: Vec<Notification>,
-    media_sessions: Vec<MediaSession>,
-    calls: Vec<CallState>,
-    messaging_accounts: Vec<MessagingAccount>,
-    conversations: Vec<Conversation>,
-    typing_states: Vec<TypingState>,
-    read_states: Vec<ReadState>,
-}
-
-impl SnapshotFields {
-    fn from_subscribed(payload: ServerPayload) -> Result<(Self, bool), IpcError> {
-        match payload {
-            ServerPayload::Subscribed {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-            } => Ok((
-                Self {
-                    devices,
-                    notifications,
-                    media_sessions,
-                    calls,
-                    messaging_accounts,
-                    conversations,
-                    typing_states,
-                    read_states,
-                },
-                true,
-            )),
-            ServerPayload::SubscribedChunk {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-                done,
-            } => Ok((
-                Self {
-                    devices,
-                    notifications,
-                    media_sessions,
-                    calls,
-                    messaging_accounts,
-                    conversations,
-                    typing_states,
-                    read_states,
-                },
-                done,
-            )),
-            payload => Err(unexpected(payload)),
-        }
-    }
-
-    fn from_snapshot_chunk(payload: ServerPayload) -> Result<(Self, bool), IpcError> {
-        match payload {
-            ServerPayload::SnapshotChunk {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-                done,
-            } => Ok((
-                Self {
-                    devices,
-                    notifications,
-                    media_sessions,
-                    calls,
-                    messaging_accounts,
-                    conversations,
-                    typing_states,
-                    read_states,
-                },
-                done,
-            )),
-            payload => Err(unexpected(payload)),
-        }
-    }
-
-    fn extend(&mut self, other: Self) {
-        self.devices.extend(other.devices);
-        self.notifications.extend(other.notifications);
-        self.media_sessions.extend(other.media_sessions);
-        self.calls.extend(other.calls);
-        self.messaging_accounts.extend(other.messaging_accounts);
-        self.conversations.extend(other.conversations);
-        self.typing_states.extend(other.typing_states);
-        self.read_states.extend(other.read_states);
-    }
-
-    fn into_subscription(
-        self,
-        reader: BufReader<OwnedReadHalf>,
-        writer: OwnedWriteHalf,
-    ) -> Subscription {
-        Subscription {
-            devices: self.devices,
-            notifications: self.notifications,
-            media_sessions: self.media_sessions,
-            calls: self.calls,
-            messaging_accounts: self.messaging_accounts,
-            conversations: self.conversations,
-            typing_states: self.typing_states,
-            read_states: self.read_states,
-            reader,
-            _writer: writer,
-            pending: None,
-        }
-    }
-
-    fn into_snapshot_payload(self) -> ServerPayload {
-        ServerPayload::Snapshot {
-            devices: self.devices,
-            notifications: self.notifications,
-            media_sessions: self.media_sessions,
-            calls: self.calls,
-            messaging_accounts: self.messaging_accounts,
-            conversations: self.conversations,
-            typing_states: self.typing_states,
-            read_states: self.read_states,
-        }
-    }
-}
-
-async fn collect_snapshot_chunks(
-    reader: &mut BufReader<OwnedReadHalf>,
-    budget: &mut SnapshotBudget,
-    snapshot: &mut SnapshotFields,
-    subscribed: bool,
-) -> Result<(), IpcError> {
-    loop {
-        let message = receive_message(reader).await?;
-        budget.record(&message)?;
-        let (more, done) = if subscribed {
-            match message.payload {
-                payload @ ServerPayload::SubscribedChunk { .. } => {
-                    SnapshotFields::from_subscribed(payload)?
-                }
-                payload => return Err(unexpected(payload)),
-            }
-        } else {
-            SnapshotFields::from_snapshot_chunk(message.payload)?
-        };
-        snapshot.extend(more);
-        if done {
-            return Ok(());
-        }
-    }
-}
-
-#[derive(Default)]
-struct SnapshotBudget {
-    chunks: usize,
-    bytes: usize,
-}
-
-impl SnapshotBudget {
-    fn record(&mut self, message: &ServerMessage) -> Result<(), IpcError> {
-        self.chunks += 1;
-        if self.chunks > MAX_SNAPSHOT_CHUNKS {
-            return Err(IpcError::SnapshotTooLarge);
-        }
-        self.bytes += serde_json::to_vec(message)?.len();
-        if self.bytes > MAX_SNAPSHOT_BYTES {
-            return Err(IpcError::SnapshotTooLarge);
-        }
-        Ok(())
+        receive_message(&mut self.reader).await
     }
 }
 

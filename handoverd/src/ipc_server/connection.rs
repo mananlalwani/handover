@@ -52,9 +52,13 @@ pub(crate) async fn handle_client(
                                 // older values over it. Events arriving during the snapshot
                                 // remain queued on the new receiver.
                                 *receiver = receiver.resubscribe();
-                                write_state_response(
+                                write_json_line(
                                     &mut writer,
-                                    snapshot_payload(&state, flags.media, flags.messages),
+                                    &ServerMessage::new(snapshot_payload(
+                                        &state,
+                                        flags.media,
+                                        flags.messages,
+                                    )),
                                 )
                                 .await?;
                                 if flags.audio {
@@ -77,7 +81,14 @@ pub(crate) async fn handle_client(
                                     let operations = state.read().unwrap_or_else(std::sync::PoisonError::into_inner)
                                         .messaging().snapshot_outgoing();
                                     if !operations.is_empty() {
-                                        write_outgoing_operations(&mut writer, operations).await?;
+                                        write_json_line(
+                                            &mut writer,
+                                            &ServerMessage::new(ServerPayload::OutgoingOperations {
+                                                operations,
+                                                done: true,
+                                            }),
+                                        )
+                                        .await?;
                                     }
                                 }
                             }
@@ -120,246 +131,6 @@ where
     timeout(wait, read_json_line::<_, Request>(reader))
         .await
         .ok()
-}
-
-pub(crate) async fn write_state_response<W>(
-    writer: &mut W,
-    payload: ServerPayload,
-) -> Result<(), IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    let kind = match &payload {
-        ServerPayload::Snapshot { .. } => SnapshotChunkKind::Snapshot,
-        ServerPayload::Subscribed { .. } => SnapshotChunkKind::Subscribed,
-        _ => return Err(IpcError::UnexpectedResponse("not a state snapshot".into())),
-    };
-    let full = ServerMessage::new(payload);
-    if serde_json::to_vec(&full)
-        .is_ok_and(|encoded| encoded.len() < handover_ipc::PREFERRED_LINE_BYTES)
-    {
-        return write_json_line(writer, &full).await;
-    }
-    let (ServerPayload::Snapshot {
-        devices,
-        notifications,
-        media_sessions,
-        calls,
-        messaging_accounts,
-        conversations,
-        typing_states,
-        read_states,
-    }
-    | ServerPayload::Subscribed {
-        devices,
-        notifications,
-        media_sessions,
-        calls,
-        messaging_accounts,
-        conversations,
-        typing_states,
-        read_states,
-    }) = full.payload
-    else {
-        unreachable!("validated state snapshot");
-    };
-    write_state_chunks(
-        writer,
-        kind,
-        devices,
-        notifications,
-        media_sessions,
-        calls,
-        messaging_accounts,
-        conversations,
-        typing_states,
-        read_states,
-    )
-    .await
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) enum SnapshotChunkKind {
-    #[default]
-    Snapshot,
-    Subscribed,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn write_state_chunks<W>(
-    writer: &mut W,
-    kind: SnapshotChunkKind,
-    devices: Vec<handover_core::Device>,
-    notifications: Vec<handover_core::Notification>,
-    media_sessions: Vec<handover_core::MediaSession>,
-    calls: Vec<handover_core::CallState>,
-    messaging_accounts: Vec<handover_core::MessagingAccount>,
-    conversations: Vec<handover_core::Conversation>,
-    typing_states: Vec<handover_core::TypingState>,
-    read_states: Vec<handover_core::ReadState>,
-) -> Result<(), IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    let mut chunk = SnapshotChunkData::new(kind);
-    for item in devices {
-        chunk.push_device(writer, item).await?;
-    }
-    for item in notifications {
-        chunk.push_notification(writer, item).await?;
-    }
-    for item in media_sessions {
-        chunk.push_media_session(writer, item).await?;
-    }
-    for item in calls {
-        chunk.push_call(writer, item).await?;
-    }
-    for item in messaging_accounts {
-        chunk.push_account(writer, item).await?;
-    }
-    for item in conversations {
-        chunk.push_conversation(writer, item).await?;
-    }
-    for item in typing_states {
-        chunk.push_typing(writer, item).await?;
-    }
-    for item in read_states {
-        chunk.push_read(writer, item).await?;
-    }
-    write_json_line(writer, &chunk.message(true)).await
-}
-
-pub(crate) struct SnapshotChunkData {
-    kind: SnapshotChunkKind,
-    encoded_bytes: usize,
-    record_count: usize,
-    devices: Vec<handover_core::Device>,
-    notifications: Vec<handover_core::Notification>,
-    media_sessions: Vec<handover_core::MediaSession>,
-    calls: Vec<handover_core::CallState>,
-    messaging_accounts: Vec<handover_core::MessagingAccount>,
-    conversations: Vec<handover_core::Conversation>,
-    typing_states: Vec<handover_core::TypingState>,
-    read_states: Vec<handover_core::ReadState>,
-}
-
-impl SnapshotChunkData {
-    fn new(kind: SnapshotChunkKind) -> Self {
-        let mut chunk = Self {
-            kind,
-            encoded_bytes: 0,
-            record_count: 0,
-            devices: Vec::new(),
-            notifications: Vec::new(),
-            media_sessions: Vec::new(),
-            calls: Vec::new(),
-            messaging_accounts: Vec::new(),
-            conversations: Vec::new(),
-            typing_states: Vec::new(),
-            read_states: Vec::new(),
-        };
-        chunk.encoded_bytes = serde_json::to_vec(&chunk.message(false))
-            .map(|encoded| encoded.len())
-            .unwrap_or(0);
-        chunk
-    }
-
-    fn message(&self, done: bool) -> ServerMessage {
-        let payload = match self.kind {
-            SnapshotChunkKind::Snapshot => ServerPayload::SnapshotChunk {
-                devices: self.devices.clone(),
-                notifications: self.notifications.clone(),
-                media_sessions: self.media_sessions.clone(),
-                calls: self.calls.clone(),
-                messaging_accounts: self.messaging_accounts.clone(),
-                conversations: self.conversations.clone(),
-                typing_states: self.typing_states.clone(),
-                read_states: self.read_states.clone(),
-                done,
-            },
-            SnapshotChunkKind::Subscribed => ServerPayload::SubscribedChunk {
-                devices: self.devices.clone(),
-                notifications: self.notifications.clone(),
-                media_sessions: self.media_sessions.clone(),
-                calls: self.calls.clone(),
-                messaging_accounts: self.messaging_accounts.clone(),
-                conversations: self.conversations.clone(),
-                typing_states: self.typing_states.clone(),
-                read_states: self.read_states.clone(),
-                done,
-            },
-        };
-        ServerMessage::new(payload)
-    }
-}
-
-macro_rules! snapshot_push {
-    ($name:ident, $field:ident, $ty:ty) => {
-        async fn $name<W: AsyncWrite + Unpin>(
-            &mut self,
-            writer: &mut W,
-            item: $ty,
-        ) -> Result<(), IpcError> {
-            let item_bytes = serde_json::to_vec(&item)?.len();
-            let separator = usize::from(!self.$field.is_empty());
-            if !fits_collection_line(
-                self.encoded_bytes + item_bytes + separator,
-                self.record_count + 1,
-            ) {
-                if self.record_count == 0 {
-                    return Err(IpcError::LineTooLong);
-                }
-                flush_snapshot_chunk(writer, self).await?;
-                if !fits_collection_line(self.encoded_bytes + item_bytes, 1) {
-                    return Err(IpcError::LineTooLong);
-                }
-            }
-            let separator = usize::from(!self.$field.is_empty());
-            self.$field.push(item);
-            self.encoded_bytes += item_bytes + separator;
-            self.record_count += 1;
-            Ok(())
-        }
-    };
-}
-impl SnapshotChunkData {
-    snapshot_push!(push_device, devices, handover_core::Device);
-    snapshot_push!(
-        push_notification,
-        notifications,
-        handover_core::Notification
-    );
-    snapshot_push!(
-        push_media_session,
-        media_sessions,
-        handover_core::MediaSession
-    );
-    snapshot_push!(push_call, calls, handover_core::CallState);
-    snapshot_push!(
-        push_account,
-        messaging_accounts,
-        handover_core::MessagingAccount
-    );
-    snapshot_push!(
-        push_conversation,
-        conversations,
-        handover_core::Conversation
-    );
-    snapshot_push!(push_typing, typing_states, handover_core::TypingState);
-    snapshot_push!(push_read, read_states, handover_core::ReadState);
-}
-
-pub(crate) async fn flush_snapshot_chunk<W>(
-    writer: &mut W,
-    chunk: &mut SnapshotChunkData,
-) -> Result<(), IpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    write_json_line(writer, &chunk.message(false)).await?;
-    let kind = chunk.kind;
-    *chunk = SnapshotChunkData::new(kind);
-    Ok(())
 }
 
 pub(crate) enum WaylandClipboard {

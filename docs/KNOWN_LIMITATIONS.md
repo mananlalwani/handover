@@ -38,9 +38,8 @@ Handover is pre-1.0. Public interfaces may change.
   Inline audio/video playback depends on installed GTK media codecs.
   The media browser lists saved history and cannot download missing media.
 - Unix-socket IPC uses protocol 1 and is experimental for outside clients.
-- IPC snapshots are bounded to 16 MiB and 256 chunks. Ordinary batches target
-  1 MiB; individual normalized records can use a 2 MiB line. Larger records or
-  assemblies fail instead of being truncated. See the [IPC contract](ipc.md).
+- IPC records are bounded to 16 MiB per JSON line. Larger responses fail
+  instead of being truncated. See the [IPC contract](ipc.md).
 
 ## Google Messages
 

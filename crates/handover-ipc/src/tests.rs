@@ -507,24 +507,6 @@ fn contacts_sync_events_and_chunks_round_trip_without_contact_data() {
         serde_json::from_str::<ServerMessage>(&encoded).expect("deserializes"),
         removed
     );
-
-    let chunk = ServerMessage::new(ServerPayload::ContactsChunk {
-        contacts: vec![handover_core::Contact {
-            device_id: DeviceId::new("native:phone-a"),
-            local_id: "contact-1".into(),
-            display_name: "Alice Example".into(),
-            phones: vec!["+15551234567".into()],
-            emails: Vec::new(),
-            photo: None,
-        }],
-        done: true,
-    });
-    let encoded = serde_json::to_string(&chunk).expect("serializes");
-    assert!(encoded.contains(r#""type":"contacts_chunk""#));
-    assert_eq!(
-        serde_json::from_str::<ServerMessage>(&encoded).expect("deserializes"),
-        chunk
-    );
 }
 
 #[test]

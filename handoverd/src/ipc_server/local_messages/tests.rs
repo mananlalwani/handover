@@ -73,7 +73,7 @@ fn state_with_account(conversation_id: &ConversationId) -> Arc<RwLock<crate::sta
 }
 
 async fn call(state: &Arc<RwLock<crate::state::StateStore>>, method: Method) -> Vec<ServerMessage> {
-    let (mut writer, reader) = tokio::io::duplex(handover_ipc::MAX_LINE_BYTES * 3);
+    let (mut writer, reader) = tokio::io::duplex(4 * 1024 * 1024);
     assert!(
         handle(method, &mut writer, state, &None, &broadcast::channel(8).0)
             .await
@@ -334,7 +334,7 @@ async fn previews_chunk_large_records_within_frame_bounds_and_preserve_all_recor
     archive.merge(messages.clone()).await.unwrap();
     state.write().unwrap().message_archive = Some(archive);
 
-    let (mut writer, reader) = tokio::io::duplex(handover_ipc::MAX_LINE_BYTES * 64);
+    let (mut writer, reader) = tokio::io::duplex(4 * 1024 * 1024);
     assert!(
         handle(
             Method::MessagesPreviews {
@@ -357,16 +357,13 @@ async fn previews_chunk_large_records_within_frame_bounds_and_preserve_all_recor
     {
         frames.push(frame);
     }
-    assert!(
-        frames.len() > 1,
-        "large previews should use multiple IPC frames"
-    );
+    assert_eq!(frames.len(), 1);
     let mut got = Vec::new();
-    for (index, frame) in frames.iter().enumerate() {
+    for frame in &frames {
         assert!(serde_json::to_vec(frame).unwrap().len() < handover_ipc::MAX_LINE_BYTES);
         match &frame.payload {
             ServerPayload::MessagePreviews { messages, done } => {
-                assert_eq!(*done, index + 1 == frames.len());
+                assert!(*done);
                 got.extend(messages.iter().map(|message| message.id.clone()));
             }
             other => panic!("unexpected frame: {other:?}"),
@@ -608,17 +605,14 @@ async fn context_chunks_large_valid_records_within_frame_bounds_and_preserves_al
         },
     )
     .await;
-    assert!(
-        frames.len() > 1,
-        "large context should use multiple IPC frames"
-    );
+    assert_eq!(frames.len(), 1);
     let mut got = Vec::new();
-    for (index, frame) in frames.iter().enumerate() {
+    for frame in &frames {
         let encoded = serde_json::to_vec(frame).unwrap();
         assert!(encoded.len() < handover_ipc::MAX_LINE_BYTES);
         match &frame.payload {
             ServerPayload::MessageContext { messages, done, .. } => {
-                assert_eq!(*done, index + 1 == frames.len());
+                assert!(*done);
                 got.extend(messages.iter().map(|message| message.id.clone()));
             }
             other => panic!("unexpected frame: {other:?}"),
