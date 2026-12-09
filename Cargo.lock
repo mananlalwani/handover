@@ -1662,21 +1662,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "handover-desktop"
-version = "0.4.5"
-dependencies = [
- "futures-util",
- "handover-core",
- "handover-ipc",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zbus",
-]
-
-[[package]]
 name = "handover-gmessages"
 version = "0.4.5"
 dependencies = [
@@ -1798,6 +1783,7 @@ name = "handoverd"
 version = "0.4.5"
 dependencies = [
  "enigo",
+ "futures-util",
  "handover-core",
  "handover-gmessages",
  "handover-ipc",
@@ -1814,6 +1800,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "zbus",
 ]
 
 [[package]]

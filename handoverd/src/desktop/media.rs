@@ -11,8 +11,8 @@ use tokio::time::timeout;
 use tracing::warn;
 use zbus::{Connection, zvariant::Value};
 
-use crate::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
-use crate::{CALL_TIMEOUT, Error, Reader};
+use super::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
+use super::{CALL_TIMEOUT, Error, Reader};
 
 const MAX_PLAYERS: usize = 32;
 const MAX_DEVICES: usize = 64;

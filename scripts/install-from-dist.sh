@@ -29,7 +29,6 @@ if test "$SETUP_INSTALL" = auto; then
 fi
 
 install -Dm755 "$ROOT/bin/handoverd" "$PREFIX/bin/handoverd"
-install -Dm755 "$ROOT/bin/handover-desktop" "$PREFIX/bin/handover-desktop"
 install -Dm755 "$ROOT/bin/handover-messages" "$PREFIX/bin/handover-messages"
 install -Dm755 "$ROOT/bin/handover-control" "$PREFIX/bin/handover-control"
 install -Dm755 "$ROOT/bin/handoverctl" "$PREFIX/bin/handoverctl"
@@ -64,8 +63,6 @@ install -Dm644 "$ROOT/share/fish/vendor_completions.d/handoverctl.fish" \
 	"$USER_DATA_HOME/fish/vendor_completions.d/handoverctl.fish"
 "$ROOT/install-service-unit.sh" "$ROOT/share/systemd/user/handoverd.service" \
 	"$USER_DATA_HOME/systemd/user/handoverd.service" "$PREFIX/bin/handoverd"
-"$ROOT/install-service-unit.sh" "$ROOT/share/systemd/user/handover-desktop.service" \
-	"$USER_DATA_HOME/systemd/user/handover-desktop.service" "$PREFIX/bin/handover-desktop"
 install -Dm644 "$ROOT/share/licenses/handover/LICENSE" \
 	"$PREFIX/share/licenses/handover/LICENSE"
 install -Dm644 "$ROOT/share/licenses/handover/ukey2/LICENSE" \

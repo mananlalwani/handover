@@ -24,6 +24,112 @@ const PATH: &str = "/org/freedesktop/Notifications";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// Spawns the in-process desktop notification and MPRIS bridge unless disabled
+/// via `HANDOVER_DISABLE_DESKTOP=1`. If no D-Bus session bus is reachable, the
+/// task retries quietly until shutdown without affecting the daemon.
+pub(crate) fn spawn(
+    path: PathBuf,
+    mut shutdown: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if disabled_from_env(std::env::var_os("HANDOVER_DISABLE_DESKTOP").as_deref()) {
+            return;
+        }
+        let mut bus_unavailable_logged = false;
+        while !*shutdown.borrow() {
+            let address = match zbus::Address::session() {
+                Ok(address) => address.to_string(),
+                Err(_) => {
+                    if !bus_unavailable_logged {
+                        tracing::info!(
+                            "desktop session bus unavailable; notifications and MPRIS bridge dormant"
+                        );
+                        bus_unavailable_logged = true;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => continue,
+                        changed = shutdown.changed() => {
+                            if changed.is_err() || *shutdown.borrow() { break; }
+                            continue;
+                        }
+                    }
+                }
+            };
+            let connection = match zbus::connection::Builder::session().and_then(|builder| {
+                builder.name(handover_core::channel::application_id(
+                    "org.handover.Desktop1",
+                    "org.handover.Desktop1Dev",
+                ))
+            }) {
+                Ok(builder) => match builder.build().await {
+                    Ok(connection) => connection,
+                    Err(_) => {
+                        if !bus_unavailable_logged {
+                            tracing::info!(
+                                "desktop session bus unavailable; notifications and MPRIS bridge dormant"
+                            );
+                            bus_unavailable_logged = true;
+                        }
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs(5)) => continue,
+                            changed = shutdown.changed() => {
+                                if changed.is_err() || *shutdown.borrow() { break; }
+                                continue;
+                            }
+                        }
+                    }
+                },
+                Err(_) => break,
+            };
+            bus_unavailable_logged = false;
+            let (session_stop, session_rx) = watch::channel(false);
+            let mut bus_messages = zbus::MessageStream::from(&connection);
+            let run_path = path.clone();
+            let run_conn = connection.clone();
+            let run_rx = session_rx.clone();
+            let media_path = path.clone();
+            let media_rx = session_rx.clone();
+            let msg_path = path.clone();
+            let msg_conn = connection.clone();
+            let workers = async {
+                tokio::join!(
+                    run(run_path, run_conn, run_rx),
+                    run_media(media_path, address, media_rx),
+                    run_messages(msg_path, msg_conn, session_rx),
+                );
+            };
+            tokio::select! {
+                _ = workers => {}
+                _ = async { while let Some(Ok(_)) = bus_messages.next().await {} } => {
+                    let _ = session_stop.send(true);
+                    warn!("desktop session bus disconnected; reconnecting");
+                }
+                changed = shutdown.changed() => {
+                    let _ = session_stop.send(true);
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
+            if *shutdown.borrow() {
+                break;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { break; }
+                }
+            }
+        }
+    })
+}
+
+fn disabled_from_env(value: Option<&std::ffi::OsStr>) -> bool {
+    value
+        .and_then(|v| v.to_str())
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 /// Runs until shutdown. Reconnects from current state, never replaying commands.
 pub async fn run(path: PathBuf, connection: Connection, mut shutdown: watch::Receiver<bool>) {
     while !*shutdown.borrow() {

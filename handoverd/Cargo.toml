@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Handover daemon"
 
 [dependencies]
+futures-util.workspace = true
 sha2 = "0.10"
 hex = "0.4"
 handover-core.workspace = true
@@ -23,6 +24,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+zbus.workspace = true
 enigo = { version = "0.6.1", default-features = false, features = ["wayland"] }
 
 [dev-dependencies]

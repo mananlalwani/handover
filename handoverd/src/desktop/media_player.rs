@@ -11,7 +11,7 @@ use zbus::{
     zvariant::{OwnedObjectPath, Value},
 };
 
-use crate::CALL_TIMEOUT;
+use super::CALL_TIMEOUT;
 
 pub(crate) const PATH: &str = "/org/mpris/MediaPlayer2";
 pub(crate) const PLAYER: &str = "org.mpris.MediaPlayer2.Player";

@@ -1,5 +1,5 @@
-use crate::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
-use crate::{CALL_TIMEOUT, integration::private_bus, run_media};
+use super::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
+use super::{CALL_TIMEOUT, integration::private_bus, run_media};
 use futures_util::StreamExt;
 use handover_core::{
     Capability, Device, DeviceId, MediaCommand, MediaControl, MediaSession, MediaSessionId,
@@ -155,7 +155,7 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     let (shutdown, receiver) = watch::channel(false);
     // The notification service is deliberately absent. Its independent runner
     // must neither hold up the media subscription nor prevent clean shutdown.
-    let notification_worker = tokio::spawn(crate::run(
+    let notification_worker = tokio::spawn(super::run(
         path.clone(),
         connection.clone(),
         receiver.clone(),

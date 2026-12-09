@@ -17,7 +17,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = tomllib.loads((ROOT / "handoverd/Cargo.toml").read_text())["package"]["version"]
-RUST_BINARIES = ("handoverd", "handover-desktop", "handover-messages", "handover-control", "handoverctl",
+RUST_BINARIES = ("handoverd", "handover-messages", "handover-control", "handoverctl",
                  "handover-google-messages-helper", "handover-google-messages-auth-probe")
 
 
@@ -30,7 +30,6 @@ def source_assets():
               "packaging/handover-send.desktop": "share/applications/handover-send.desktop",
               "packaging/handover-messages.desktop": "share/applications/handover-messages.desktop",
               "packaging/systemd/handoverd.local.service": "share/systemd/user/handoverd.service",
-              "packaging/systemd/handover-desktop.local.service": "share/systemd/user/handover-desktop.service",
               "scripts/handover-gui": "bin/handover-gui",
               "scripts/handover-google-messages-setup": "bin/handover-google-messages-setup",
               "scripts/install-from-dist.sh": "install.sh",
@@ -185,7 +184,7 @@ def check_files(bundle, prefix, data, setup):
                        else data / relative)
         assert destination.is_file(), destination
         assert digest(destination) == digest(path), destination
-    for name in ("handoverd", "handover-desktop"):
+    for name in ("handoverd",):
         unit = data / "systemd/user" / f"{name}.service"
         line = next(line for line in unit.read_text().splitlines() if line.startswith("ExecStart="))
         # Check the path contract independently of the renderer; systemd parses tricky paths below.
@@ -197,8 +196,7 @@ def check_files(bundle, prefix, data, setup):
             line for line in original.read_text().splitlines() if not line.startswith("ExecStart=")], unit
     if shutil.which("systemd-analyze"):
         checked = subprocess.run(["systemd-analyze", "--user", "verify", "--man=no",
-                                  str(data / "systemd/user/handoverd.service"),
-                                  str(data / "systemd/user/handover-desktop.service")],
+                                  str(data / "systemd/user/handoverd.service")],
                                  env=dict(os.environ, XDG_RUNTIME_DIR=str(prefix.parent / "runtime"),
                                           XDG_CONFIG_HOME=str(prefix.parent / "config")),
                                  capture_output=True, text=True, timeout=15)

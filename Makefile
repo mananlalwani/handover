@@ -3,7 +3,6 @@ DESTDIR :=
 USER_DATA_HOME := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 USER_UNIT_DIR := $(DESTDIR)$(USER_DATA_HOME)/systemd/user
 UNIT_SRC := packaging/systemd/handoverd.local.service
-DESKTOP_UNIT_SRC ?= packaging/systemd/handover-desktop.local.service
 GOOGLE_MESSAGES_TOOLS_DIR := $(DESTDIR)$(USER_DATA_HOME)/handover/google-messages/tools
 GOOGLE_MESSAGES_SETUP ?= 0
 MAN_DIR := $(DESTDIR)$(PREFIX)/share/man/man1
@@ -30,7 +29,6 @@ dist:
 
 install-files:
 	install -Dm755 target/release/handoverd $(BIN_DIR)/handoverd
-	install -Dm755 target/release/handover-desktop $(BIN_DIR)/handover-desktop
 	install -Dm755 target/release/handover-messages $(BIN_DIR)/handover-messages
 	install -Dm755 target/release/handover-control $(BIN_DIR)/handover-control
 	install -Dm755 target/release/handoverctl $(BIN_DIR)/handoverctl
@@ -47,14 +45,13 @@ install-files:
 	install -Dm644 completions/_handoverctl $(ZSH_COMPLETION_DIR)/_handoverctl
 	install -Dm644 completions/handoverctl.fish $(FISH_COMPLETION_DIR)/handoverctl.fish
 	./scripts/install-service-unit.sh "$(UNIT_SRC)" "$(USER_UNIT_DIR)/handoverd.service" "$(PREFIX)/bin/handoverd"
-	./scripts/install-service-unit.sh "$(DESKTOP_UNIT_SRC)" "$(USER_UNIT_DIR)/handover-desktop.service" "$(PREFIX)/bin/handover-desktop"
 	install -Dm644 LICENSE $(LICENSE_DIR)/LICENSE
 	install -Dm644 third_party/ukey2/LICENSE $(LICENSE_DIR)/ukey2/LICENSE
 	install -Dm644 third_party/ukey2/README.md $(LICENSE_DIR)/ukey2/README.md
 	@if test "$(GOOGLE_MESSAGES_SETUP)" = 1; then $(MAKE) install-google-messages-setup; fi
 
 install-user:
-	cargo build --release --locked -p handoverd -p handover-desktop -p handover-messages -p handover-control -p handoverctl -p handover-google-messages
+	cargo build --release --locked -p handoverd -p handover-messages -p handover-control -p handoverctl -p handover-google-messages
 	$(MAKE) install-files
 	systemctl --user daemon-reload
 	systemctl --user reenable handoverd.service
@@ -69,11 +66,8 @@ install-user:
 
 uninstall-user:
 	-systemctl --user disable --now handoverd.service
-	-systemctl --user disable --now handover-desktop.service
 	rm -f $(USER_UNIT_DIR)/handoverd.service
-	rm -f $(USER_UNIT_DIR)/handover-desktop.service
 	rm -f $(BIN_DIR)/handoverd $(BIN_DIR)/handoverctl
-	rm -f $(BIN_DIR)/handover-desktop
 	rm -f $(BIN_DIR)/handover-messages
 	rm -f $(BIN_DIR)/handover-control
 	rm -f $(BIN_DIR)/handover-google-messages-helper

@@ -137,7 +137,7 @@ action, or reply. Acceptance means the command entered the live session queue;
 it does not confirm that Android or the source app acted. Subsequent notification
 events remain the source of truth.
 
-The optional `handover-desktop` client uses the
+The built-in desktop bridge in `handoverd` uses the
 [Desktop Notifications protocol](https://specifications.freedesktop.org/notification/latest/protocol.html)
 and subscribes to device and notification
 state over the same public IPC. It uses the session bus notification service,

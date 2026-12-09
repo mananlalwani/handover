@@ -6,13 +6,13 @@ Google Messages client and helper live here.
 
 ## Repository layout
 
-- `handoverd/` contains the daemon and its authoritative runtime state.
+- `handoverd/` contains the daemon, authoritative runtime state, and built-in
+  Linux desktop notification/MPRIS bridge (`src/desktop/`). Its desktop
+  integration tests start a private session bus and need `dbus-daemon` and
+  `playerctl`. They do not use the real desktop session or a phone.
 - `handoverctl/` contains the CLI.
 - `handover-control/` contains the native Rust GTK4/libadwaita control center.
 - `handover-messages/` contains the native Rust GTK4/libadwaita app.
-- `handover-desktop/` contains the optional Linux desktop notification client.
-  Its integration tests start a private session bus and need `dbus-daemon`
-  and `playerctl`. They do not use the real desktop session or a phone.
 - `crates/handover-core/` contains backend-independent domain types.
 - `crates/handover-ipc/` contains the Unix-socket protocol.
 - `crates/handover-native/` contains the Linux native transport.
