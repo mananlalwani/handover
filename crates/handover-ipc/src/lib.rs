@@ -3,7 +3,7 @@
 mod client;
 mod protocol;
 
-pub use client::{Client, Subscription};
+pub use client::{Client, Subscription, SubscriptionReader, wait_reconnect_rejecting};
 pub use protocol::{
     ClipboardHistoryEntry, ErrorCode, IpcError, JsonPositionError, MAX_LINE_BYTES,
     MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_CHUNKS, Method, NativePairingInfo, NativePeer,

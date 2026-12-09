@@ -393,24 +393,13 @@ async fn run_connection_loop(
         {
             return;
         }
-        let (updates, mut update) = mpsc::channel(8);
         let reader_session = session.clone();
-        let reader = tokio::spawn(async move {
-            loop {
-                let message = subscription.next_message().await;
-                let stopped = message.is_err();
-                if stopped {
-                    reader_session.store(0, Ordering::Release);
-                }
-                if updates.send(message).await.is_err() || stopped {
-                    break;
-                }
-            }
+        let (_reader, mut update) = subscription.into_channel_on_disconnect(8, move || {
+            reader_session.store(0, Ordering::Release);
         });
         let keep_running =
             pump_session(generation, &mut update, &mut incoming, &execution, &events).await;
         session.store(0, Ordering::Release);
-        reader.abort();
         if !keep_running || events.send(Event::Disconnected).await.is_err() {
             return;
         }
@@ -449,28 +438,18 @@ async fn wait_offline_reconnect(
     if events.send(Event::Disconnected).await.is_err() {
         return false;
     }
-    let delay = tokio::time::sleep(Duration::from_secs(2));
-    tokio::pin!(delay);
-    loop {
-        tokio::select! {
-            _ = &mut delay => return true,
-            command = incoming.recv() => match command {
-                Some(command) => {
-                    if events
-                        .send(Event::Reply(
-                            command.id,
-                            Err(Failure::known("Handover is offline. Nothing was submitted.")),
-                        ))
-                        .await
-                        .is_err()
-                    {
-                        return false;
-                    }
-                }
-                None => return false,
-            }
-        }
-    }
+    handover_ipc::wait_reconnect_rejecting(Duration::from_secs(2), incoming, |command| async move {
+        events
+            .send(Event::Reply(
+                command.id,
+                Err(Failure::known(
+                    "Handover is offline. Nothing was submitted.",
+                )),
+            ))
+            .await
+            .is_ok()
+    })
+    .await
 }
 
 async fn pump_session(
