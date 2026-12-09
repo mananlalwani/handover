@@ -1103,13 +1103,11 @@ impl SessionLoop<'_> {
                 {
                     return Err(NativeError::InvalidFrame);
                 }
-                self.backend.audio_ready(
-                    &self.id,
-                    realtime,
-                    managed,
-                    pause_request.is_some(),
-                    self.event,
-                );
+                if !realtime {
+                    return Ok(false);
+                }
+                self.backend
+                    .audio_ready(&self.id, managed, pause_request.is_some(), self.event);
                 self.backend
                     .set_silence_standby_support(&self.id, silence_standby);
                 if let Some(request_id) = pause_request {

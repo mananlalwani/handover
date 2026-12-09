@@ -101,6 +101,7 @@ pub(crate) struct Candidate {
 }
 pub(crate) struct Runtime {
     pub(crate) listen_port: Option<u16>,
+    pub(crate) stub_rtc_for_tests: bool,
     pub(crate) audio: BTreeMap<String, audio::AudioSession>,
     pub(crate) peers: PeerFile,
     pub(crate) pending: BTreeMap<String, Candidate>,
@@ -427,6 +428,7 @@ impl NativeBackend {
             audio_output: Arc::new(Mutex::new(audio_output::OutputRouter::new(&directory))),
             inner: Arc::new(Mutex::new(Runtime {
                 listen_port: None,
+                stub_rtc_for_tests: false,
                 audio: BTreeMap::new(),
                 peers,
                 pending: BTreeMap::new(),

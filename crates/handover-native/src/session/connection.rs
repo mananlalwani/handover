@@ -44,9 +44,6 @@ impl NativeBackend {
         let (mut tls, peer_fp) = self.accept_tls(stream)?;
         let hello = read_frame(&mut tls)?;
         tls.get_mut().finish_setup()?;
-        if let Message::AudioReceive { stream_id, .. } = hello {
-            return self.handle_audio(tls, &peer_fp, &stream_id, event);
-        }
         let Message::Hello {
             protocol: WIRE_VERSION,
             id,

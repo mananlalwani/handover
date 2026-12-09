@@ -190,9 +190,6 @@ pub(crate) enum Message {
         #[serde(default)]
         request_id: Option<String>,
     },
-    AudioFormat {
-        protocol: u32,
-    },
     AudioReady {
         protocol: u32,
         #[serde(default)]
@@ -215,14 +212,6 @@ pub(crate) enum Message {
         protocol: u32,
         stream_id: String,
         sdp: String,
-    },
-    AudioOffer {
-        protocol: u32,
-        stream_id: String,
-    },
-    AudioReceive {
-        protocol: u32,
-        stream_id: String,
     },
     AudioStop {
         protocol: u32,
@@ -717,12 +706,9 @@ impl Message {
             | Self::AudioDiagnostics { protocol, .. }
             | Self::AudioStreamSet { protocol, .. }
             | Self::AudioPlaybackToggle { protocol, .. }
-            | Self::AudioFormat { protocol }
             | Self::AudioReady { protocol, .. }
             | Self::AudioRtcOffer { protocol, .. }
             | Self::AudioRtcAnswer { protocol, .. }
-            | Self::AudioOffer { protocol, .. }
-            | Self::AudioReceive { protocol, .. }
             | Self::AudioStop { protocol, .. }
             | Self::AudioPlaying { protocol, .. }
             | Self::Hello { protocol, .. }
