@@ -12,7 +12,7 @@ mod message_text;
 mod model;
 mod playback;
 mod setup;
-mod ui;
+pub(crate) mod ui;
 
 use adw::prelude::*;
 

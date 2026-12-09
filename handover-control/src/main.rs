@@ -61,6 +61,13 @@ fn main() -> gtk::glib::ExitCode {
             "org.handover.Control.Dev",
         ))
         .build();
+    application.set_accels_for_action("win.search", &["<Control>k"]);
+    application.set_accels_for_action("win.find", &["<Control>f"]);
+    application.set_accels_for_action("win.send", &["<Control>Return"]);
+    application.set_accels_for_action("win.previous", &["<Alt>Up"]);
+    application.set_accels_for_action("win.next", &["<Alt>Down"]);
+    application.set_accels_for_action("win.back-context", &["<Alt>Left"]);
+    application.set_accels_for_action("win.select-messages", &["<Control><Shift>m"]);
     let controller = std::rc::Rc::new(std::cell::RefCell::new(None::<std::rc::Rc<ui::Window>>));
     let pending_send = std::rc::Rc::new(std::cell::RefCell::new(send_target));
     application.connect_activate(move |app| {
