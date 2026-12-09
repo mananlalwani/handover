@@ -90,7 +90,71 @@ impl Window {
         title.add_css_class("title-2");
         title.set_wrap(true);
         content.append(&title);
-        for address in contact.phones.iter().chain(&contact.emails) {
+        let default_account = {
+            let model = self.model.borrow();
+            if model.connected {
+                let filtered = self.filter.borrow().clone();
+                filtered
+                    .filter(|id| {
+                        model
+                            .accounts
+                            .iter()
+                            .any(|a| &a.id == id && a.connected && a.authenticated)
+                    })
+                    .or_else(|| {
+                        model
+                            .accounts
+                            .iter()
+                            .find(|a| a.connected && a.authenticated)
+                            .map(|a| a.id.clone())
+                    })
+            } else {
+                None
+            }
+        };
+        for phone in &contact.phones {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let label = gtk::Label::new(Some(phone));
+            label.set_selectable(true);
+            label.set_xalign(0.0);
+            label.set_hexpand(true);
+            label.set_wrap(true);
+            row.append(&label);
+            if let Some(account_id) = default_account.clone() {
+                let message = gtk::Button::with_label("Message");
+                message.add_css_class("suggested-action");
+                let weak = Rc::downgrade(self);
+                let popup = window.downgrade();
+                let address = phone.clone();
+                message.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.search.set_text("");
+                        this.search_changed();
+                        this.model.borrow_mut().notice = "Opening conversation…".into();
+                        this.request(Request::OpenConversation(
+                            account_id.clone(),
+                            vec![address.clone()],
+                        ));
+                        this.render_status();
+                    }
+                    if let Some(window) = popup.upgrade() {
+                        window.close();
+                    }
+                });
+                row.append(&message);
+            }
+            let copy = gtk::Button::with_label("Copy");
+            let address = phone.clone();
+            let weak = window.downgrade();
+            copy.connect_clicked(move |_| {
+                if let Some(window) = weak.upgrade() {
+                    window.clipboard().set_text(&address);
+                }
+            });
+            row.append(&copy);
+            content.append(&row);
+        }
+        for address in &contact.emails {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let label = gtk::Label::new(Some(address));
             label.set_selectable(true);
