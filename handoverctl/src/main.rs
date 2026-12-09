@@ -1290,7 +1290,6 @@ fn print_message(payload: ServerPayload) {
                 media_sessions.len()
             );
         }
-        ServerPayload::SnapshotChunk { .. } => {}
         ServerPayload::AccountAdded { account } => {
             println!("messaging account added: {}", account.id);
         }
@@ -1362,14 +1361,10 @@ fn print_message(payload: ServerPayload) {
         ServerPayload::Hello { .. }
         | ServerPayload::Devices { .. }
         | ServerPayload::Notifications { .. }
-        | ServerPayload::NotificationsChunk { .. }
         | ServerPayload::Contacts { .. }
-        | ServerPayload::ContactsChunk { .. }
         | ServerPayload::Media { .. }
-        | ServerPayload::MediaChunk { .. }
         | ServerPayload::Accounts { .. }
         | ServerPayload::Conversations { .. }
-        | ServerPayload::ConversationsChunk { .. }
         | ServerPayload::History { .. }
         | ServerPayload::OutgoingOperations { .. }
         | ServerPayload::TypingStates { .. }
@@ -1383,7 +1378,6 @@ fn print_message(payload: ServerPayload) {
         | ServerPayload::MessagingSetupPaused { .. }
         | ServerPayload::MessagingSetupResumed
         | ServerPayload::Subscribed { .. }
-        | ServerPayload::SubscribedChunk { .. }
         | ServerPayload::NativePeers { .. }
         | ServerPayload::NativePending { .. }
         | ServerPayload::ClipboardHistory { .. }
@@ -1398,7 +1392,6 @@ fn print_message(payload: ServerPayload) {
         | ServerPayload::MessageDraft { .. }
         | ServerPayload::ConversationSettings { .. }
         | ServerPayload::TransferActivity { .. }
-        | ServerPayload::TransferActivityChunk { .. }
         | ServerPayload::ConversationSettingsUpdated { .. } => {}
     }
 }

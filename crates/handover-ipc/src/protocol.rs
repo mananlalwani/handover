@@ -14,17 +14,8 @@ use thiserror::Error;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const PROTOCOL_VERSION: u32 = 1;
-/// Preferred size for ordinary collection responses and snapshot chunks.
-/// Keeping batches at 1 MiB preserves their existing size for older clients.
-pub const PREFERRED_LINE_BYTES: usize = 1024 * 1024;
-/// Hard line bound. A 1 MiB helper event can grow during normalization when
-/// message scopes and sender metadata are added. Individual records may use
-/// this headroom without changing payloads or inventing truncated content.
-pub const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
-/// Aggregate bound for a chunked subscription or recovery snapshot. Exceeding
-/// either limit fails the read; an incomplete snapshot is never published.
-pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_SNAPSHOT_CHUNKS: usize = 256;
+/// Hard bound on a single IPC JSON line (16 MiB).
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 const SOCKET_DIRECTORY: &str = "handover";
 const SOCKET_NAME: &str = "handoverd.sock";
@@ -581,10 +572,6 @@ pub enum ServerPayload {
     TransferActivity {
         activities: Vec<handover_core::TransferActivity>,
     },
-    TransferActivityChunk {
-        activities: Vec<handover_core::TransferActivity>,
-        done: bool,
-    },
     AudioControls {
         snapshot: handover_core::AudioControlsSnapshot,
     },
@@ -622,16 +609,8 @@ pub enum ServerPayload {
     Notifications {
         notifications: Vec<Notification>,
     },
-    NotificationsChunk {
-        notifications: Vec<Notification>,
-        done: bool,
-    },
     Contacts {
         contacts: Vec<handover_core::Contact>,
-    },
-    ContactsChunk {
-        contacts: Vec<handover_core::Contact>,
-        done: bool,
     },
     ContactsSynced {
         device_id: DeviceId,
@@ -653,10 +632,6 @@ pub enum ServerPayload {
     Media {
         media_sessions: Vec<MediaSession>,
     },
-    MediaChunk {
-        media_sessions: Vec<MediaSession>,
-        done: bool,
-    },
     Subscribed {
         devices: Vec<Device>,
         notifications: Vec<Notification>,
@@ -667,17 +642,6 @@ pub enum ServerPayload {
         typing_states: Vec<TypingState>,
         read_states: Vec<ReadState>,
     },
-    SubscribedChunk {
-        devices: Vec<Device>,
-        notifications: Vec<Notification>,
-        media_sessions: Vec<MediaSession>,
-        calls: Vec<CallState>,
-        messaging_accounts: Vec<MessagingAccount>,
-        conversations: Vec<Conversation>,
-        typing_states: Vec<TypingState>,
-        read_states: Vec<ReadState>,
-        done: bool,
-    },
     Snapshot {
         devices: Vec<Device>,
         notifications: Vec<Notification>,
@@ -687,17 +651,6 @@ pub enum ServerPayload {
         conversations: Vec<Conversation>,
         typing_states: Vec<TypingState>,
         read_states: Vec<ReadState>,
-    },
-    SnapshotChunk {
-        devices: Vec<Device>,
-        notifications: Vec<Notification>,
-        media_sessions: Vec<MediaSession>,
-        calls: Vec<CallState>,
-        messaging_accounts: Vec<MessagingAccount>,
-        conversations: Vec<Conversation>,
-        typing_states: Vec<TypingState>,
-        read_states: Vec<ReadState>,
-        done: bool,
     },
     DeviceAdded {
         device: Device,
@@ -775,10 +728,6 @@ pub enum ServerPayload {
     },
     Conversations {
         conversations: Vec<Conversation>,
-    },
-    ConversationsChunk {
-        conversations: Vec<Conversation>,
-        done: bool,
     },
     ConversationSettings {
         settings: Vec<handover_core::ConversationSettings>,

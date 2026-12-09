@@ -106,22 +106,12 @@ async fn large_conversation_lists_keep_order_and_terminal_chunk() {
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
         .collect();
-    assert!(lines.len() > 1);
-    let mut actual = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        assert!(line.len() < handover_ipc::PREFERRED_LINE_BYTES);
-        let response: ServerMessage = serde_json::from_slice(line).unwrap();
-        let ServerPayload::ConversationsChunk {
-            conversations,
-            done,
-        } = response.payload
-        else {
-            panic!("expected conversation chunk");
-        };
-        assert_eq!(done, index + 1 == lines.len());
-        actual.extend(conversations);
-    }
-    assert_eq!(actual, expected);
+    assert_eq!(lines.len(), 1);
+    let response: ServerMessage = serde_json::from_slice(lines[0]).unwrap();
+    let ServerPayload::Conversations { conversations } = response.payload else {
+        panic!("expected conversations response");
+    };
+    assert_eq!(conversations, expected);
 }
 
 #[tokio::test]

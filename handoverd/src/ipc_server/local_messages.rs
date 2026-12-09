@@ -263,21 +263,14 @@ async fn handle_media<W: AsyncWrite + Unpin>(
     };
     match archive.media(conversation_id.clone(), offset).await {
         Ok((messages, has_more)) => {
-            protocol::write_list_response(
+            write_json_line(
                 writer,
-                messages,
-                |messages| ServerPayload::MessageMedia {
-                    conversation_id: conversation_id.clone(),
-                    messages: messages.to_vec(),
+                &ServerMessage::new(ServerPayload::MessageMedia {
+                    conversation_id,
+                    messages,
                     has_more,
                     done: true,
-                },
-                |messages, done| ServerPayload::MessageMedia {
-                    conversation_id: conversation_id.clone(),
-                    messages: messages.to_vec(),
-                    has_more,
-                    done,
-                },
+                }),
             )
             .await?;
             Ok(None)
@@ -323,17 +316,12 @@ async fn handle_previews<W: AsyncWrite + Unpin>(
         .collect();
     match archive.previews(ids).await {
         Ok(messages) => {
-            protocol::write_list_response(
+            write_json_line(
                 writer,
-                messages,
-                |messages| ServerPayload::MessagePreviews {
-                    messages: messages.to_vec(),
+                &ServerMessage::new(ServerPayload::MessagePreviews {
+                    messages,
                     done: true,
-                },
-                |messages, done| ServerPayload::MessagePreviews {
-                    messages: messages.to_vec(),
-                    done,
-                },
+                }),
             )
             .await?;
             Ok(None)
@@ -426,22 +414,14 @@ async fn handle_context<W: AsyncWrite + Unpin>(
         }
     }
     if let Some((messages, cursor)) = page {
-        let id = message_id.conversation_id;
-        protocol::write_list_response(
+        write_json_line(
             writer,
-            messages,
-            |messages| ServerPayload::MessageContext {
-                conversation_id: id.clone(),
-                messages: messages.to_vec(),
+            &ServerMessage::new(ServerPayload::MessageContext {
+                conversation_id: message_id.conversation_id,
+                messages,
                 done: true,
-                cursor_next: cursor.clone(),
-            },
-            |messages, done| ServerPayload::MessageContext {
-                conversation_id: id.clone(),
-                messages: messages.to_vec(),
-                done,
-                cursor_next: cursor.clone(),
-            },
+                cursor_next: cursor,
+            }),
         )
         .await?;
         return Ok(None);

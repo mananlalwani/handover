@@ -49,13 +49,6 @@ pub(crate) const PRE_SUBSCRIPTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// cursor to the oldest retained message. A single admitted message may use
 /// the IPC hard line bound when normalization grew it past the helper limit.
 pub(crate) const MAX_HISTORY_LINE_BYTES: usize = 768 * 1024;
-pub(crate) const MAX_OUTGOING_CHUNK_ITEMS: usize = 256;
-
-/// Batch at the existing line target, with bounded headroom for one record.
-fn fits_collection_line(encoded_len: usize, records: usize) -> bool {
-    encoded_len < handover_ipc::PREFERRED_LINE_BYTES
-        || (records == 1 && encoded_len < handover_ipc::MAX_LINE_BYTES)
-}
 
 /// Cut a history page to the line budget, newest messages first. The
 /// returned cursor addresses the oldest kept message, so the next
@@ -296,26 +289,13 @@ where
         Method::Hello => ServerPayload::Hello {
             supported_protocols: vec![PROTOCOL_VERSION],
         },
-        Method::TransfersList => {
-            let activities = state
+        Method::TransfersList => ServerPayload::TransferActivity {
+            activities: state
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .transfer_activity
-                .snapshot();
-            protocol::write_list_response(
-                writer,
-                activities,
-                |activities| ServerPayload::TransferActivity {
-                    activities: activities.to_vec(),
-                },
-                |activities, done| ServerPayload::TransferActivityChunk {
-                    activities: activities.to_vec(),
-                    done,
-                },
-            )
-            .await?;
-            return Ok(true);
-        }
+                .snapshot(),
+        },
         Method::FileDownload {
             device_id,
             path,
@@ -563,10 +543,9 @@ where
             address,
             expected_generation,
         } => route_call(state, device_id, action, address, expected_generation),
-        Method::NotificationsList => {
-            write_notifications_response(writer, snapshot(state).notifications).await?;
-            return Ok(true);
-        }
+        Method::NotificationsList => ServerPayload::Notifications {
+            notifications: snapshot(state).notifications,
+        },
         Method::NotificationSend {
             device_id,
             app,
@@ -587,10 +566,9 @@ where
         | Method::ClipboardHistoryCopy { .. }
         | Method::ClipboardHistoryClear { .. }
         | Method::ClipboardSendCurrent { .. }) => handle_clipboard_method(method).await,
-        Method::ContactsList => {
-            write_contacts_response(writer, snapshot(state).contacts).await?;
-            return Ok(true);
-        }
+        Method::ContactsList => ServerPayload::Contacts {
+            contacts: snapshot(state).contacts,
+        },
         Method::ContactsSync { device_id } => with_native_peer(&device_id, |peer_id| {
             match native_backend().map(|native| native.request_contacts_sync(peer_id)) {
                 Some(true) => ServerPayload::NativeAccepted,
@@ -607,10 +585,9 @@ where
         Method::CallsList => ServerPayload::Calls {
             calls: snapshot(state).calls,
         },
-        Method::MediaList => {
-            write_media_response(writer, snapshot(state).media_sessions).await?;
-            return Ok(true);
-        }
+        Method::MediaList => ServerPayload::Media {
+            media_sessions: snapshot(state).media_sessions,
+        },
         Method::Subscribe {
             shares,
             media,
@@ -767,15 +744,14 @@ where
         } => {
             return handle_history(conversation_id, limit, cursor, writer, state, messaging).await;
         }
-        Method::MessagesOutgoing => {
-            let operations = state
+        Method::MessagesOutgoing => ServerPayload::OutgoingOperations {
+            operations: state
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .messaging()
-                .snapshot_outgoing();
-            write_outgoing_operations(writer, operations).await?;
-            return Ok(true);
-        }
+                .snapshot_outgoing(),
+            done: true,
+        },
         Method::MessagesTypingStates => ServerPayload::TypingStates {
             states: messaging_snapshot(state).typing,
         },
@@ -877,7 +853,7 @@ where
         }
     };
     if matches!(response, ServerPayload::Subscribed { .. }) {
-        write_state_response(writer, response).await?;
+        write_json_line(writer, &ServerMessage::new(response)).await?;
         if flags.audio {
             write_json_line(
                 writer,
@@ -895,7 +871,14 @@ where
                 .messaging()
                 .snapshot_outgoing();
             if !operations.is_empty() {
-                write_outgoing_operations(writer, operations).await?;
+                write_json_line(
+                    writer,
+                    &ServerMessage::new(ServerPayload::OutgoingOperations {
+                        operations,
+                        done: true,
+                    }),
+                )
+                .await?;
             }
         }
     } else {
@@ -1282,9 +1265,3 @@ async fn audio_controls_response(
 
 #[cfg(test)]
 mod framing_tests;
-
-#[cfg(test)]
-mod size_tests;
-
-#[cfg(test)]
-mod collection_size_tests;

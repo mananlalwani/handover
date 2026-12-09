@@ -5,7 +5,7 @@ use handover_core::{
 
 use crate::protocol::{IpcError, Method, ServerPayload};
 
-use super::{Client, SnapshotBudget, unexpected};
+use super::Client;
 
 impl Client {
     pub async fn messaging_accounts(&mut self) -> Result<Vec<MessagingAccount>, IpcError> {
@@ -74,30 +74,22 @@ impl Client {
         offset: u32,
     ) -> Result<(Vec<Message>, bool), IpcError> {
         let expected_id = conversation_id.clone();
-        let mut has_more = false;
-        let messages = self
-            .request_list(
-                Method::MessagesMedia {
+        self.request_map(
+            Method::MessagesMedia {
+                conversation_id,
+                offset,
+            },
+            |p| match p {
+                ServerPayload::MessageMedia {
                     conversation_id,
-                    offset,
-                },
-                |p| match p {
-                    ServerPayload::MessageMedia {
-                        conversation_id,
-                        messages,
-                        has_more: frame_has_more,
-                        done,
-                    } if conversation_id == expected_id => {
-                        if done {
-                            has_more = frame_has_more;
-                        }
-                        Some((messages, done))
-                    }
-                    _ => None,
-                },
-            )
-            .await?;
-        Ok((messages, has_more))
+                    messages,
+                    has_more,
+                    ..
+                } if conversation_id == expected_id => Some((messages, has_more)),
+                _ => None,
+            },
+        )
+        .await
     }
 
     /// Last saved message per requested conversation. Does not contact a backend.
@@ -105,8 +97,8 @@ impl Client {
         &mut self,
         conversation_ids: Vec<ConversationId>,
     ) -> Result<Vec<Message>, IpcError> {
-        self.request_list(Method::MessagesPreviews { conversation_ids }, |p| match p {
-            ServerPayload::MessagePreviews { messages, done } => Some((messages, done)),
+        self.request_map(Method::MessagesPreviews { conversation_ids }, |p| match p {
+            ServerPayload::MessagePreviews { messages, .. } => Some(messages),
             _ => None,
         })
         .await
@@ -145,30 +137,22 @@ impl Client {
         refresh: bool,
     ) -> Result<(Vec<Message>, Option<String>), IpcError> {
         let id = message_id.conversation_id.clone();
-        let mut cursor = None;
-        let messages = self
-            .request_list(
-                Method::MessagesContext {
-                    message_id,
-                    refresh,
-                },
-                |p| match p {
-                    ServerPayload::MessageContext {
-                        conversation_id,
-                        messages,
-                        done,
-                        cursor_next,
-                    } if conversation_id == id => {
-                        if done {
-                            cursor = cursor_next;
-                        }
-                        Some((messages, done))
-                    }
-                    _ => None,
-                },
-            )
-            .await?;
-        Ok((messages, cursor))
+        self.request_map(
+            Method::MessagesContext {
+                message_id,
+                refresh,
+            },
+            |p| match p {
+                ServerPayload::MessageContext {
+                    conversation_id,
+                    messages,
+                    cursor_next,
+                    ..
+                } if conversation_id == id => Some((messages, cursor_next)),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn messaging_workspace(
@@ -339,12 +323,8 @@ impl Client {
         &mut self,
         account_id: MessagingAccountId,
     ) -> Result<Vec<Conversation>, IpcError> {
-        self.request_list(Method::MessagesConversations { account_id }, |p| match p {
-            ServerPayload::Conversations { conversations } => Some((conversations, true)),
-            ServerPayload::ConversationsChunk {
-                conversations,
-                done,
-            } => Some((conversations, done)),
+        self.request_map(Method::MessagesConversations { account_id }, |p| match p {
+            ServerPayload::Conversations { conversations } => Some(conversations),
             _ => None,
         })
         .await
@@ -374,39 +354,13 @@ impl Client {
         .await
     }
 
-    /// Read the daemon's durable outgoing operation records. Large snapshots
-    /// arrive as bounded chunks and are collected here.
+    /// Read the daemon's durable outgoing operation records.
     pub async fn messaging_outgoing(&mut self) -> Result<Vec<OutgoingOperation>, IpcError> {
-        self.request_list(Method::MessagesOutgoing, |p| match p {
-            ServerPayload::OutgoingOperations { operations, done } => Some((operations, done)),
+        self.request_map(Method::MessagesOutgoing, |p| match p {
+            ServerPayload::OutgoingOperations { operations, .. } => Some(operations),
             _ => None,
         })
         .await
-    }
-
-    pub(super) async fn collect_list<T>(
-        &mut self,
-        mut decode: impl FnMut(ServerPayload) -> Option<(Vec<T>, bool)>,
-    ) -> Result<Vec<T>, IpcError> {
-        let mut budget = SnapshotBudget::default();
-        let mut kind = None;
-        let mut all = Vec::new();
-        loop {
-            let message = self.receive().await?;
-            budget.record(&message)?;
-            let current_kind = std::mem::discriminant(&message.payload);
-            if kind.is_some_and(|kind| kind != current_kind) {
-                return Err(unexpected(message.payload));
-            }
-            kind = Some(current_kind);
-            let (items, done) = decode(message.payload).ok_or_else(|| {
-                IpcError::UnexpectedResponse("message type does not match the request".into())
-            })?;
-            all.extend(items);
-            if done {
-                return Ok(all);
-            }
-        }
     }
 
     async fn request_message_accepted(&mut self, method: Method) -> Result<String, IpcError> {

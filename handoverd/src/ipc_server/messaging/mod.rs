@@ -613,33 +613,11 @@ where
         .await?;
         return Ok(true);
     }
-    let response = ServerMessage::new(ServerPayload::Conversations {
-        conversations: conversations.clone(),
-    });
-    if serde_json::to_vec(&response).map_or(true, |encoded| {
-        encoded.len() + 1 > handover_ipc::PREFERRED_LINE_BYTES
-    }) {
-        write_list_chunks(
-            writer,
-            conversations,
-            |items| {
-                Ok(
-                    serde_json::to_vec(&ServerMessage::new(ServerPayload::ConversationsChunk {
-                        conversations: items.to_vec(),
-                        done: false,
-                    }))?
-                    .len(),
-                )
-            },
-            |conversations, done| ServerPayload::ConversationsChunk {
-                conversations,
-                done,
-            },
-        )
-        .await?;
-    } else {
-        write_json_line(writer, &response).await?;
-    }
+    write_json_line(
+        writer,
+        &ServerMessage::new(ServerPayload::Conversations { conversations }),
+    )
+    .await?;
     Ok(true)
 }
 
