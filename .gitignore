@@ -30,3 +30,4 @@ local.properties
 # Local environment and secrets
 *.env
 .env
+**/__pycache__/

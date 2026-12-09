@@ -87,25 +87,12 @@ install -Dm644 "$ROOT/share/handover/quickshell/pages/"*.qml \
 	"$USER_DATA_HOME/handover/quickshell/pages/"
 install -Dm644 "$ROOT/share/handover/quickshell/components/"*.qml \
 	"$USER_DATA_HOME/handover/quickshell/components/"
-install -Dm755 "$ROOT/share/handover/google-messages/tools/install_native_probe.py" \
-	"$USER_DATA_HOME/handover/google-messages/tools/install_native_probe.py"
-install -Dm644 "$ROOT/share/handover/google-messages/tools/chrome-observer/manifest.json" \
-	"$USER_DATA_HOME/handover/google-messages/tools/chrome-observer/manifest.json"
-install -Dm644 "$ROOT/share/handover/google-messages/tools/chrome-observer/popup.html" \
-	"$USER_DATA_HOME/handover/google-messages/tools/chrome-observer/popup.html"
-install -Dm644 "$ROOT/share/handover/google-messages/tools/chrome-observer/"*.js \
-	"$USER_DATA_HOME/handover/google-messages/tools/chrome-observer/"
 install -Dm644 "$ROOT/share/licenses/handover/LICENSE" \
 	"$PREFIX/share/licenses/handover/LICENSE"
 install -Dm644 "$ROOT/share/licenses/handover/ukey2/LICENSE" \
 	"$PREFIX/share/licenses/handover/ukey2/LICENSE"
 install -Dm644 "$ROOT/share/licenses/handover/ukey2/README.md" \
 	"$PREFIX/share/licenses/handover/ukey2/README.md"
-install -Dm644 \
-	"$ROOT/share/handover/google-messages/tools/chrome-observer/privacy.mjs" \
-	"$ROOT/share/handover/google-messages/tools/chrome-observer/wire-shape.mjs" \
-	"$ROOT/share/handover/google-messages/tools/chrome-observer/README.md" \
-	"$USER_DATA_HOME/handover/google-messages/tools/chrome-observer/"
 
 systemctl --user daemon-reload
 systemctl --user reenable handoverd.service

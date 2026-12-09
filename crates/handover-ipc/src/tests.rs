@@ -170,32 +170,6 @@ fn screensaver_methods_use_versioned_names() {
         let decoded = serde_json::from_str::<Request>(&json).expect("request deserializes");
         assert_eq!(decoded, request);
     }
-    let keep_awake = Request::new(Method::NativeKeepAwake {
-        id: "peer-1".into(),
-        inhibit: true,
-    });
-    let json = serde_json::to_string(&keep_awake).expect("request serializes");
-    assert_eq!(
-        json,
-        r#"{"protocol":1,"method":"native.keep_awake","id":"peer-1","inhibit":true}"#
-    );
-    assert_eq!(
-        serde_json::from_str::<Request>(&json).expect("request deserializes"),
-        keep_awake
-    );
-    let tethering = Request::new(Method::NativeTethering {
-        id: "peer-1".into(),
-    });
-    let json = serde_json::to_string(&tethering).expect("request serializes");
-    assert_eq!(
-        json,
-        r#"{"protocol":1,"method":"native.tethering","id":"peer-1"}"#
-    );
-    assert_eq!(
-        serde_json::from_str::<Request>(&json).expect("request deserializes"),
-        tethering
-    );
-
     let device_cases = [
         (
             Request::new(Method::DevicePing {

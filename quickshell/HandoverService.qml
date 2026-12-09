@@ -962,7 +962,7 @@ Singleton {
         const replies = {
             "hello": "hello", "devices.list": "devices", "notifications.list": "notifications",
             "contacts.list": "contacts", "media.list": "media", "calls.list": "calls",
-            "calls.audio": "call_audio", "calls.control": "call_queued", "native.call": "call_queued",
+            "calls.audio": "call_audio", "calls.control": "call_queued",
             "files.list": "filesystem_queued",
             "native.pending": "native_pending", "native.peers": "native_peers",
             "clipboard.mirror_status": "clipboard_mirror", "clipboard.history_list": "clipboard_history",

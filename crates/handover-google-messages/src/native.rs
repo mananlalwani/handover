@@ -1,18 +1,12 @@
-//! Bounded Chrome Native Messaging transport for authentication and local login.
+//! Bounded local stdin/stdout transport for Google Messages setup and auth probes.
 
 use std::{future::Future, io, time::Duration};
 
-use base64::{Engine, engine::general_purpose};
-use handover_core::messaging::MessagingAccountId;
-use handover_ipc::Client as IpcClient;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
-use crate::{
-    BrowserProof, ProbeError, ProbeResult, RpcReason, RpcStatus, probe, register_device,
-    registration::UnpairedRegistration, session_store::SessionStore,
-};
+use crate::{BrowserProof, ProbeError, ProbeResult, RpcReason, RpcStatus, probe};
 
 const MAX_REQUEST_BYTES: usize = 32 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024;
@@ -43,43 +37,6 @@ enum HostResponse {
     },
 }
 
-/// Handle one native messaging request and write one bounded response.
-///
-/// `caller_origin` is supplied by Chrome as the host's positional argument.
-/// Origin checks happen before any request bytes are read.
-pub async fn run<R, W>(
-    reader: R,
-    writer: W,
-    allowed_extension_id: &str,
-    caller_origin: &str,
-) -> io::Result<()>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    run_with_probe(
-        reader,
-        writer,
-        allowed_extension_id,
-        caller_origin,
-        READ_TIMEOUT,
-        PROBE_TIMEOUT,
-        |proof| async move {
-            if matches!(proof.kind.as_str(), "gaia_login" | "gaia_pairing_start") {
-                login_via_daemon(proof).await
-            } else if proof.kind == "gaia_register" {
-                let registration =
-                    register_device(&proof, Duration::from_secs(30 * 24 * 60 * 60)).await?;
-                persist_registration(registration)?;
-                Ok(ProbeResult { sources: 0 })
-            } else {
-                probe(proof).await
-            }
-        },
-    )
-    .await
-}
-
 /// One local stdin/stdout authentication check. No registration, persistence,
 /// pairing, or daemon login is allowed through this entry point.
 pub async fn run_local_read_only<R, W>(reader: R, writer: W) -> io::Result<()>
@@ -90,7 +47,6 @@ where
     run_framed_probe(
         reader,
         writer,
-        true,
         READ_TIMEOUT,
         PROBE_TIMEOUT,
         |proof| async move {
@@ -103,87 +59,9 @@ where
     .await
 }
 
-async fn login_via_daemon(proof: BrowserProof) -> Result<ProbeResult, ProbeError> {
-    let store = SessionStore::default_store().map_err(|_| ProbeError::RegistrationFailed)?;
-    let (account_id, bundle_b64) = build_login_bundle(&proof, &store)?;
-    let mut client = IpcClient::connect()
-        .await
-        .map_err(|_| ProbeError::DaemonUnavailable)?;
-    client
-        .messaging_login(account_id, bundle_b64)
-        .await
-        .map_err(|_| ProbeError::DaemonUnavailable)?;
-    Ok(ProbeResult { sources: 0 })
-}
-
-fn build_login_bundle(
-    proof: &BrowserProof,
-    store: &SessionStore,
-) -> Result<(MessagingAccountId, String), ProbeError> {
-    proof.validate_login()?;
-    let mut registrations = UnpairedRegistration::restore_all_pending(store)
-        .map_err(|_| ProbeError::RegistrationFailed)?;
-    if registrations.is_empty() {
-        return Err(ProbeError::NoPendingRegistration);
-    }
-    if registrations.len() != 1 {
-        return Err(ProbeError::AmbiguousRegistration);
-    }
-    let registration = registrations.pop().expect("one registration was checked");
-    let account_id = MessagingAccountId::new(registration.handover_account_id().to_owned());
-    let serialized = Zeroizing::new({
-        let mut bytes = b"HOVL\x01\0".to_vec();
-        bytes.extend_from_slice(
-            &serde_json::to_vec(proof).map_err(|_| ProbeError::InvalidBootstrap)?,
-        );
-        bytes
-    });
-    let bundle_b64 = general_purpose::STANDARD.encode(serialized.as_slice());
-    if bundle_b64.len() > handover_gmessages::contract::MAX_BUNDLE_BYTES {
-        return Err(ProbeError::InvalidBootstrap);
-    }
-    Ok((account_id, bundle_b64))
-}
-
-fn persist_registration(registration: UnpairedRegistration) -> Result<(), ProbeError> {
-    let store = SessionStore::default_store().map_err(|_| ProbeError::RegistrationFailed)?;
-    registration
-        .persist_pending(&store)
-        .map_err(|_| ProbeError::RegistrationFailed)
-}
-
-async fn run_with_probe<R, W, F, Fut>(
-    reader: R,
-    writer: W,
-    allowed_extension_id: &str,
-    caller_origin: &str,
-    read_timeout: Duration,
-    probe_timeout: Duration,
-    probe_fn: F,
-) -> io::Result<()>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-    F: FnOnce(BrowserProof) -> Fut,
-    Fut: Future<Output = Result<ProbeResult, ProbeError>>,
-{
-    let valid_origin = valid_extension_id(allowed_extension_id)
-        && caller_origin == format!("chrome-extension://{allowed_extension_id}/");
-    run_framed_probe(
-        reader,
-        writer,
-        valid_origin,
-        read_timeout,
-        probe_timeout,
-        probe_fn,
-    )
-    .await
-}
-
 async fn run_framed_probe<R, W, F, Fut>(
     mut reader: R,
     mut writer: W,
-    valid_origin: bool,
     read_timeout: Duration,
     probe_timeout: Duration,
     probe_fn: F,
@@ -194,28 +72,24 @@ where
     F: FnOnce(BrowserProof) -> Fut,
     Fut: Future<Output = Result<ProbeResult, ProbeError>>,
 {
-    let response = if !valid_origin {
-        failure("invalid_origin", None)
-    } else {
-        match tokio::time::timeout(read_timeout, read_proof(&mut reader)).await {
+    let response = match tokio::time::timeout(read_timeout, read_proof(&mut reader)).await {
+        Err(_) => failure("timeout", None),
+        Ok(Err(code)) => failure(code, None),
+        Ok(Ok(proof)) => match tokio::time::timeout(probe_timeout, probe_fn(proof)).await {
             Err(_) => failure("timeout", None),
-            Ok(Err(code)) => failure(code, None),
-            Ok(Ok(proof)) => match tokio::time::timeout(probe_timeout, probe_fn(proof)).await {
-                Err(_) => failure("timeout", None),
-                Ok(Err(error)) => HostResponse::Failure {
-                    ok: false,
-                    error: error.code(),
-                    http_status: error.http_status(),
-                    rpc_status: error.rpc_status(),
-                    rpc_reason: error.rpc_reason(),
-                    local_description: error.local_description().map(str::to_owned),
-                },
-                Ok(Ok(result)) => HostResponse::Success {
-                    ok: true,
-                    sources: result.sources,
-                },
+            Ok(Err(error)) => HostResponse::Failure {
+                ok: false,
+                error: error.code(),
+                http_status: error.http_status(),
+                rpc_status: error.rpc_status(),
+                rpc_reason: error.rpc_reason(),
+                local_description: error.local_description().map(str::to_owned),
             },
-        }
+            Ok(Ok(result)) => HostResponse::Success {
+                ok: true,
+                sources: result.sources,
+            },
+        },
     };
     write_response(&mut writer, response).await
 }
@@ -366,18 +240,36 @@ fn failure(code: &'static str, http_status: Option<u16>) -> HostResponse {
     }
 }
 
-fn valid_extension_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
-    const EXTENSION_ID: &str = "abcdefghijklmnopabcdefghijklmnop";
-    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    fn frame(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = (payload.len() as u32).to_ne_bytes().to_vec();
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    async fn response(mut reader: impl AsyncRead + Unpin) -> Value {
+        let mut length = [0; 4];
+        reader.read_exact(&mut length).await.unwrap();
+        let length = u32::from_ne_bytes(length) as usize;
+        assert!(length <= MAX_LOCAL_RESPONSE_BYTES);
+        let mut payload = vec![0; length];
+        reader.read_exact(&mut payload).await.unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    }
+
+    fn proof_json(extra: &str) -> Vec<u8> {
+        format!(
+            "{{\"type\":\"gaia_lookup\",\"endpoint\":\"https://example.test/\",\
+             \"origin\":\"https://messages.google.com\",\"authorization\":\"redacted\",\
+             \"api_key\":\"redacted\",\"auth_user\":null{extra}}}"
+        )
+        .into_bytes()
+    }
 
     #[tokio::test]
     async fn setup_verification_is_separate_from_subsequent_status_text() {
@@ -411,8 +303,17 @@ mod tests {
             "gaia_pairing_start",
             "gaia_pairing",
         ] {
-            let mut proof = pairing_proof();
-            proof.kind = kind.into();
+            let proof = BrowserProof {
+                kind: kind.into(),
+                endpoint: "https://instantmessaging-pa.googleapis.com".into(),
+                origin: "https://messages.google.com".into(),
+                authorization: "Bearer synthetic".into(),
+                api_key: "synthetic".into(),
+                auth_user: Some("0".into()),
+                service_cookie: Some("SID=synthetic".into()),
+                account_email: Some("person@example.test".into()),
+                browser_request: None,
+            };
             let payload = serde_json::to_vec(&proof).unwrap();
             let (host_reader, mut client_writer) = duplex(4096);
             let (host_writer, client_reader) = duplex(4096);
@@ -425,190 +326,27 @@ mod tests {
         }
     }
 
-    fn pairing_proof() -> BrowserProof {
-        BrowserProof {
-            kind: "gaia_pairing".into(),
-            endpoint: "https://instantmessaging-pa.googleapis.com".into(),
-            origin: "https://messages.google.com".into(),
-            authorization: "Bearer synthetic".into(),
-            api_key: "synthetic".into(),
-            auth_user: Some("0".into()),
-            service_cookie: Some("SID=synthetic".into()),
-            account_email: Some("person@example.test".into()),
-            browser_request: None,
-        }
-    }
-
-    fn proof_json(extra: &str) -> Vec<u8> {
-        format!(
-            "{{\"type\":\"gaia_lookup\",\"endpoint\":\"https://example.test/\",\
-             \"origin\":\"https://messages.google.com\",\"authorization\":\"redacted\",\
-             \"api_key\":\"redacted\",\"auth_user\":null{extra}}}"
-        )
-        .into_bytes()
-    }
-
-    fn frame(payload: &[u8]) -> Vec<u8> {
-        let mut bytes = (payload.len() as u32).to_ne_bytes().to_vec();
-        bytes.extend_from_slice(payload);
-        bytes
-    }
-
-    async fn response(mut reader: impl AsyncRead + Unpin) -> Value {
-        let mut length = [0; 4];
-        reader.read_exact(&mut length).await.unwrap();
-        let length = u32::from_ne_bytes(length) as usize;
-        assert!(length <= MAX_LOCAL_RESPONSE_BYTES);
-        let mut payload = vec![0; length];
-        reader.read_exact(&mut payload).await.unwrap();
-        serde_json::from_slice(&payload).unwrap()
-    }
-
-    async fn fake_probe(_: BrowserProof) -> Result<ProbeResult, ProbeError> {
-        Ok(ProbeResult { sources: 2 })
-    }
-
-    async fn rejected_probe(_: BrowserProof) -> Result<ProbeResult, ProbeError> {
-        Err(ProbeError::HttpErrorWithReason(
-            400,
-            RpcStatus::InvalidArgument,
-            RpcReason::ApiKeyInvalid,
-        ))
-    }
-
     #[tokio::test]
-    async fn accepts_native_endian_frame_and_returns_small_success() {
+    async fn framed_probe_handles_success_errors_bounds_and_timeouts() {
         let (host_reader, mut client_writer) = duplex(4096);
         let (host_writer, mut client_reader) = duplex(4096);
         client_writer
             .write_all(&frame(&proof_json("")))
             .await
             .unwrap();
-        let task = tokio::spawn(run_with_probe(
+        let task = tokio::spawn(run_framed_probe(
             host_reader,
             host_writer,
-            EXTENSION_ID,
-            ORIGIN,
             Duration::from_secs(1),
             Duration::from_secs(1),
-            fake_probe,
+            |_| async { Ok(ProbeResult { sources: 2 }) },
         ));
         assert_eq!(
             response(&mut client_reader).await,
             serde_json::json!({"ok":true,"sources":2})
         );
         task.await.unwrap().unwrap();
-    }
 
-    #[test]
-    fn login_bundle_uses_the_persisted_alias_and_keeps_email_inside_the_opaque_bundle() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = SessionStore::new(directory.path().join("sessions"));
-        let registration_response =
-            br#"[[],"c3ludGhldGljLWlk",null,["c3ludGhldGljLXRva2Vu","3600000000"]]"#;
-        let registration = crate::registration::RegistrationAttempt::prepare()
-            .unwrap()
-            .accept_response(registration_response, Duration::from_secs(3600))
-            .unwrap();
-        let account_id = registration.handover_account_id().to_owned();
-        registration.persist_pending(&store).unwrap();
-
-        let mut proof = pairing_proof();
-        proof.kind = "gaia_login".into();
-        let (selected_account, bundle_b64) = build_login_bundle(&proof, &store).unwrap();
-        assert_eq!(selected_account.as_str(), account_id);
-        assert!(!selected_account.as_str().contains('@'));
-        assert!(
-            bundle_b64
-                .starts_with(handover_gmessages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX)
-        );
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(bundle_b64)
-            .unwrap();
-        let forwarded: BrowserProof = serde_json::from_slice(&decoded[6..]).unwrap();
-        assert_eq!(
-            forwarded.account_email.as_deref(),
-            Some("person@example.test")
-        );
-        assert_eq!(forwarded.kind, "gaia_login");
-    }
-
-    #[test]
-    fn login_bundle_requires_exactly_one_pending_registration() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = SessionStore::new(directory.path().join("sessions"));
-        let mut proof = pairing_proof();
-        proof.kind = "gaia_login".into();
-        assert!(matches!(
-            build_login_bundle(&proof, &store),
-            Err(ProbeError::NoPendingRegistration)
-        ));
-
-        for identity in ["first-id", "second-id"] {
-            let response = serde_json::to_vec(&serde_json::json!([
-                [],
-                base64::engine::general_purpose::STANDARD.encode(identity),
-                null,
-                [
-                    base64::engine::general_purpose::STANDARD.encode("synthetic-token"),
-                    "3600000000"
-                ]
-            ]))
-            .unwrap();
-            crate::registration::RegistrationAttempt::prepare()
-                .unwrap()
-                .accept_response(&response, Duration::from_secs(3600))
-                .unwrap()
-                .persist_pending(&store)
-                .unwrap();
-        }
-        assert!(matches!(
-            build_login_bundle(&proof, &store),
-            Err(ProbeError::AmbiguousRegistration)
-        ));
-    }
-
-    #[tokio::test]
-    async fn rejects_origin_and_extension_before_reading_request() {
-        let (host_reader, _client_writer) = duplex(4096);
-        let (host_writer, mut client_reader) = duplex(4096);
-        run_with_probe(
-            host_reader,
-            host_writer,
-            "bad-id",
-            ORIGIN,
-            Duration::from_millis(10),
-            Duration::from_millis(10),
-            fake_probe,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            response(&mut client_reader).await["error"],
-            "invalid_origin"
-        );
-
-        let (host_reader, _client_writer) = duplex(4096);
-        let (host_writer, mut client_reader) = duplex(4096);
-        run_with_probe(
-            host_reader,
-            host_writer,
-            EXTENSION_ID,
-            "chrome-extension://wrong/",
-            Duration::from_millis(10),
-            Duration::from_millis(10),
-            fake_probe,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            response(&mut client_reader).await["error"],
-            "invalid_origin"
-        );
-    }
-
-    #[tokio::test]
-    async fn rejects_unknown_json_fields_and_oversized_frames() {
         for (payload, expected) in [
             (
                 proof_json(",\"secret\":\"do-not-echo\""),
@@ -619,77 +357,41 @@ mod tests {
             let (host_reader, mut client_writer) = duplex(MAX_REQUEST_BYTES + 16);
             let (host_writer, mut client_reader) = duplex(4096);
             client_writer.write_all(&frame(&payload)).await.unwrap();
-            let task = tokio::spawn(run_with_probe(
+            let task = tokio::spawn(run_framed_probe(
                 host_reader,
                 host_writer,
-                EXTENSION_ID,
-                ORIGIN,
                 Duration::from_secs(1),
                 Duration::from_secs(1),
-                fake_probe,
+                |_| async { Ok(ProbeResult { sources: 1 }) },
             ));
             let result = response(&mut client_reader).await;
             assert_eq!(result["error"], expected);
             assert!(!result.to_string().contains("do-not-echo"));
             task.await.unwrap().unwrap();
         }
-    }
 
-    #[tokio::test]
-    async fn partial_frame_times_out_and_returns_fixed_error() {
         let (host_reader, mut client_writer) = duplex(4096);
         let (host_writer, mut client_reader) = duplex(4096);
         client_writer.write_all(&[12, 0]).await.unwrap();
-        let task = tokio::spawn(run_with_probe(
+        let task = tokio::spawn(run_framed_probe(
             host_reader,
             host_writer,
-            EXTENSION_ID,
-            ORIGIN,
             Duration::from_millis(20),
             Duration::from_millis(20),
-            fake_probe,
+            |_| async { Ok(ProbeResult { sources: 1 }) },
         ));
         assert_eq!(response(&mut client_reader).await["error"], "timeout");
         task.await.unwrap().unwrap();
-    }
 
-    #[tokio::test]
-    async fn emits_only_fixed_probe_error_and_status() {
-        let (host_reader, mut client_writer) = duplex(4096);
-        let (host_writer, mut client_reader) = duplex(4096);
-        client_writer
-            .write_all(&frame(&proof_json("")))
-            .await
-            .unwrap();
-        let task = tokio::spawn(run_with_probe(
-            host_reader,
-            host_writer,
-            EXTENSION_ID,
-            ORIGIN,
-            Duration::from_secs(1),
-            Duration::from_secs(1),
-            rejected_probe,
-        ));
-        assert_eq!(
-            response(&mut client_reader).await,
-            serde_json::json!({"ok":false,"error":"http_error","http_status":400,"rpc_status":"INVALID_ARGUMENT","rpc_reason":"API_KEY_INVALID"})
-        );
-        task.await.unwrap().unwrap();
-    }
-
-    #[tokio::test]
-    async fn local_inspection_can_frame_the_bounded_description() {
         let (host_reader, mut client_writer) = duplex(4096);
         let (host_writer, mut client_reader) = duplex(16 * 1024);
         client_writer
             .write_all(&frame(&proof_json("")))
             .await
             .unwrap();
-        let task = tokio::spawn(run_with_probe(
+        let task = tokio::spawn(run_framed_probe(
             host_reader,
             host_writer,
-            EXTENSION_ID,
-            ORIGIN,
             Duration::from_secs(1),
             Duration::from_secs(1),
             |_| async {

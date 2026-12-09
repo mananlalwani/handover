@@ -145,24 +145,6 @@ pub enum Method {
     NativePair { id: String, code: String },
     #[serde(rename = "native.unpair")]
     NativeUnpair { id: String },
-    /// Legacy alias for `device.ping`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.ping")]
-    NativePing { id: String },
-    /// Legacy alias for `device.ring`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.ring")]
-    NativeRing { id: String },
-    /// Legacy alias for `device.lock`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.lock")]
-    NativeLock { id: String },
-    /// Legacy alias for `device.keep_awake`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.keep_awake")]
-    NativeKeepAwake { id: String, inhibit: bool },
-    /// Legacy alias for `device.tethering`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.tethering")]
-    NativeTethering { id: String },
-    /// Legacy alias for `files.list`; kept for IPC v1 wire compatibility.
-    #[serde(rename = "native.filesystem_list")]
-    NativeFilesystemList { id: String, path: String },
     #[serde(rename = "screensaver.inhibit")]
     ScreensaverInhibit,
     #[serde(rename = "screensaver.release")]
@@ -193,12 +175,6 @@ pub enum Method {
         address: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_generation: Option<u64>,
-    },
-    #[serde(rename = "native.call")]
-    NativeCall {
-        id: String,
-        action: String,
-        address: Option<String>,
     },
     #[serde(rename = "notifications.list")]
     NotificationsList,
