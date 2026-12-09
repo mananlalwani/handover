@@ -22,25 +22,15 @@ pub(super) fn login_failure_prompt(error: &crate::ProbeError) -> String {
     format!("Native login failed ({diagnostic}). Check phone pairing state before retrying.")
 }
 
-#[derive(serde::Deserialize)]
-pub(super) struct Control {
-    #[serde(rename = "type")]
-    pub(super) kind: String,
-    pub(super) account: Option<String>,
-    pub(super) request_id: Option<String>,
-}
-
+#[cfg(test)]
 /// One read is capped just past the contract's line limit, plus room for the
 /// newline and a byte of overshoot that proves the line was too long.
 pub(super) const MAX_LINE_READ: u64 = (MAX_HELPER_LINE_BYTES + 2) as u64;
 
+#[cfg(test)]
 pub(super) fn encode(event: &HelperEvent) -> String {
-    serde_json::to_string(event).unwrap_or_else(|_| {
-        // Unreachable for the fixed event set, but never emit an empty line:
-        // the daemon reads newline-delimited JSON and treats a blank line as
-        // end of input for that read.
-        r#"{"type":"error","message":"event encoding failed"}"#.to_string()
-    })
+    serde_json::to_string(event)
+        .unwrap_or_else(|_| r#"{"type":"error","message":"event encoding failed"}"#.to_string())
 }
 
 /// Build the announcement for one account this helper knows about.
@@ -111,6 +101,7 @@ impl NativeHelper {
         self.shutdown
     }
 
+    #[cfg(test)]
     pub(super) fn handle_line(&mut self, line: &[u8]) -> Vec<String> {
         // Bound before parsing so an oversized line costs nothing beyond the
         // read. The message names no content.

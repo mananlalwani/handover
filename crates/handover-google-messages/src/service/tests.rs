@@ -215,12 +215,12 @@ async fn text_send_admission_and_abandonment_are_bounded_and_explicit() {
         if case == "closed" {
             incoming.close();
         }
-        let mut output = Vec::new();
+        let (tx, mut rx) = mpsc::channel(16);
         queue_send(
             &helper,
             &workers,
             &mut sends,
-            &mut output,
+            &tx,
             TextSend {
                 request_id: "send-test".into(),
                 account: "work".into(),
@@ -238,7 +238,7 @@ async fn text_send_admission_and_abandonment_are_bounded_and_explicit() {
         )
         .await
         .unwrap();
-        let event: HelperEvent = serde_json::from_slice(&output).unwrap();
+        let event = rx.try_recv().unwrap();
         assert!(
             matches!(event, HelperEvent::CommandResult { ok, .. } if ok == matches!(case, "accepted" | "reply_accepted")),
             "case {case}"
@@ -255,16 +255,14 @@ async fn text_send_admission_and_abandonment_are_bounded_and_explicit() {
                 (case == "reply_accepted").then_some("message")
             );
             accepted.await.unwrap();
-            output.clear();
-            abandon_send(&mut output, &mut sends, "work").await.unwrap();
-            let event: HelperEvent = serde_json::from_slice(&output).unwrap();
+            abandon_send(&tx, &mut sends, "work").await.unwrap();
+            let event = rx.try_recv().unwrap();
             assert!(
                 matches!(event, HelperEvent::SendStatus { status, message: None, .. } if status=="unknown")
             );
             assert!(sends.is_empty());
-            output.clear();
-            abandon_send(&mut output, &mut sends, "work").await.unwrap();
-            assert!(output.is_empty(), "abandonment is reported once");
+            abandon_send(&tx, &mut sends, "work").await.unwrap();
+            assert!(rx.try_recv().is_err(), "abandonment is reported once");
         } else {
             assert!(
                 sends
@@ -349,12 +347,12 @@ async fn media_admission_checks_capability_availability_and_shared_send_lock() {
                 .try_send(LiveCommand::Conversations)
                 .unwrap();
         }
-        let mut output = Vec::new();
+        let (tx, mut rx) = mpsc::channel(16);
         queue_media(
             &helper,
             &workers,
             &mut sends,
-            &mut output,
+            &tx,
             MediaSend {
                 request_id: "media-test".into(),
                 account: "work".into(),
@@ -375,7 +373,7 @@ async fn media_admission_checks_capability_availability_and_shared_send_lock() {
         )
         .await
         .unwrap();
-        let event: HelperEvent = serde_json::from_slice(&output).unwrap();
+        let event = rx.try_recv().unwrap();
         assert!(
             matches!(event, HelperEvent::CommandResult { ok, .. } if ok == (case == "accepted" || case == "batch")),
             "case {case}"
@@ -403,7 +401,7 @@ async fn media_admission_checks_capability_availability_and_shared_send_lock() {
                 &helper,
                 &workers,
                 &mut sends,
-                &mut Vec::new(),
+                &tx,
                 TextSend {
                     request_id: "text-test".into(),
                     account: "work".into(),
@@ -470,51 +468,43 @@ async fn conversation_pages_keep_the_contract_bound_and_remain_incremental() {
             },
         });
     }
-    let mut output = Vec::new();
-    publish_page(&mut output, account.as_str().into(), page, None)
+    let (tx, mut rx) = mpsc::channel(16);
+    publish_page(&tx, account.as_str().into(), page, None)
         .await
         .unwrap();
+    let HelperEvent::Conversations {
+        conversations,
+        full,
+        generation,
+        ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("page must contain only conversations")
+    };
+    assert!(!full);
+    assert!(generation.is_none());
     let mut count = 0;
-    let mut chunks = 0;
-    for line in output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-    {
-        assert!(line.len() <= MAX_HELPER_LINE_BYTES);
-        let HelperEvent::Conversations {
-            conversations,
-            full,
-            generation,
-            ..
-        } = serde_json::from_slice(line).unwrap()
-        else {
-            panic!("page must contain only conversations")
-        };
-        assert!(!full);
-        assert!(generation.is_none());
-        for wire in conversations {
-            let normalized = crate::normalize_conversation(&account, wire).unwrap();
-            if normalized.id.local_id == "thread-0" {
-                assert_eq!(normalized.transport, TransportKind::Rcs);
-                assert_eq!(
-                    normalized.capabilities,
-                    BTreeSet::from([
-                        MessagingCapability::Text,
-                        MessagingCapability::Media,
-                        MessagingCapability::Replies,
-                        MessagingCapability::Reactions
-                    ])
-                );
-            } else {
-                assert_eq!(normalized.transport, TransportKind::Unknown);
-                assert!(normalized.capabilities.is_empty());
-            }
-            count += 1;
+    for wire in conversations {
+        let normalized = crate::normalize_conversation(&account, wire).unwrap();
+        if normalized.id.local_id == "thread-0" {
+            assert_eq!(normalized.transport, TransportKind::Rcs);
+            assert_eq!(
+                normalized.capabilities,
+                BTreeSet::from([
+                    MessagingCapability::Text,
+                    MessagingCapability::Media,
+                    MessagingCapability::Replies,
+                    MessagingCapability::Reactions
+                ])
+            );
+        } else {
+            assert_eq!(normalized.transport, TransportKind::Unknown);
+            assert!(normalized.capabilities.is_empty());
         }
-        chunks += 1;
+        count += 1;
     }
     assert_eq!(count, 12);
-    assert!(chunks > 1);
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -522,17 +512,11 @@ async fn authoritative_inventory_closes_including_an_empty_list() {
     use handover_core::messaging::{
         Conversation, ConversationId, ConversationKind, MessagingAccountId, TransportKind,
     };
-    let mut output = Vec::new();
-    publish_page(&mut output, "acct".into(), Vec::new(), Some(3))
+    let (tx, mut rx) = mpsc::channel(16);
+    publish_page(&tx, "acct".into(), Vec::new(), Some(3))
         .await
         .unwrap();
-    let event: HelperEvent = serde_json::from_slice(
-        output
-            .split(|byte| *byte == b'\n')
-            .find(|line| !line.is_empty())
-            .unwrap(),
-    )
-    .unwrap();
+    let event = rx.try_recv().unwrap();
     assert!(matches!(
         event,
         HelperEvent::Conversations {
@@ -543,13 +527,11 @@ async fn authoritative_inventory_closes_including_an_empty_list() {
         } if conversations.is_empty()
     ));
 
-    output.clear();
-    publish_page(&mut output, "acct".into(), Vec::new(), None)
+    publish_page(&tx, "acct".into(), Vec::new(), None)
         .await
         .unwrap();
-    assert!(output.is_empty());
+    assert!(rx.try_recv().is_err());
 
-    output.clear();
     let conversation = Conversation {
         id: ConversationId::new(MessagingAccountId::new("acct"), "thread"),
         kind: ConversationKind::Direct,
@@ -562,16 +544,10 @@ async fn authoritative_inventory_closes_including_an_empty_list() {
         cursor: None,
         capabilities: Default::default(),
     };
-    publish_page(&mut output, "acct".into(), vec![conversation], Some(4))
+    publish_page(&tx, "acct".into(), vec![conversation], Some(4))
         .await
         .unwrap();
-    let event: HelperEvent = serde_json::from_slice(
-        output
-            .split(|byte| *byte == b'\n')
-            .find(|line| !line.is_empty())
-            .unwrap(),
-    )
-    .unwrap();
+    let event = rx.try_recv().unwrap();
     assert!(matches!(
         event,
         HelperEvent::Conversations {
@@ -1564,9 +1540,9 @@ async fn message_updates_publish_content_before_normalized_delivery_status() {
         reactions: Vec::new(),
         deleted: false,
     };
-    let mut output = Vec::new();
+    let (tx, mut rx) = mpsc::channel(16);
     publish_message_updates(
-        &mut output,
+        &tx,
         "fixture".into(),
         vec![record],
         vec![(id.clone(), "delivered")],
@@ -1574,11 +1550,10 @@ async fn message_updates_publish_content_before_normalized_delivery_status() {
     )
     .await
     .unwrap();
-    let events: Vec<HelperEvent> = output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice(line).unwrap())
-        .collect();
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
     assert_eq!(events.len(), 3);
     assert!(
         matches!(&events[0], HelperEvent::Messages { messages, page_complete: false, .. } if messages.len() == 1)
@@ -1628,17 +1603,13 @@ async fn live_messages_keep_thread_binding_without_closing_history() {
             deleted: false,
         })
         .collect();
-    let mut output = Vec::new();
-    publish_push_messages(&mut output, "fixture".into(), records)
+    let (tx, mut rx) = mpsc::channel(16);
+    publish_push_messages(&tx, "fixture".into(), records)
         .await
         .unwrap();
     let mut count = 0;
     let mut threads = BTreeSet::new();
-    for raw in output
-        .split(|byte| *byte == b'\n')
-        .filter(|raw| !raw.is_empty())
-    {
-        assert!(raw.len() <= MAX_HELPER_LINE_BYTES);
+    while let Ok(event) = rx.try_recv() {
         let HelperEvent::Messages {
             account,
             conversation,
@@ -1648,7 +1619,7 @@ async fn live_messages_keep_thread_binding_without_closing_history() {
             full,
             generation,
             fetch_id,
-        } = serde_json::from_slice(raw).unwrap()
+        } = event
         else {
             panic!("messages");
         };
@@ -1668,7 +1639,7 @@ async fn live_messages_keep_thread_binding_without_closing_history() {
 }
 
 #[tokio::test]
-async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
+async fn history_pages_preserve_fetch_correlation_and_close_empty_pages() {
     use handover_core::messaging::{
         ConversationId, Message, MessageId, MessagingAccountId, Participant,
     };
@@ -1692,9 +1663,9 @@ async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
             deleted: false,
         })
         .collect();
-    let mut output = Vec::new();
+    let (tx, mut rx) = mpsc::channel(16);
     publish_history(
-        &mut output,
+        &tx,
         "fixture".into(),
         "thread".into(),
         Some(7),
@@ -1708,44 +1679,28 @@ async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
     )
     .await
     .unwrap();
-    let lines: Vec<_> = output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    assert!(lines.len() > 1);
-    let mut count = 0;
-    for (index, line) in lines.iter().enumerate() {
-        assert!(line.len() <= MAX_HELPER_LINE_BYTES);
-        let HelperEvent::Messages {
-            messages,
-            fetch_id,
-            page_complete,
-            cursor_next,
-            full,
-            generation,
-            ..
-        } = serde_json::from_slice(line).unwrap()
-        else {
-            panic!("history event required")
-        };
-        count += messages.len();
-        assert_eq!(fetch_id, Some(7));
-        assert_eq!(page_complete, index + 1 == lines.len());
-        assert!(!full);
-        assert_eq!(generation, None);
-        assert_eq!(
-            cursor_next.as_deref(),
-            if page_complete {
-                Some("opaque-cursor")
-            } else {
-                None
-            }
-        );
-    }
-    assert_eq!(count, 30);
-    output.clear();
+    let HelperEvent::Messages {
+        messages,
+        fetch_id,
+        page_complete,
+        cursor_next,
+        full,
+        generation,
+        ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("history event required")
+    };
+    assert_eq!(messages.len(), 30);
+    assert_eq!(fetch_id, Some(7));
+    assert!(page_complete);
+    assert!(!full);
+    assert_eq!(generation, None);
+    assert_eq!(cursor_next.as_deref(), Some("opaque-cursor"));
+    assert!(rx.try_recv().is_err());
+
     publish_history(
-        &mut output,
+        &tx,
         "fixture".into(),
         "thread".into(),
         Some(8),
@@ -1760,7 +1715,7 @@ async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
     .await
     .unwrap();
     assert!(matches!(
-        serde_json::from_slice::<HelperEvent>(&output).unwrap(),
+        rx.try_recv().unwrap(),
         HelperEvent::Messages {
             page_complete: true,
             fetch_id: Some(8),
