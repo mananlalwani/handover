@@ -504,7 +504,12 @@ fn audio_offers_require_readiness_and_the_paired_certificate() {
         &mut control,
         serde_json::json!({"type":"pong","protocol":1}),
     );
-    let offer = recv(&mut control);
+    let offer = loop {
+        let m = recv(&mut control);
+        if m["type"] != "audio_status" {
+            break m;
+        }
+    };
     assert_eq!(offer["type"], "audio_rtc_offer");
     let old_id = offer["stream_id"].as_str().unwrap().to_owned();
     assert_eq!(
