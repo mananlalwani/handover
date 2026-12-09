@@ -80,7 +80,7 @@ pub struct Command {
 }
 
 pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<Event>) {
-    let (commands, mut incoming) = mpsc::channel::<Command>(16);
+    let (commands, incoming) = mpsc::channel::<Command>(16);
     let (events, receiver) = async_channel::bounded(16);
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -88,72 +88,153 @@ pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<E
             .enable_all()
             .build()
             .expect("messaging client runtime");
-        runtime.block_on(async move {
-            loop {
-                let subscription=tokio::time::timeout(Duration::from_secs(5),async {
-                    Client::connect_to(path.clone()).await?.subscribe().await
-                }).await;
-                let Ok(Ok(mut subscription))=subscription else {
-                    if events.send(Event::Disconnected).await.is_err(){return;}
-                    if !retry(&mut incoming,&events).await{return;}
-                    continue;
-                };
-                // The subscription owns framing and stays in one reader task.
-                // Never cancel a partially read JSON line to handle a UI command.
-                let (updates,mut update)=mpsc::channel(8);
-                let accounts=std::mem::take(&mut subscription.messaging_accounts);
-                let conversations=std::mem::take(&mut subscription.conversations);
-                let typing=std::mem::take(&mut subscription.typing_states);
-                let read=std::mem::take(&mut subscription.read_states);
-                // Nothing admitted by an earlier connection may enter this session.
-                while let Ok(command)=incoming.try_recv(){
-                    if events.send(Event::Reply(command.id,Err(offline()))).await.is_err(){return;}
-                }
-                // Send the baseline without moving its live connection to the GTK thread.
-                if events.send(Event::Connected(accounts,conversations,typing,read)).await.is_err(){return;}
-                let reader=tokio::spawn(async move {
-                    loop {
-                        let result=subscription.next_message().await;
-                        let stopped=result.is_err();
-                        if updates.send(result).await.is_err()||stopped {break;}
-                    }
-                });
-                let mut requests=tokio::task::JoinSet::new();
-                let mut active=std::collections::BTreeSet::new();
-                loop {
-                    tokio::select! {
-                        message=update.recv()=>match message {
-                            Some(Ok(message))=>if events.send(Event::State(Box::new(message.payload))).await.is_err(){reader.abort();requests.abort_all();return;},
-                            _=>break,
-                        },
-                        command=incoming.recv()=>{
-                            let Some(command)=command else {reader.abort();requests.abort_all();return;};
-                            if active.len()>=16 {
-                                if events.send(Event::Reply(command.id,Err(Failure{message:"Too many requests; try again".into(),code:None,uncertain:false}))).await.is_err(){return;}
-                                continue;
-                            }
-                            active.insert(command.id);
-                            let path=path.clone();
-                            requests.spawn(async move {(command.id,execute(path,command.request).await)});
-                        },
-                        result=requests.join_next(),if !requests.is_empty()=>{
-                            if let Some(Ok((id,result)))=result {
-                                active.remove(&id);
-                                if events.send(Event::Reply(id,result)).await.is_err(){reader.abort();requests.abort_all();return;}
-                            }
-                        }
-                    }
-                }
-                reader.abort();requests.abort_all();
-                for id in active {
-                    if events.send(Event::Reply(id,Err(Failure{message:"Connection lost; the outcome may be unknown".into(),code:None,uncertain:true}))).await.is_err(){return;}
-                }
-                if events.send(Event::Disconnected).await.is_err(){return;}
-                if !retry(&mut incoming,&events).await{return;}
-            }
-        });
+        runtime.block_on(run_connection_loop(path, incoming, events));
     });
     (commands, receiver)
+}
+
+async fn run_connection_loop(
+    path: PathBuf,
+    mut incoming: mpsc::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+) {
+    loop {
+        let subscription = tokio::time::timeout(Duration::from_secs(5), async {
+            Client::connect_to(path.clone()).await?.subscribe().await
+        })
+        .await;
+        let Ok(Ok(mut subscription)) = subscription else {
+            if events.send(Event::Disconnected).await.is_err() {
+                return;
+            }
+            if !retry(&mut incoming, &events).await {
+                return;
+            }
+            continue;
+        };
+
+        // The subscription owns framing and stays in one reader task.
+        // Never cancel a partially read JSON line to handle a UI command.
+        let (updates, mut update) = mpsc::channel(8);
+        let accounts = std::mem::take(&mut subscription.messaging_accounts);
+        let conversations = std::mem::take(&mut subscription.conversations);
+        let typing = std::mem::take(&mut subscription.typing_states);
+        let read = std::mem::take(&mut subscription.read_states);
+
+        // Nothing admitted by an earlier connection may enter this session.
+        while let Ok(command) = incoming.try_recv() {
+            if events
+                .send(Event::Reply(command.id, Err(offline())))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+
+        // Send the baseline without moving its live connection to the GTK thread.
+        if events
+            .send(Event::Connected(accounts, conversations, typing, read))
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        let reader = tokio::spawn(async move {
+            loop {
+                let result = subscription.next_message().await;
+                let stopped = result.is_err();
+                if updates.send(result).await.is_err() || stopped {
+                    break;
+                }
+            }
+        });
+
+        let keep_running = pump_session(&path, &mut update, &mut incoming, &events).await;
+        reader.abort();
+        if !keep_running {
+            return;
+        }
+        if events.send(Event::Disconnected).await.is_err() {
+            return;
+        }
+        if !retry(&mut incoming, &events).await {
+            return;
+        }
+    }
+}
+
+async fn pump_session(
+    path: &std::path::Path,
+    update: &mut mpsc::Receiver<Result<handover_ipc::ServerMessage, IpcError>>,
+    incoming: &mut mpsc::Receiver<Command>,
+    events: &async_channel::Sender<Event>,
+) -> bool {
+    let mut requests = tokio::task::JoinSet::new();
+    let mut active = std::collections::BTreeSet::new();
+    let mut shutdown = false;
+
+    loop {
+        tokio::select! {
+            message = update.recv() => match message {
+                Some(Ok(message)) => {
+                    if events.send(Event::State(Box::new(message.payload))).await.is_err() {
+                        shutdown = true;
+                        break;
+                    }
+                }
+                _ => break,
+            },
+            command = incoming.recv() => {
+                let Some(command) = command else {
+                    shutdown = true;
+                    break;
+                };
+                if active.len() >= 16 {
+                    let busy = Failure {
+                        message: "Too many requests; try again".into(),
+                        code: None,
+                        uncertain: false,
+                    };
+                    if events.send(Event::Reply(command.id, Err(busy))).await.is_err() {
+                        shutdown = true;
+                        break;
+                    }
+                    continue;
+                }
+                active.insert(command.id);
+                let path = path.to_path_buf();
+                requests.spawn(async move { (command.id, execute(path, command.request).await) });
+            }
+            result = requests.join_next(), if !requests.is_empty() => {
+                if let Some(Ok((id, result))) = result {
+                    active.remove(&id);
+                    if events.send(Event::Reply(id, result)).await.is_err() {
+                        shutdown = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    requests.abort_all();
+    if shutdown {
+        return false;
+    }
+
+    for id in active {
+        let lost = Failure {
+            message: "Connection lost; the outcome may be unknown".into(),
+            code: None,
+            uncertain: true,
+        };
+        if events.send(Event::Reply(id, Err(lost))).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn offline() -> Failure {
@@ -172,10 +253,14 @@ async fn retry(
     tokio::pin!(delay);
     loop {
         tokio::select! {
-            _=&mut delay=>return true,
-            command=incoming.recv()=>match command {
-                Some(command)=>if events.send(Event::Reply(command.id,Err(offline()))).await.is_err(){return false;},
-                None=>return false,
+            _ = &mut delay => return true,
+            command = incoming.recv() => match command {
+                Some(command) => {
+                    if events.send(Event::Reply(command.id, Err(offline()))).await.is_err() {
+                        return false;
+                    }
+                }
+                None => return false,
             }
         }
     }

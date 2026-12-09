@@ -118,80 +118,363 @@ async fn session(
             }
         }
     }));
-    let mut accounts = HashMap::<_, MessagingAccount>::new();
-    let mut conversations = HashMap::<_, Conversation>::new();
-    let mut settings = HashMap::<ConversationId, ConversationSettings>::new();
-    let mut read_states = HashMap::<ConversationId, ReadState>::new();
-    let mut seen = VecDeque::<MessageId>::new();
-    let mut visible = VecDeque::<u32>::new();
-    let mut ids = HashMap::<u32, (String, String)>::new();
-    let outcome = async {
-        loop { tokio::select! {
-            update = rx.recv() => match update {
-                Some(Update::Snapshot(a,c,r)) => { accounts = a.into_iter().map(|x|(x.id.clone(),x)).collect(); conversations = c.into_iter().map(|x|(x.id.clone(),x)).collect(); read_states = r.into_iter().map(|x|(x.conversation_id.clone(),x)).collect(); seed_latest(&conversations,&mut seen); update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; }
-                Some(Update::Settings(values)) => { merge_settings(&mut settings, values); update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; }
-                Some(Update::Payload(payload)) => match *payload {
-                    ServerPayload::Snapshot{messaging_accounts,conversations: snapshot_conversations,read_states: snapshot_read_states,..} => {
-                        accounts=messaging_accounts.into_iter().map(|x|(x.id.clone(),x)).collect();
-                        settings.retain(|id,_|accounts.contains_key(&id.account_id));
-                        conversations=snapshot_conversations.into_iter().map(|x|(x.id.clone(),x)).collect();
-                        read_states=snapshot_read_states.into_iter().map(|x|(x.conversation_id.clone(),x)).collect();
-                        seed_latest(&conversations,&mut seen);
-                        let values=fetch_settings(path).await?;
-                        merge_settings(&mut settings,values);
-                        let closing: Vec<_>=ids.iter().filter_map(|(id,(account,thread))| {
-                            let cid=ConversationId::new(handover_core::MessagingAccountId::new(account.clone()),thread.clone());
-                            let stale=!conversations.contains_key(&cid)
-                                || settings.get(&cid).is_some_and(|s|s.muted)
-                                || read_states.get(&cid).is_some_and(|s|!s.unread);
-                            stale.then_some(*id)
-                        }).collect();
-                        for id in closing { ids.remove(&id); visible.retain(|v|*v!=id); let _=timeout(TIMEOUT,proxy.call::<_,_,()>("CloseNotification",&(id,))).await; }
-                        update_badge(connection,badge_count(&conversations,&read_states,&settings)).await;
-                    },
-                    ServerPayload::AccountAdded{account} => { accounts.insert(account.id.clone(),account); let values=fetch_settings(path).await?; merge_settings(&mut settings,values); for (id,value) in &settings { if value.muted { close_conversation(&proxy,&mut visible,&mut ids,id).await; } } update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; },
-                    ServerPayload::AccountUpdated{account} => { accounts.insert(account.id.clone(),account); },
-                    ServerPayload::AccountRemoved{account_id} => { accounts.remove(&account_id); let account_text = account_id.to_string(); conversations.retain(|id,_|id.account_id!=account_id); read_states.retain(|id,_|id.account_id!=account_id); settings.retain(|id,_|id.account_id!=account_id); close_matching(&proxy, &mut visible, &mut ids, |(account, _)| account == &account_text).await; update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; },
-                    ServerPayload::ConversationAdded{conversation}|ServerPayload::ConversationUpdated{conversation} => {
-                        // A later explicit count supersedes earlier read evidence, as in the native app.
-                        if let Some(count)=conversation.unread_count {
-                            read_states.remove(&conversation.id);
-                            if count==0 { close_conversation(&proxy,&mut visible,&mut ids,&conversation.id).await; }
-                        }
-                        conversations.insert(conversation.id.clone(),conversation);
-                        update_badge(connection, badge_count(&conversations, &read_states, &settings)).await;
-                    },
-                    ServerPayload::ConversationSettingsUpdated{settings: value} => { let id=value.conversation_id.clone(); let muted=value.muted; merge_settings(&mut settings,vec![value]); if muted { close_conversation(&proxy,&mut visible,&mut ids,&id).await; } update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; },
-                    ServerPayload::ReadState{state} => { let id=state.conversation_id.clone(); let unread=state.unread; read_states.insert(id.clone(),state); if !unread { close_conversation(&proxy,&mut visible,&mut ids,&id).await; } update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; },
-                    ServerPayload::ConversationRemoved{conversation_id} => { conversations.remove(&conversation_id); read_states.remove(&conversation_id); let account_text = conversation_id.account_id.to_string(); close_matching(&proxy, &mut visible, &mut ids, |(account, thread)| account == &account_text && thread == &conversation_id.local_id).await; update_badge(connection, badge_count(&conversations, &read_states, &settings)).await; },
-                    ServerPayload::MessageAdded{message} => {
-                        let Some(ts)=message.sent_at else { continue };
-                        // Normalized message timestamps are Unix microseconds.
-                        let sent_at_ms = ts / 1_000;
-                        if message.deleted || message.sender.is_self || sent_at_ms < connected_at || sent_at_ms > now_ms()+60_000 || seen.contains(&message.id) || settings.get(&message.id.conversation_id).is_some_and(|s|s.muted) { continue; }
-                        let Some(account)=accounts.get(&message.id.conversation_id.account_id).filter(|a|a.connected && a.authenticated) else {continue};
-                        let title=conversations.get(&message.id.conversation_id).and_then(|c|c.title.clone()).or(message.sender.display_name.clone()).unwrap_or_else(||"New message".into());
-                        let body=message.text.as_deref().filter(|s|!s.is_empty()).unwrap_or("New message");
-                        let escaped=if markup {body.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;")} else {body.to_string()};
-                        let mut hints=HashMap::<&str,Value<'_>>::new(); hints.insert("desktop-entry","handover-messages".into());
-                        let id:u32=timeout(TIMEOUT,proxy.call("Notify",&(format!("Handover · {}",account.label),0u32,"mail-message-new",title,escaped,vec!["default".to_string(),"Open conversation".to_string(),"reply".to_string(),"Reply".to_string()],hints,-1i32))).await??;
-                        if id>0 { seen.push_back(message.id.clone()); if seen.len()>SEEN {seen.pop_front();} ids.insert(id,(message.id.conversation_id.account_id.to_string(),message.id.conversation_id.local_id.clone())); visible.push_back(id); while visible.len()>VISIBLE { if let Some(old)=visible.pop_front(){ids.remove(&old); visible.retain(|id| *id != old); let _=timeout(TIMEOUT,proxy.call::<_,_,()>("CloseNotification",&(old,))).await;} } }
-                    },
-                    _=>{}
+    let mut notifier = NotificationSession {
+        path,
+        launcher,
+        connection,
+        proxy: &proxy,
+        markup,
+        connected_at,
+        accounts: HashMap::new(),
+        conversations: HashMap::new(),
+        settings: HashMap::new(),
+        read_states: HashMap::new(),
+        seen: VecDeque::new(),
+        visible: VecDeque::new(),
+        ids: HashMap::new(),
+    };
+    let outcome: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        loop {
+            tokio::select! {
+                update = rx.recv() => match update {
+                    Some(update) => notifier.handle_update(update).await?,
+                    None => return Err("daemon disconnected".into()),
                 },
-                None=>return Err::<(),Box<dyn std::error::Error+Send+Sync>>("daemon disconnected".into()),
-            },
-            signal=signals.next()=>{let signal=signal.ok_or("notification service disconnected")?; match signal.header().member().map(|m|m.as_str().to_owned()).as_deref() { Some("ActionInvoked") => {let (id,key):(u32,String)=signal.body().deserialize()?; if let Some((account,thread))=action_target(id,&key,&ids) { launch_with(launcher,&account,&thread,key=="reply").await;}}, Some("NotificationClosed") => {let (id,_reason):(u32,u32)=signal.body().deserialize()?; ids.remove(&id); visible.retain(|visible_id| *visible_id != id);}, _ => {} }},
-            _=owners.next()=>return Err("notification service owner changed".into()),
-            changed=shutdown.changed()=>if changed.is_err()||*shutdown.borrow(){return Ok(())},
-        }}
-    }.await;
-    for id in visible {
+                signal = signals.next() => {
+                    let signal = signal.ok_or("notification service disconnected")?;
+                    notifier.handle_signal(signal).await?;
+                }
+                _ = owners.next() => return Err("notification service owner changed".into()),
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    .await;
+    for id in notifier.visible {
         let _ = timeout(TIMEOUT, proxy.call::<_, _, ()>("CloseNotification", &(id,))).await;
     }
     update_badge(connection, 0).await;
     drop(reader);
     outcome
+}
+
+struct NotificationSession<'a> {
+    path: &'a Path,
+    launcher: &'a Path,
+    connection: &'a Connection,
+    proxy: &'a Proxy<'a>,
+    markup: bool,
+    connected_at: i64,
+    accounts: HashMap<handover_core::MessagingAccountId, MessagingAccount>,
+    conversations: HashMap<ConversationId, Conversation>,
+    settings: HashMap<ConversationId, ConversationSettings>,
+    read_states: HashMap<ConversationId, ReadState>,
+    seen: VecDeque<MessageId>,
+    visible: VecDeque<u32>,
+    ids: HashMap<u32, (String, String)>,
+}
+
+impl NotificationSession<'_> {
+    async fn refresh_badge(&self) {
+        update_badge(
+            self.connection,
+            badge_count(&self.conversations, &self.read_states, &self.settings),
+        )
+        .await;
+    }
+
+    async fn handle_update(
+        &mut self,
+        update: Update,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match update {
+            Update::Snapshot(a, c, r) => {
+                self.accounts = a.into_iter().map(|x| (x.id.clone(), x)).collect();
+                self.conversations = c.into_iter().map(|x| (x.id.clone(), x)).collect();
+                self.read_states = r
+                    .into_iter()
+                    .map(|x| (x.conversation_id.clone(), x))
+                    .collect();
+                seed_latest(&self.conversations, &mut self.seen);
+                self.refresh_badge().await;
+            }
+            Update::Settings(values) => {
+                merge_settings(&mut self.settings, values);
+                self.refresh_badge().await;
+            }
+            Update::Payload(payload) => self.handle_payload(*payload).await?,
+        }
+        Ok(())
+    }
+
+    async fn handle_payload(
+        &mut self,
+        payload: ServerPayload,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match payload {
+            ServerPayload::Snapshot {
+                messaging_accounts,
+                conversations: snapshot_conversations,
+                read_states: snapshot_read_states,
+                ..
+            } => {
+                self.accounts = messaging_accounts
+                    .into_iter()
+                    .map(|x| (x.id.clone(), x))
+                    .collect();
+                self.settings
+                    .retain(|id, _| self.accounts.contains_key(&id.account_id));
+                self.conversations = snapshot_conversations
+                    .into_iter()
+                    .map(|x| (x.id.clone(), x))
+                    .collect();
+                self.read_states = snapshot_read_states
+                    .into_iter()
+                    .map(|x| (x.conversation_id.clone(), x))
+                    .collect();
+                seed_latest(&self.conversations, &mut self.seen);
+                let values = fetch_settings(self.path).await?;
+                merge_settings(&mut self.settings, values);
+                let closing: Vec<_> = self
+                    .ids
+                    .iter()
+                    .filter_map(|(id, (account, thread))| {
+                        let cid = ConversationId::new(
+                            handover_core::MessagingAccountId::new(account.clone()),
+                            thread.clone(),
+                        );
+                        let stale = !self.conversations.contains_key(&cid)
+                            || self.settings.get(&cid).is_some_and(|s| s.muted)
+                            || self.read_states.get(&cid).is_some_and(|s| !s.unread);
+                        stale.then_some(*id)
+                    })
+                    .collect();
+                for id in closing {
+                    self.ids.remove(&id);
+                    self.visible.retain(|v| *v != id);
+                    let _ = timeout(
+                        TIMEOUT,
+                        self.proxy.call::<_, _, ()>("CloseNotification", &(id,)),
+                    )
+                    .await;
+                }
+                self.refresh_badge().await;
+            }
+            ServerPayload::AccountAdded { account } => {
+                self.accounts.insert(account.id.clone(), account);
+                let values = fetch_settings(self.path).await?;
+                merge_settings(&mut self.settings, values);
+                for (id, value) in &self.settings {
+                    if value.muted {
+                        close_conversation(self.proxy, &mut self.visible, &mut self.ids, id).await;
+                    }
+                }
+                self.refresh_badge().await;
+            }
+            ServerPayload::AccountUpdated { account } => {
+                self.accounts.insert(account.id.clone(), account);
+            }
+            ServerPayload::AccountRemoved { account_id } => {
+                self.accounts.remove(&account_id);
+                let account_text = account_id.to_string();
+                self.conversations
+                    .retain(|id, _| id.account_id != account_id);
+                self.read_states.retain(|id, _| id.account_id != account_id);
+                self.settings.retain(|id, _| id.account_id != account_id);
+                close_matching(
+                    self.proxy,
+                    &mut self.visible,
+                    &mut self.ids,
+                    |(account, _)| account == &account_text,
+                )
+                .await;
+                self.refresh_badge().await;
+            }
+            ServerPayload::ConversationAdded { conversation }
+            | ServerPayload::ConversationUpdated { conversation } => {
+                // A later explicit count supersedes earlier read evidence, as in the native app.
+                if let Some(count) = conversation.unread_count {
+                    self.read_states.remove(&conversation.id);
+                    if count == 0 {
+                        close_conversation(
+                            self.proxy,
+                            &mut self.visible,
+                            &mut self.ids,
+                            &conversation.id,
+                        )
+                        .await;
+                    }
+                }
+                self.conversations
+                    .insert(conversation.id.clone(), conversation);
+                self.refresh_badge().await;
+            }
+            ServerPayload::ConversationSettingsUpdated { settings: value } => {
+                let id = value.conversation_id.clone();
+                let muted = value.muted;
+                merge_settings(&mut self.settings, vec![value]);
+                if muted {
+                    close_conversation(self.proxy, &mut self.visible, &mut self.ids, &id).await;
+                }
+                self.refresh_badge().await;
+            }
+            ServerPayload::ReadState { state } => {
+                let id = state.conversation_id.clone();
+                let unread = state.unread;
+                self.read_states.insert(id.clone(), state);
+                if !unread {
+                    close_conversation(self.proxy, &mut self.visible, &mut self.ids, &id).await;
+                }
+                self.refresh_badge().await;
+            }
+            ServerPayload::ConversationRemoved { conversation_id } => {
+                self.conversations.remove(&conversation_id);
+                self.read_states.remove(&conversation_id);
+                let account_text = conversation_id.account_id.to_string();
+                close_matching(
+                    self.proxy,
+                    &mut self.visible,
+                    &mut self.ids,
+                    |(account, thread)| {
+                        account == &account_text && thread == &conversation_id.local_id
+                    },
+                )
+                .await;
+                self.refresh_badge().await;
+            }
+            ServerPayload::MessageAdded { message } => self.notify_message(message).await?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    async fn notify_message(
+        &mut self,
+        message: handover_core::Message,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let Some(ts) = message.sent_at else {
+            return Ok(());
+        };
+        // Normalized message timestamps are Unix microseconds.
+        let sent_at_ms = ts / 1_000;
+        if message.deleted
+            || message.sender.is_self
+            || sent_at_ms < self.connected_at
+            || sent_at_ms > now_ms() + 60_000
+            || self.seen.contains(&message.id)
+            || self
+                .settings
+                .get(&message.id.conversation_id)
+                .is_some_and(|s| s.muted)
+        {
+            return Ok(());
+        }
+        let Some(account) = self
+            .accounts
+            .get(&message.id.conversation_id.account_id)
+            .filter(|a| a.connected && a.authenticated)
+        else {
+            return Ok(());
+        };
+        let title = self
+            .conversations
+            .get(&message.id.conversation_id)
+            .and_then(|c| c.title.clone())
+            .or(message.sender.display_name.clone())
+            .unwrap_or_else(|| "New message".into());
+        let body = message
+            .text
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("New message");
+        let escaped = if self.markup {
+            body.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        } else {
+            body.to_string()
+        };
+        let mut hints = HashMap::<&str, Value<'_>>::new();
+        hints.insert("desktop-entry", "handover-messages".into());
+        let id: u32 = timeout(
+            TIMEOUT,
+            self.proxy.call(
+                "Notify",
+                &(
+                    format!("Handover · {}", account.label),
+                    0u32,
+                    "mail-message-new",
+                    title,
+                    escaped,
+                    vec![
+                        "default".to_string(),
+                        "Open conversation".to_string(),
+                        "reply".to_string(),
+                        "Reply".to_string(),
+                    ],
+                    hints,
+                    -1i32,
+                ),
+            ),
+        )
+        .await??;
+        if id > 0 {
+            self.seen.push_back(message.id.clone());
+            if self.seen.len() > SEEN {
+                self.seen.pop_front();
+            }
+            self.ids.insert(
+                id,
+                (
+                    message.id.conversation_id.account_id.to_string(),
+                    message.id.conversation_id.local_id.clone(),
+                ),
+            );
+            self.visible.push_back(id);
+            while self.visible.len() > VISIBLE {
+                if let Some(old) = self.visible.pop_front() {
+                    self.ids.remove(&old);
+                    self.visible.retain(|visible_id| *visible_id != old);
+                    let _ = timeout(
+                        TIMEOUT,
+                        self.proxy.call::<_, _, ()>("CloseNotification", &(old,)),
+                    )
+                    .await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn handle_signal(
+        &mut self,
+        signal: zbus::Message,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match signal
+            .header()
+            .member()
+            .map(|m| m.as_str().to_owned())
+            .as_deref()
+        {
+            Some("ActionInvoked") => {
+                let (id, key): (u32, String) = signal.body().deserialize()?;
+                if let Some((account, thread)) = action_target(id, &key, &self.ids) {
+                    launch_with(self.launcher, &account, &thread, key == "reply").await;
+                }
+            }
+            Some("NotificationClosed") => {
+                let (id, _reason): (u32, u32) = signal.body().deserialize()?;
+                self.ids.remove(&id);
+                self.visible.retain(|visible_id| *visible_id != id);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 async fn close_matching(
