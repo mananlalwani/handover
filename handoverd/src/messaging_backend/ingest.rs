@@ -15,82 +15,20 @@ pub(super) async fn ingest_event(
             connected,
             authenticated,
         } => {
-            seen.insert(account.clone());
-            match normalize_account(&account, &label, connected, authenticated) {
-                Ok(record) => {
-                    let id = record.id.clone();
-                    if !connected || !authenticated {
-                        clear_account_typing(state, events, &id);
-                    }
-                    let previous = state
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .messaging()
-                        .account(&id)
-                        .cloned();
-                    let known = previous.is_some();
-                    let came_online = connected
-                        && authenticated
-                        && previous
-                            .as_ref()
-                            .is_none_or(|record| !record.connected || !record.authenticated);
-                    let change = if known {
-                        MessagingAccountEvent::Updated(record)
-                    } else {
-                        MessagingAccountEvent::Added(record)
-                    };
-                    apply_backend_event(
-                        state,
-                        events,
-                        StateEvent::Messaging(MessagingEvent::Account(change)),
-                    );
-                    if came_online {
-                        hub.schedule_catchup(id.clone()).await;
-                    }
-                    if !known {
-                        // Fresh account (e.g. just logged in): ask the helper
-                        // for its authoritative state now; session-start
-                        // catch-up only covered previously known accounts.
-                        let _ = hub
-                            .fire(HelperCommand::Sync {
-                                account: id.as_str().into(),
-                            })
-                            .await;
-                    }
-                }
-                Err(error) => warn!(%error, "dropping invalid account record"),
-            }
-        }
-        HelperEvent::AccountRemoved { account } => {
-            let workspace = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_workspace
-                .clone();
-            if workspace.remove_account(account.clone()).await.is_err() {
-                warn!("could not remove local messaging workspace data");
-            }
-            let archive = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_archive
-                .clone();
-            if let Some(archive) = archive
-                && archive.remove(account.clone(), None).await.is_err()
-            {
-                warn!("could not remove archived messaging data");
-            }
-
-            apply_backend_event(
+            ingest_account(
                 state,
                 events,
-                StateEvent::Messaging(MessagingEvent::Account(MessagingAccountEvent::Removed(
-                    MessagingAccountId::new(account),
-                ))),
-            );
-            if let Err(error) = crate::outgoing::persist(state).await {
-                warn!(%error, "could not persist outgoing account removal");
-            }
+                hub,
+                seen,
+                account,
+                label,
+                connected,
+                authenticated,
+            )
+            .await
+        }
+        HelperEvent::AccountRemoved { account } => {
+            ingest_account_removed(state, events, account).await
         }
         HelperEvent::Pairing { account, prompt } => {
             if prompt.len() > 512 {
@@ -112,185 +50,20 @@ pub(super) async fn ingest_event(
             full,
             generation,
         } => {
-            if full && generation.is_none() {
-                warn!("dropping conversation snapshot without generation");
-                return;
-            }
-            let account_id = MessagingAccountId::new(account.clone());
-            let mut announced = HashSet::new();
-            for wire in conversations {
-                match normalize_conversation(&account_id, wire) {
-                    Ok(mut record) => {
-                        let id = record.id.clone();
-                        announced.insert(id.local_id.clone());
-                        let previous = state
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .messaging()
-                            .conversation(&id)
-                            .cloned();
-                        let change = if let Some(previous) = previous {
-                            // Conversation metadata does not attest that an older
-                            // history page is exhausted. Only page events replace
-                            // the daemon's normalized history position.
-                            record.cursor = previous.cursor;
-                            ConversationEvent::Updated(record)
-                        } else {
-                            ConversationEvent::Added(record)
-                        };
-                        hub.note_live_conversation(&account, &id.local_id).await;
-                        apply_backend_event(
-                            state,
-                            events,
-                            StateEvent::Messaging(MessagingEvent::Conversation(change)),
-                        );
-                    }
-                    Err(error) => warn!(%error, "dropping invalid conversation record"),
-                }
-            }
-            // Reconcile removals only against a complete set. Intermediate
-            // generation chunks merge; reconciling them would briefly
-            // remove threads that arrive in later chunks and destroy
-            // their cached messages, reads, and statuses.
-            match (generation, full) {
-                (Some(generation), false) => {
-                    if !hub
-                        .accumulate_conversations(&account, generation, announced.clone())
-                        .await
-                    {
-                        reconcile_against(state, events, &account_id, &announced).await;
-                    }
-                }
-                (Some(generation), true) => {
-                    match hub
-                        .close_conversations(&account, generation, announced.clone())
-                        .await
-                    {
-                        Some(keep) => {
-                            reconcile_against(state, events, &account_id, &keep).await;
-                        }
-                        None => {
-                            reconcile_against(state, events, &account_id, &announced).await;
-                        }
-                    }
-                }
-                (None, _) => {}
-            }
-            {
-                let id = MessagingAccountId::new(account.clone());
-                let first_inventory = hub.inner.inventory_ready.lock().await.insert(id.clone());
-                let online = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging()
-                    .account(&id)
-                    .is_some_and(|record| record.connected && record.authenticated);
-                if online && (first_inventory || full) {
-                    hub.schedule_catchup(id).await;
-                }
-            }
+            ingest_conversations(state, events, hub, account, conversations, full, generation).await
         }
         HelperEvent::ConversationRemoved {
             account,
             conversation,
-        } => {
-            let archive = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_archive
-                .clone();
-            if let Some(archive) = archive
-                && archive
-                    .remove(account.clone(), Some(conversation.clone()))
-                    .await
-                    .is_err()
-            {
-                warn!("could not remove archived messaging data");
-            }
-
-            hub.note_removed_conversation(&account, &conversation).await;
-            apply_backend_event(
-                state,
-                events,
-                StateEvent::Messaging(MessagingEvent::Conversation(ConversationEvent::Removed(
-                    ConversationId::new(MessagingAccountId::new(account), conversation),
-                ))),
-            );
-        }
+        } => ingest_conversation_removed(state, events, hub, account, conversation).await,
         HelperEvent::MessageLookup {
             account,
             conversation,
             message,
             fetch_id,
         } => {
-            let target = hub
-                .inner
-                .message_lookups
-                .lock()
+            ingest_message_lookup(state, events, hub, account, conversation, message, fetch_id)
                 .await
-                .iter()
-                .find(|(_, lookup)| lookup.fetch_id == fetch_id)
-                .map(|(id, _)| id.clone());
-            let Some(target) = target else {
-                return;
-            };
-            let normalized = if target.conversation_id.account_id.as_str() != account
-                || target.conversation_id.local_id != conversation
-            {
-                Err(())
-            } else if let Some(wire) = message {
-                normalize_message(&target.conversation_id, scrub_staged_paths(wire))
-                    .map_err(|_| ())
-                    .and_then(|mut message| {
-                        if message.id != target {
-                            return Err(());
-                        }
-                        if let Some(conversation) = state
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .messaging()
-                            .conversation(&target.conversation_id)
-                        {
-                            resolve_sender(&mut message, conversation);
-                        }
-                        Ok(Some(message))
-                    })
-            } else {
-                Ok(None)
-            };
-            if let Ok(Some(message)) = &normalized {
-                let loaded = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging()
-                    .message(&message.id)
-                    .is_some();
-                if loaded {
-                    apply_backend_event(
-                        state,
-                        events,
-                        StateEvent::Messaging(MessagingEvent::Message(MessageEvent::Updated(
-                            message.clone(),
-                        ))),
-                    );
-                }
-                let archive = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .message_archive
-                    .clone();
-                if let Some(archive) = archive {
-                    let _ = archive.merge(vec![message.clone()]).await;
-                }
-            }
-            let mut lookups = hub.inner.message_lookups.lock().await;
-            if lookups
-                .get(&target)
-                .is_some_and(|lookup| lookup.fetch_id == fetch_id)
-                && let Some(lookup) = lookups.remove(&target)
-            {
-                let _ = lookup.result.send(Some(normalized));
-            }
         }
         HelperEvent::Messages {
             account,
@@ -302,379 +75,47 @@ pub(super) async fn ingest_event(
             generation,
             fetch_id,
         } => {
-            if full && generation.is_none() {
-                warn!("dropping message snapshot without generation");
-                return;
-            }
-            let conversation_id = ConversationId::new(
-                MessagingAccountId::new(account.clone()),
-                conversation.clone(),
-            );
-            // Helper cursors contain backend-private relay details. Public
-            // paging uses the oldest normalized message id; the helper can
-            // recover its private timestamp from its own cache.
-            let mut normalized = Vec::with_capacity(messages.len());
-            for wire in messages {
-                let wire = scrub_staged_paths(wire);
-                match normalize_message(&conversation_id, wire) {
-                    Ok(mut message) => {
-                        if let Some(conversation) = state
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .messaging()
-                            .conversation(&conversation_id)
-                            .cloned()
-                        {
-                            resolve_sender(&mut message, &conversation);
-                        }
-                        normalized.push(message);
-                    }
-                    Err(error) => warn!(%error, "dropping invalid message record"),
-                }
-            }
-            let archive = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_archive
-                .clone();
-            if let Some(archive) = &archive
-                && archive.merge(normalized.clone()).await.is_err()
-            {
-                warn!("could not archive message updates");
-            }
-            // The public cursor comes from the complete accumulated page:
-            // only the closing chunk carries `cursor_next`, but older
-            // chunks hold older messages. Accumulation is scoped to
-            // real pages: an open generation, a page boundary, or an
-            // outstanding fetch whose id matches this event. Ordinary
-            // live traffic must not move it, and neither may one
-            // fetch's pages contaminate another's.
-            let expected = hub.expected_fetch(&account, &conversation).await;
-            let fetch_matches = match (expected, fetch_id) {
-                (Some(expected), Some(actual)) => expected == actual,
-                _ => false,
-            };
-            let is_page = generation.is_some()
-                || cursor_next
-                    .as_deref()
-                    .is_some_and(|cursor| !cursor.is_empty())
-                || page_complete
-                || fetch_matches;
-            let archive_page = if archive.is_some() && fetch_matches {
-                let key = (account.clone(), conversation.clone(), fetch_id);
-                let mut pages = hub.inner.archive_pages.lock().await;
-                let page = pages.entry(key.clone()).or_insert_with(|| Some(Vec::new()));
-                if let Some(records) = page {
-                    records.extend(normalized.iter().cloned());
-                    if records.len() > 100 {
-                        *page = None;
-                    }
-                }
-                if page_complete {
-                    pages.remove(&key).flatten()
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if is_page {
-                let floor_points: Vec<(Option<i64>, String)> = normalized
-                    .iter()
-                    .map(|message| (message.sent_at, message.id.local_id.clone()))
-                    .collect();
-                let floor_key = if fetch_matches { fetch_id } else { None };
-                hub.accumulate_page_floor(&account, &conversation, floor_key, &floor_points)
-                    .await;
-            }
-            let public_cursor = match cursor_next.filter(|cursor| !cursor.is_empty()) {
-                Some(_) => {
-                    let floor_key = if fetch_matches { fetch_id } else { None };
-                    hub.take_page_floor(&account, &conversation, floor_key)
-                        .await
-                }
-                None => {
-                    if page_complete {
-                        let floor_key = if fetch_matches { fetch_id } else { None };
-                        hub.take_page_floor(&account, &conversation, floor_key)
-                            .await;
-                    }
-                    None
-                }
-            };
-            if let (Some(archive), Some(page)) = (&archive, archive_page) {
-                let before = hub
-                    .inner
-                    .fetches
-                    .lock()
-                    .await
-                    .get(&(account.clone(), conversation.clone()))
-                    .filter(|(id, _, _, _)| Some(*id) == fetch_id)
-                    .and_then(|(_, _, cursor, _)| cursor.clone());
-                if archive
-                    .store_page(conversation_id.clone(), before, page, public_cursor.clone())
-                    .await
-                    .is_err()
-                {
-                    warn!("could not archive completed history page");
-                }
-            }
-            let conversation_record = {
-                state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging()
-                    .conversation(&conversation_id)
-                    .cloned()
-            };
-            let refresh_inside_window = !full
-                && public_cursor.as_deref().is_some_and(|cursor| {
-                    state
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .messaging()
-                        .history_cursor_is_inside_window(&conversation_id, cursor)
-                });
-            if let Some(mut record) = conversation_record {
-                // Only page events move the history cursor. A live
-                // message carries no cursor_next and must not clear
-                // the older-history position readers depend on.
-                // Refreshing a newer subset does not replace the older
-                // boundary of the retained window, including known exhaustion.
-                if is_page && !refresh_inside_window {
-                    record.cursor = public_cursor;
-                    apply_backend_event(
-                        state,
-                        events,
-                        StateEvent::Messaging(MessagingEvent::Conversation(
-                            ConversationEvent::Updated(record),
-                        )),
-                    );
-                }
-            }
-            // Windows reconcile removals only against a complete set, for
-            // the same reason as conversation lists: reconciling an
-            // intermediate chunk would drop messages that arrive later.
-            match (generation, full) {
-                (Some(generation), true) => {
-                    let announced: HashSet<String> = normalized
-                        .iter()
-                        .map(|message| message.id.local_id.clone())
-                        .collect();
-                    merge_messages(state, events, &conversation_id, normalized);
-                    for id in &announced {
-                        hub.note_live_message(&account, &conversation, id).await;
-                    }
-                    match hub
-                        .close_window(&account, &conversation, generation, announced.clone())
-                        .await
-                    {
-                        Some(keep) => {
-                            let keep: std::collections::BTreeSet<String> =
-                                keep.into_iter().collect();
-                            let outcome = state
-                                .write()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .messaging_mut()
-                                .prune_window(&conversation_id, &keep);
-                            publish_outcome(state, events, outcome).await;
-                            if let Err(error) = crate::messaging_cache::persist(state) {
-                                warn!(%error, "could not persist messaging cache");
-                            }
-                        }
-                        None => {
-                            // No matching open generation: this chunk is
-                            // the only authoritative set available.
-                            let keep: std::collections::BTreeSet<String> =
-                                announced.into_iter().collect();
-                            let outcome = state
-                                .write()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .messaging_mut()
-                                .prune_window(&conversation_id, &keep);
-                            publish_outcome(state, events, outcome).await;
-                            if let Err(error) = crate::messaging_cache::persist(state) {
-                                warn!(%error, "could not persist messaging cache");
-                            }
-                        }
-                    }
-                }
-                (Some(generation), false) => {
-                    let announced: HashSet<String> = normalized
-                        .iter()
-                        .map(|message| message.id.local_id.clone())
-                        .collect();
-                    merge_messages(state, events, &conversation_id, normalized);
-                    if !hub
-                        .accumulate_window(&account, &conversation, generation, announced)
-                        .await
-                    {
-                        state
-                            .write()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .messaging_mut()
-                            .sort_window(&conversation_id);
-                    }
-                }
-                (None, _) => {
-                    for message in &normalized {
-                        hub.note_live_message(&account, &conversation, &message.id.local_id)
-                            .await;
-                    }
-                    merge_messages(state, events, &conversation_id, normalized);
-                    state
-                        .write()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .messaging_mut()
-                        .sort_window(&conversation_id);
-                }
-            }
-            if page_complete && is_page {
-                let fetched_limit =
-                    hub.inner
-                        .fetches
-                        .lock()
-                        .await
-                        .get(&(account.clone(), conversation.clone()))
-                        .filter(|(id, _, _, _)| Some(*id) == fetch_id)
-                        .map_or(100, |(_, limit, _, _)| *limit) as usize;
-                state
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging_mut()
-                    .mark_history_loaded(&conversation_id, fetched_limit);
-                if let Err(error) = crate::messaging_cache::persist(state) {
-                    warn!(%error, "could not persist completed history page");
-                }
-            }
-            if page_complete {
-                hub.complete_fetch(&account, &conversation, fetch_id).await;
-            }
+            ingest_messages(
+                state,
+                events,
+                hub,
+                account,
+                conversation,
+                messages,
+                full,
+                cursor_next,
+                page_complete,
+                generation,
+                fetch_id,
+            )
+            .await;
         }
         HelperEvent::MessageRemoved {
             account,
             conversation,
             message,
-        } => {
-            let archive = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_archive
-                .clone();
-            if let Some(archive) = archive
-                && archive
-                    .remove_message(MessageId::new(
-                        ConversationId::new(
-                            MessagingAccountId::new(account.clone()),
-                            conversation.clone(),
-                        ),
-                        message.clone(),
-                    ))
-                    .await
-                    .is_err()
-            {
-                warn!("could not remove archived messaging data");
-            }
-
-            apply_backend_event(
-                state,
-                events,
-                StateEvent::Messaging(MessagingEvent::Message(MessageEvent::Removed(
-                    MessageId::new(
-                        ConversationId::new(MessagingAccountId::new(account), conversation),
-                        message,
-                    ),
-                ))),
-            );
-        }
+        } => ingest_message_removed(state, events, account, conversation, message).await,
         HelperEvent::SendStatus {
             request_id,
             account,
             conversation,
             message,
             status,
-        } => {
-            let operation = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .messaging()
-                .outgoing(&request_id)
-                .cloned();
-            if let Some(operation) = operation
-                && operation.conversation_id.account_id.as_str() == account
-                && operation.conversation_id.local_id == conversation
-                && message.as_ref().is_none_or(|id| {
-                    !id.is_empty()
-                        && id.len() <= handover_core::messaging::MAX_ID_LEN
-                        && !id.chars().any(char::is_control)
-                        && operation
-                            .message_id
-                            .as_ref()
-                            .is_none_or(|known| known.local_id == *id)
-                })
-            {
-                if status == "unknown" {
-                    crate::outgoing::update(
-                        state,
-                        events,
-                        &request_id,
-                        handover_core::OutgoingOutcome::Unknown,
-                        None,
-                    );
-                } else if let Ok(status) = parse_status(&status) {
-                    let message_id =
-                        message.map(|id| MessageId::new(operation.conversation_id, id));
-                    crate::outgoing::update(
-                        state,
-                        events,
-                        &request_id,
-                        handover_core::OutgoingOutcome::Provider(status),
-                        message_id,
-                    );
-                }
-            }
-        }
+        } => ingest_send_status(
+            state,
+            events,
+            request_id,
+            account,
+            conversation,
+            message,
+            status,
+        ),
         HelperEvent::Status {
             account,
             conversation,
             message,
             status,
-        } => match parse_status(&status) {
-            Ok(parsed) => {
-                let message_id = MessageId::new(
-                    ConversationId::new(MessagingAccountId::new(&account), &conversation),
-                    &message,
-                );
-                let operations = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging()
-                    .snapshot_outgoing();
-                for operation in operations {
-                    if operation.message_id.as_ref() == Some(&message_id) {
-                        crate::outgoing::update(
-                            state,
-                            events,
-                            &operation.id,
-                            handover_core::OutgoingOutcome::Provider(parsed.clone()),
-                            Some(message_id.clone()),
-                        );
-                    }
-                }
-                apply_backend_event(
-                    state,
-                    events,
-                    StateEvent::Messaging(MessagingEvent::Status(MessageStatusUpdate {
-                        message_id: MessageId::new(
-                            ConversationId::new(MessagingAccountId::new(account), conversation),
-                            message,
-                        ),
-                        status: parsed,
-                    })),
-                );
-            }
-            Err(error) => warn!(%error, "dropping unknown message status"),
-        },
+        } => ingest_status(state, events, account, conversation, message, status),
         HelperEvent::Diagnostic { code } => {
             // The contract admits only fixed enum values, never helper text.
             tracing::info!(?code, "messaging helper diagnostic");
@@ -733,7 +174,6 @@ pub(super) async fn ingest_event(
         HelperEvent::Error { message, fetch_id } => {
             // Helper text may contain credentials or message content. Keep
             // only stable metadata in the journal.
-            // Match only fixed native diagnostics; never journal arbitrary helper text.
             let category = helper_error_category(&message);
             warn!(
                 category,
@@ -749,6 +189,620 @@ pub(super) async fn ingest_event(
                 hub.fail_fetch(fetch_id).await;
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ingest_account(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    hub: &MessagingHub,
+    seen: &mut HashSet<String>,
+    account: String,
+    label: String,
+    connected: bool,
+    authenticated: bool,
+) {
+    seen.insert(account.clone());
+    match normalize_account(&account, &label, connected, authenticated) {
+        Ok(record) => {
+            let id = record.id.clone();
+            if !connected || !authenticated {
+                clear_account_typing(state, events, &id);
+            }
+            let previous = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging()
+                .account(&id)
+                .cloned();
+            let known = previous.is_some();
+            let came_online = connected
+                && authenticated
+                && previous
+                    .as_ref()
+                    .is_none_or(|record| !record.connected || !record.authenticated);
+            let change = if known {
+                MessagingAccountEvent::Updated(record)
+            } else {
+                MessagingAccountEvent::Added(record)
+            };
+            apply_backend_event(
+                state,
+                events,
+                StateEvent::Messaging(MessagingEvent::Account(change)),
+            );
+            if came_online {
+                hub.schedule_catchup(id.clone()).await;
+            }
+            if !known {
+                // Fresh account (e.g. just logged in): ask the helper for its
+                // authoritative state now; session-start catch-up only covered
+                // previously known accounts.
+                let _ = hub
+                    .fire(HelperCommand::Sync {
+                        account: id.as_str().into(),
+                    })
+                    .await;
+            }
+        }
+        Err(error) => warn!(%error, "dropping invalid account record"),
+    }
+}
+
+async fn ingest_account_removed(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    account: String,
+) {
+    let (workspace, archive) = {
+        let store = state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            store.message_workspace.clone(),
+            store.message_archive.clone(),
+        )
+    };
+    if workspace.remove_account(account.clone()).await.is_err() {
+        warn!("could not remove local messaging workspace data");
+    }
+    if let Some(archive) = archive
+        && archive.remove(account.clone(), None).await.is_err()
+    {
+        warn!("could not remove archived messaging data");
+    }
+    apply_backend_event(
+        state,
+        events,
+        StateEvent::Messaging(MessagingEvent::Account(MessagingAccountEvent::Removed(
+            MessagingAccountId::new(account),
+        ))),
+    );
+    if let Err(error) = crate::outgoing::persist(state).await {
+        warn!(%error, "could not persist outgoing account removal");
+    }
+}
+
+async fn ingest_conversations(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    hub: &MessagingHub,
+    account: String,
+    conversations: Vec<handover_gmessages::contract::WireConversation>,
+    full: bool,
+    generation: Option<u64>,
+) {
+    if full && generation.is_none() {
+        warn!("dropping conversation snapshot without generation");
+        return;
+    }
+    let account_id = MessagingAccountId::new(account.clone());
+    let mut announced = HashSet::new();
+    for wire in conversations {
+        match normalize_conversation(&account_id, wire) {
+            Ok(mut record) => {
+                let id = record.id.clone();
+                announced.insert(id.local_id.clone());
+                let previous = state
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .messaging()
+                    .conversation(&id)
+                    .cloned();
+                let change = if let Some(previous) = previous {
+                    // Conversation metadata does not attest that an older
+                    // history page is exhausted. Only page events replace
+                    // the daemon's normalized history position.
+                    record.cursor = previous.cursor;
+                    ConversationEvent::Updated(record)
+                } else {
+                    ConversationEvent::Added(record)
+                };
+                hub.note_live_conversation(&account, &id.local_id).await;
+                apply_backend_event(
+                    state,
+                    events,
+                    StateEvent::Messaging(MessagingEvent::Conversation(change)),
+                );
+            }
+            Err(error) => warn!(%error, "dropping invalid conversation record"),
+        }
+    }
+    match (generation, full) {
+        (Some(generation), false) => {
+            if !hub
+                .accumulate_conversations(&account, generation, announced.clone())
+                .await
+            {
+                reconcile_against(state, events, &account_id, &announced).await;
+            }
+        }
+        (Some(generation), true) => {
+            let keep = hub
+                .close_conversations(&account, generation, announced.clone())
+                .await
+                .unwrap_or(announced);
+            reconcile_against(state, events, &account_id, &keep).await;
+        }
+        (None, _) => {}
+    }
+    let id = MessagingAccountId::new(account);
+    let first_inventory = hub.inner.inventory_ready.lock().await.insert(id.clone());
+    let online = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .messaging()
+        .account(&id)
+        .is_some_and(|record| record.connected && record.authenticated);
+    if online && (first_inventory || full) {
+        hub.schedule_catchup(id).await;
+    }
+}
+
+async fn ingest_conversation_removed(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    hub: &MessagingHub,
+    account: String,
+    conversation: String,
+) {
+    let archive = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .message_archive
+        .clone();
+    if let Some(archive) = archive
+        && archive
+            .remove(account.clone(), Some(conversation.clone()))
+            .await
+            .is_err()
+    {
+        warn!("could not remove archived messaging data");
+    }
+    hub.note_removed_conversation(&account, &conversation).await;
+    apply_backend_event(
+        state,
+        events,
+        StateEvent::Messaging(MessagingEvent::Conversation(ConversationEvent::Removed(
+            ConversationId::new(MessagingAccountId::new(account), conversation),
+        ))),
+    );
+}
+
+async fn ingest_message_lookup(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    hub: &MessagingHub,
+    account: String,
+    conversation: String,
+    message: Option<WireMessage>,
+    fetch_id: u64,
+) {
+    let target = hub
+        .inner
+        .message_lookups
+        .lock()
+        .await
+        .iter()
+        .find(|(_, lookup)| lookup.fetch_id == fetch_id)
+        .map(|(id, _)| id.clone());
+    let Some(target) = target else {
+        return;
+    };
+    let normalized = if target.conversation_id.account_id.as_str() != account
+        || target.conversation_id.local_id != conversation
+    {
+        Err(())
+    } else if let Some(wire) = message {
+        normalize_message(&target.conversation_id, scrub_staged_paths(wire))
+            .map_err(|_| ())
+            .and_then(|mut message| {
+                if message.id != target {
+                    return Err(());
+                }
+                if let Some(conversation) = state
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .messaging()
+                    .conversation(&target.conversation_id)
+                {
+                    resolve_sender(&mut message, conversation);
+                }
+                Ok(Some(message))
+            })
+    } else {
+        Ok(None)
+    };
+    if let Ok(Some(message)) = &normalized {
+        let (loaded, archive) = {
+            let store = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                store.messaging().message(&message.id).is_some(),
+                store.message_archive.clone(),
+            )
+        };
+        if loaded {
+            apply_backend_event(
+                state,
+                events,
+                StateEvent::Messaging(MessagingEvent::Message(MessageEvent::Updated(
+                    message.clone(),
+                ))),
+            );
+        }
+        if let Some(archive) = archive {
+            let _ = archive.merge(vec![message.clone()]).await;
+        }
+    }
+    let mut lookups = hub.inner.message_lookups.lock().await;
+    if lookups
+        .get(&target)
+        .is_some_and(|lookup| lookup.fetch_id == fetch_id)
+        && let Some(lookup) = lookups.remove(&target)
+    {
+        let _ = lookup.result.send(Some(normalized));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ingest_messages(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    hub: &MessagingHub,
+    account: String,
+    conversation: String,
+    messages: Vec<WireMessage>,
+    full: bool,
+    cursor_next: Option<String>,
+    page_complete: bool,
+    generation: Option<u64>,
+    fetch_id: Option<u64>,
+) {
+    if full && generation.is_none() {
+        warn!("dropping message snapshot without generation");
+        return;
+    }
+    let conversation_id = ConversationId::new(
+        MessagingAccountId::new(account.clone()),
+        conversation.clone(),
+    );
+    let mut normalized = Vec::with_capacity(messages.len());
+    for wire in messages {
+        let wire = scrub_staged_paths(wire);
+        match normalize_message(&conversation_id, wire) {
+            Ok(mut message) => {
+                if let Some(conversation) = state
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .messaging()
+                    .conversation(&conversation_id)
+                    .cloned()
+                {
+                    resolve_sender(&mut message, &conversation);
+                }
+                normalized.push(message);
+            }
+            Err(error) => warn!(%error, "dropping invalid message record"),
+        }
+    }
+    let archive = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .message_archive
+        .clone();
+    if let Some(archive) = &archive
+        && archive.merge(normalized.clone()).await.is_err()
+    {
+        warn!("could not archive message updates");
+    }
+    let expected = hub.expected_fetch(&account, &conversation).await;
+    let fetch_matches = matches!((expected, fetch_id), (Some(a), Some(b)) if a == b);
+    let is_page = generation.is_some()
+        || cursor_next.as_deref().is_some_and(|c| !c.is_empty())
+        || page_complete
+        || fetch_matches;
+    let archive_page = if archive.is_some() && fetch_matches {
+        let key = (account.clone(), conversation.clone(), fetch_id);
+        let mut pages = hub.inner.archive_pages.lock().await;
+        let page = pages.entry(key.clone()).or_insert_with(|| Some(Vec::new()));
+        if let Some(records) = page {
+            records.extend(normalized.iter().cloned());
+            if records.len() > 100 {
+                *page = None;
+            }
+        }
+        if page_complete {
+            pages.remove(&key).flatten()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let floor_key = if fetch_matches { fetch_id } else { None };
+    if is_page {
+        let floor_points: Vec<(Option<i64>, String)> = normalized
+            .iter()
+            .map(|message| (message.sent_at, message.id.local_id.clone()))
+            .collect();
+        hub.accumulate_page_floor(&account, &conversation, floor_key, &floor_points)
+            .await;
+    }
+    let public_cursor = match cursor_next.filter(|cursor| !cursor.is_empty()) {
+        Some(_) => {
+            hub.take_page_floor(&account, &conversation, floor_key)
+                .await
+        }
+        None => {
+            if page_complete {
+                hub.take_page_floor(&account, &conversation, floor_key)
+                    .await;
+            }
+            None
+        }
+    };
+    if let (Some(archive), Some(page)) = (&archive, archive_page) {
+        let before = hub
+            .inner
+            .fetches
+            .lock()
+            .await
+            .get(&(account.clone(), conversation.clone()))
+            .filter(|(id, _, _, _)| Some(*id) == fetch_id)
+            .and_then(|(_, _, cursor, _)| cursor.clone());
+        if archive
+            .store_page(conversation_id.clone(), before, page, public_cursor.clone())
+            .await
+            .is_err()
+        {
+            warn!("could not archive completed history page");
+        }
+    }
+    let (conversation_record, refresh_inside_window) = {
+        let store = state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let record = store.messaging().conversation(&conversation_id).cloned();
+        let inside = !full
+            && public_cursor.as_deref().is_some_and(|cursor| {
+                store
+                    .messaging()
+                    .history_cursor_is_inside_window(&conversation_id, cursor)
+            });
+        (record, inside)
+    };
+    if let Some(mut record) = conversation_record
+        && is_page
+        && !refresh_inside_window
+    {
+        record.cursor = public_cursor;
+        apply_backend_event(
+            state,
+            events,
+            StateEvent::Messaging(MessagingEvent::Conversation(ConversationEvent::Updated(
+                record,
+            ))),
+        );
+    }
+    match (generation, full) {
+        (Some(generation), true) => {
+            let announced: HashSet<String> = normalized
+                .iter()
+                .map(|message| message.id.local_id.clone())
+                .collect();
+            merge_messages(state, events, &conversation_id, normalized);
+            for id in &announced {
+                hub.note_live_message(&account, &conversation, id).await;
+            }
+            let keep: std::collections::BTreeSet<String> = hub
+                .close_window(&account, &conversation, generation, announced.clone())
+                .await
+                .unwrap_or(announced)
+                .into_iter()
+                .collect();
+            let outcome = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging_mut()
+                .prune_window(&conversation_id, &keep);
+            publish_outcome(state, events, outcome).await;
+            if let Err(error) = crate::messaging_cache::persist(state) {
+                warn!(%error, "could not persist messaging cache");
+            }
+        }
+        (Some(generation), false) => {
+            let announced: HashSet<String> = normalized
+                .iter()
+                .map(|message| message.id.local_id.clone())
+                .collect();
+            merge_messages(state, events, &conversation_id, normalized);
+            if !hub
+                .accumulate_window(&account, &conversation, generation, announced)
+                .await
+            {
+                state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .messaging_mut()
+                    .sort_window(&conversation_id);
+            }
+        }
+        (None, _) => {
+            for message in &normalized {
+                hub.note_live_message(&account, &conversation, &message.id.local_id)
+                    .await;
+            }
+            merge_messages(state, events, &conversation_id, normalized);
+            state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging_mut()
+                .sort_window(&conversation_id);
+        }
+    }
+    if page_complete && is_page {
+        let fetched_limit = hub
+            .inner
+            .fetches
+            .lock()
+            .await
+            .get(&(account.clone(), conversation.clone()))
+            .filter(|(id, _, _, _)| Some(*id) == fetch_id)
+            .map_or(100, |(_, limit, _, _)| *limit) as usize;
+        state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messaging_mut()
+            .mark_history_loaded(&conversation_id, fetched_limit);
+        if let Err(error) = crate::messaging_cache::persist(state) {
+            warn!(%error, "could not persist completed history page");
+        }
+    }
+    if page_complete {
+        hub.complete_fetch(&account, &conversation, fetch_id).await;
+    }
+}
+
+async fn ingest_message_removed(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    account: String,
+    conversation: String,
+    message: String,
+) {
+    let message_id = MessageId::new(
+        ConversationId::new(MessagingAccountId::new(account), conversation),
+        message,
+    );
+    let archive = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .message_archive
+        .clone();
+    if let Some(archive) = archive
+        && archive.remove_message(message_id.clone()).await.is_err()
+    {
+        warn!("could not remove archived messaging data");
+    }
+    apply_backend_event(
+        state,
+        events,
+        StateEvent::Messaging(MessagingEvent::Message(MessageEvent::Removed(message_id))),
+    );
+}
+
+fn ingest_send_status(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    request_id: String,
+    account: String,
+    conversation: String,
+    message: Option<String>,
+    status: String,
+) {
+    let operation = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .messaging()
+        .outgoing(&request_id)
+        .cloned();
+    if let Some(operation) = operation
+        && operation.conversation_id.account_id.as_str() == account
+        && operation.conversation_id.local_id == conversation
+        && message.as_ref().is_none_or(|id| {
+            !id.is_empty()
+                && id.len() <= handover_core::messaging::MAX_ID_LEN
+                && !id.chars().any(char::is_control)
+                && operation
+                    .message_id
+                    .as_ref()
+                    .is_none_or(|known| known.local_id == *id)
+        })
+    {
+        if status == "unknown" {
+            crate::outgoing::update(
+                state,
+                events,
+                &request_id,
+                handover_core::OutgoingOutcome::Unknown,
+                None,
+            );
+        } else if let Ok(status) = parse_status(&status) {
+            let message_id = message.map(|id| MessageId::new(operation.conversation_id, id));
+            crate::outgoing::update(
+                state,
+                events,
+                &request_id,
+                handover_core::OutgoingOutcome::Provider(status),
+                message_id,
+            );
+        }
+    }
+}
+
+fn ingest_status(
+    state: &Arc<std::sync::RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    account: String,
+    conversation: String,
+    message: String,
+    status: String,
+) {
+    match parse_status(&status) {
+        Ok(parsed) => {
+            let message_id = MessageId::new(
+                ConversationId::new(MessagingAccountId::new(account), conversation),
+                message,
+            );
+            let operations = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging()
+                .snapshot_outgoing();
+            for operation in operations {
+                if operation.message_id.as_ref() == Some(&message_id) {
+                    crate::outgoing::update(
+                        state,
+                        events,
+                        &operation.id,
+                        handover_core::OutgoingOutcome::Provider(parsed.clone()),
+                        Some(message_id.clone()),
+                    );
+                }
+            }
+            apply_backend_event(
+                state,
+                events,
+                StateEvent::Messaging(MessagingEvent::Status(MessageStatusUpdate {
+                    message_id,
+                    status: parsed,
+                })),
+            );
+        }
+        Err(error) => warn!(%error, "dropping unknown message status"),
     }
 }
 
