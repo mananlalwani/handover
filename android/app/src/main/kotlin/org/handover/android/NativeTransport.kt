@@ -267,10 +267,9 @@ class NativeTransport(internal val context: Context) {
             TRANSFER_SWEEP_MS, TimeUnit.MILLISECONDS)
         serverFingerprint = preferences.getString(PIN_KEY, null)
         configureClipboardSync(preferences.getBoolean(CLIPBOARD_SYNC_KEY, false))
-        multicastLock.acquire()
         running = true
         nearby.start()
-        holdConnectionWakeLock()
+        if (serverFingerprint != null) holdConnectionWakeLock()
         connectToSavedEndpoint()
         startWorker()
     }
@@ -514,6 +513,8 @@ class NativeTransport(internal val context: Context) {
         remoteDesktop.close()
         RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
         releaseWakeLock()
+        releaseConnectionWakeLock()
+        if (running) nearby.start()
         val (oldSocket, oldSession) = previous
         val queued = notifyPeer && oldSession != null && enqueue {
             try {
@@ -641,9 +642,11 @@ class NativeTransport(internal val context: Context) {
             var setupDeadline: ConnectionSetupDeadline? = null
             try {
                 if (target == null) {
+                    if (serverFingerprint == null) releaseConnectionWakeLock()
                     awaitReconnect(revision)
                     continue
                 }
+                holdConnectionWakeLock()
                 pendingCode = null
                 preferences.edit().remove(PENDING_CODE_KEY).apply()
                 approvalGranted = false
@@ -680,6 +683,7 @@ class NativeTransport(internal val context: Context) {
                     attached
                 }
                 broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
+                if (serverFingerprint != null) nearby.stop()
                 val input = BufferedInputStream(ssl.inputStream)
                 var missedPongs = 0
                 while (!ssl.isClosed) {
@@ -737,6 +741,8 @@ class NativeTransport(internal val context: Context) {
                 serverId = null
                 ownNonce = null
                 serverCommit = null
+                if (running) nearby.start()
+                if (serverFingerprint == null) releaseConnectionWakeLock()
             }
             if (running) try { awaitReconnect(revision) } catch (_: InterruptedException) { return }
         }
@@ -750,6 +756,7 @@ class NativeTransport(internal val context: Context) {
         }
     }
 
+    @Synchronized
     internal fun holdConnectionWakeLock() {
         if (connectionWakeLock?.isHeld == true) return
         connectionWakeLock = context.getSystemService(android.os.PowerManager::class.java)
@@ -760,6 +767,7 @@ class NativeTransport(internal val context: Context) {
             }
     }
 
+    @Synchronized
     internal fun releaseConnectionWakeLock() {
         runCatching { if (connectionWakeLock?.isHeld == true) connectionWakeLock?.release() }
         connectionWakeLock = null

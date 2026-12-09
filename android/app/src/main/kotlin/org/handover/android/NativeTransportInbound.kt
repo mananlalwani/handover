@@ -197,6 +197,8 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             val fingerprint = peerFingerprint() ?: return
             preferences.edit().putString(PIN_KEY, fingerprint).apply()
             serverFingerprint = fingerprint
+            holdConnectionWakeLock()
+            nearby.stop()
             rememberConnectedEndpoint()
             preferences.edit().remove(PENDING_CODE_KEY).apply()
             broadcast(ACTION_PAIRED, JSONObject().put("server_id", serverId))

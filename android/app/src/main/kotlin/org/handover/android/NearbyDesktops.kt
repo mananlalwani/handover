@@ -45,19 +45,36 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
     }
 
     fun start() {
+        synchronized(lock) {
+            if (listener != null) return
+        }
         val type = if (BuildConfig.BUILD_TYPE == "dev") "_handover-dev._tcp" else "_handover._tcp"
-        listener = object : NsdManager.DiscoveryListener {
+        val discoveryListener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {
+                synchronized(lock) { if (listener !== this) return }
                 changed("searching")
             }
 
-            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) {
+                val shouldRelease = synchronized(lock) { listener == null }
+                if (shouldRelease) releaseMulticastLock()
+            }
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                val wasCurrent = synchronized(lock) {
+                    if (listener !== this) return@synchronized false
+                    listener = null
+                    true
+                }
+                if (!wasCurrent) return
+                releaseMulticastLock()
                 changed("unavailable")
             }
 
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                val shouldRelease = synchronized(lock) { listener == null }
+                if (shouldRelease) releaseMulticastLock()
+            }
 
             override fun onServiceFound(info: NsdServiceInfo) {
                 synchronized(lock) {
@@ -78,6 +95,10 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
                 changed()
             }
         }
+        synchronized(lock) { listener = discoveryListener }
+        runCatching {
+            if (!transport.multicastLock.isHeld) transport.multicastLock.acquire()
+        }
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 transport.nsd.discoverServices(
@@ -85,19 +106,29 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
                     NsdManager.PROTOCOL_DNS_SD,
                     NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
                     transport.context.mainExecutor,
-                    requireNotNull(listener),
+                    discoveryListener,
                 )
             } else {
                 transport.nsd.discoverServices(
                     type,
                     NsdManager.PROTOCOL_DNS_SD,
-                    requireNotNull(listener),
+                    discoveryListener,
                 )
             }
         } catch (_: SecurityException) {
+            synchronized(lock) { listener = null }
+            releaseMulticastLock()
             changed("permission_needed")
         } catch (_: Exception) {
+            synchronized(lock) { listener = null }
+            releaseMulticastLock()
             changed("unavailable")
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        runCatching {
+            if (transport.multicastLock.isHeld) transport.multicastLock.release()
         }
     }
 
@@ -161,12 +192,16 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
     }
 
     fun stop() {
-        listener?.let { runCatching { transport.nsd.stopServiceDiscovery(it) } }
-        listener = null
-        synchronized(lock) {
+        val active = synchronized(lock) {
+            val current = listener
+            listener = null
             queue.clear()
             found.clear()
             resolving = false
+            current
         }
+        active?.let { runCatching { transport.nsd.stopServiceDiscovery(it) } }
+        releaseMulticastLock()
+        status = "idle"
     }
 }
