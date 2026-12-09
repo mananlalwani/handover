@@ -11,7 +11,7 @@ futures-util.workspace = true
 sha2 = "0.10"
 hex = "0.4"
 handover-core.workspace = true
-handover-gmessages.workspace = true
+handover-google-messages.workspace = true
 handover-ipc.workspace = true
 handover-native.workspace = true
 rusqlite = { version = "0.41.1", features = ["bundled"] }

@@ -113,7 +113,7 @@ fn stage_bytes(bytes: &[u8], directory: &std::path::Path) -> Result<String, Medi
     file.write_all(bytes).map_err(|_| MediaError::Staging)?;
     file.as_file().sync_all().map_err(|_| MediaError::Staging)?;
     let path = file.path().to_str().ok_or(MediaError::Staging)?;
-    handover_gmessages::staging::import_staged_path(path, &[directory.to_owned()], directory)
+    crate::staging::import_staged_path(path, &[directory.to_owned()], directory)
         .map_err(|_| MediaError::Staging)?
         .into_os_string()
         .into_string()
@@ -125,7 +125,7 @@ pub(crate) async fn hydrate_page(
     page: &mut crate::history::HistoryPage,
     budget: std::time::Duration,
 ) {
-    let Ok(directory) = handover_gmessages::staging::adapter_staging_directory() else {
+    let Ok(directory) = crate::staging::adapter_staging_directory() else {
         return;
     };
     let directory = directory.join("native-media");
@@ -287,7 +287,7 @@ const CHUNK_BYTES: usize = 32 * 1024;
 const NONCE_BYTES: usize = 12;
 const OVERHEAD: usize = NONCE_BYTES + 16;
 const PLAIN_CHUNK_BYTES: usize = CHUNK_BYTES - OVERHEAD;
-pub const MAX_MEDIA_BYTES: usize = handover_gmessages::staging::MAX_STAGED_BYTES as usize;
+pub const MAX_MEDIA_BYTES: usize = crate::staging::MAX_STAGED_BYTES as usize;
 const MAX_ENCODED_BYTES: usize =
     2 + MAX_MEDIA_BYTES + MAX_MEDIA_BYTES.div_ceil(PLAIN_CHUNK_BYTES) * OVERHEAD;
 

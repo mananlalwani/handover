@@ -1,43 +1,37 @@
-//! Loopback helper for IPC tests, built only with `loopback-test`.
-//!
-//! Simulates accounts, pairing, messages, and delivery events through helper IPC.
-//! The production helper lives in `handover-google-messages`.
+//! In-process loopback messaging service for IPC end-to-end tests.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use handover_gmessages::contract::{
+use handover_google_messages::contract::{
     HELPER_PROTOCOL, HelperCommand, HelperEvent, MAX_BUNDLE_BYTES, WireAttachment,
     WireConversation, WireConversationKind, WireMessage, WireParticipant, WireReaction,
     WireTransport,
 };
-use handover_gmessages::secrets;
-use handover_gmessages::staging::{default_staging_directory, stage_upload};
+use handover_google_messages::secrets;
+use handover_google_messages::staging::{default_staging_directory, stage_upload};
 
 const HELPER_NAME: &str = "handover-gmessages-helper/loopback";
 const HISTORY_DEFAULT: usize = 20;
 
-fn main() {
+pub(super) async fn run(
+    mut commands: tokio::sync::mpsc::Receiver<HelperCommand>,
+    events: tokio::sync::mpsc::Sender<HelperEvent>,
+) {
     let directory = secrets::default_directory()
         .unwrap_or_else(|_| std::env::temp_dir().join("handover-gmessages-fallback"));
     let mut helper = LoopbackHelper::new(directory);
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => break,
-        };
-        if line.trim().is_empty() {
+    while let Some(command) = commands.recv().await {
+        let Ok(line) = serde_json::to_vec(&command) else {
             continue;
+        };
+        for response in helper.handle_line(&line) {
+            if let Ok(event) = serde_json::from_str::<HelperEvent>(&response)
+                && events.send(event).await.is_err()
+            {
+                return;
+            }
         }
-        let responses = helper.handle_line(line.as_bytes());
-        for response in responses {
-            stdout.write_all(response.as_bytes()).ok();
-            stdout.write_all(b"\n").ok();
-        }
-        stdout.flush().ok();
         if helper.shutdown_requested() {
             break;
         }

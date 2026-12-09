@@ -147,8 +147,7 @@ pub(crate) async fn upload_staged(
     registration: &crate::registration::UnpairedRegistration,
     path: Zeroizing<String>,
 ) -> Result<Uploaded, MediaError> {
-    let root = handover_gmessages::staging::default_staging_directory()
-        .map_err(|_| MediaError::InvalidFile)?;
+    let root = crate::staging::default_staging_directory().map_err(|_| MediaError::InvalidFile)?;
     let prepared = tokio::task::spawn_blocking(move || prepare(Path::new(path.as_str()), &root))
         .await
         .map_err(|_| MediaError::InvalidFile)??;

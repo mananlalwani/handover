@@ -1,6 +1,7 @@
 //! Separate first-party RCS receive connection. Protocol material stays private.
 mod composing;
 
+use crate::contract::HelperDiagnostic;
 use crate::{
     ProbeError,
     receive::ReceiveError,
@@ -8,7 +9,6 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use handover_core::messaging::{Conversation, ConversationKind, TransportKind};
-use handover_gmessages::contract::HelperDiagnostic;
 use p256::{elliptic_curve::Generate, pkcs8::EncodePublicKey};
 use prost::Message;
 use reqwest::header::HeaderMap;

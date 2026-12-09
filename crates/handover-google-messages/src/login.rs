@@ -2,9 +2,9 @@
 
 use std::{fmt, time::Duration};
 
+use crate::contract::MAX_BUNDLE_BYTES;
 use base64::{Engine, engine::general_purpose};
 use handover_core::messaging::check_account_id;
-use handover_gmessages::contract::MAX_BUNDLE_BYTES;
 use prost::Message;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::{Zeroize, Zeroizing};

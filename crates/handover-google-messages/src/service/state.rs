@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn login_failure_prompt(error: &handover_google_messages::ProbeError) -> String {
+pub(super) fn login_failure_prompt(error: &crate::ProbeError) -> String {
     let mut diagnostic = error.code().to_owned();
     if let Some(status) = error.http_status() {
         diagnostic.push_str(&format!(", HTTP {status}"));
@@ -11,10 +11,10 @@ pub(super) fn login_failure_prompt(error: &handover_google_messages::ProbeError)
     if let Some(reason) = error.rpc_reason() {
         diagnostic.push_str(&format!(", reason {reason:?}"));
     }
-    if let handover_google_messages::ProbeError::ReceiveProtocol(cause) = error {
+    if let crate::ProbeError::ReceiveProtocol(cause) = error {
         diagnostic.push_str(&format!(", framing {cause:?}"));
     }
-    if let handover_google_messages::ProbeError::CredentialStore(cause) = error {
+    if let crate::ProbeError::CredentialStore(cause) = error {
         return format!(
             "Native account verified, but Google authentication was not saved ({cause:?}). Sign in again; do not pair again."
         );
@@ -358,8 +358,7 @@ impl NativeHelper {
         if bytes.len() > MAX_CURSOR_BYTES {
             return Err(());
         }
-        let record = handover_google_messages::session_store::SessionRecord::new(bytes.to_vec())
-            .map_err(|_| ())?;
+        let record = crate::session_store::SessionRecord::new(bytes.to_vec()).map_err(|_| ())?;
         store.store("index", &record).map_err(|_| ())
     }
 
@@ -407,7 +406,7 @@ impl NativeHelper {
         &mut self,
         account: &str,
         conversation: &str,
-        page: &handover_google_messages::history::HistoryPage,
+        page: &crate::history::HistoryPage,
     ) {
         if let (Some(native), Some(floor)) = (
             page.cursor_next.as_ref(),

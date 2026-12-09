@@ -85,23 +85,20 @@ fn mark_read_capability_reaches_normalized_clients() {
 
 #[test]
 fn login_failure_preserves_safe_http_diagnostics() {
-    let error = handover_google_messages::ProbeError::HttpErrorWithStatus(
-        400,
-        handover_google_messages::RpcStatus::InvalidArgument,
-    );
+    let error = crate::ProbeError::HttpErrorWithStatus(400, crate::RpcStatus::InvalidArgument);
     let prompt = login_failure_prompt(&error);
     assert!(prompt.contains("http_error, HTTP 400, RPC InvalidArgument"));
-    let invalid = login_failure_prompt(&handover_google_messages::ProbeError::HttpError(0));
+    let invalid = login_failure_prompt(&crate::ProbeError::HttpError(0));
     assert!(!invalid.contains("HTTP 0"));
     assert!(
-        login_failure_prompt(&handover_google_messages::ProbeError::RpcErrorWithStatus(
-            handover_google_messages::RpcStatus::Unauthenticated,
+        login_failure_prompt(&crate::ProbeError::RpcErrorWithStatus(
+            crate::RpcStatus::Unauthenticated,
         ))
         .contains("rpc_error, RPC Unauthenticated")
     );
     assert!(
-        login_failure_prompt(&handover_google_messages::ProbeError::ReceiveProtocol(
-            handover_google_messages::receive::ReceiveError::Malformed,
+        login_failure_prompt(&crate::ProbeError::ReceiveProtocol(
+            crate::receive::ReceiveError::Malformed,
         ))
         .contains("receive_failed, framing Malformed")
     );
@@ -128,8 +125,8 @@ fn line(helper: &mut NativeHelper, command: &HelperCommand) -> Vec<HelperEvent> 
 
 #[test]
 fn credential_failure_does_not_invite_pairing_again() {
-    let prompt = login_failure_prompt(&handover_google_messages::ProbeError::CredentialStore(
-        handover_google_messages::credential_store::CredentialError::Locked,
+    let prompt = login_failure_prompt(&crate::ProbeError::CredentialStore(
+        crate::credential_store::CredentialError::Locked,
     ));
     assert_eq!(
         prompt,
@@ -496,7 +493,7 @@ async fn conversation_pages_keep_the_contract_bound_and_remain_incremental() {
         assert!(!full);
         assert!(generation.is_none());
         for wire in conversations {
-            let normalized = handover_gmessages::normalize_conversation(&account, wire).unwrap();
+            let normalized = crate::normalize_conversation(&account, wire).unwrap();
             if normalized.id.local_id == "thread-0" {
                 assert_eq!(normalized.transport, TransportKind::Rcs);
                 assert_eq!(
@@ -594,7 +591,7 @@ fn helper_with_store(directory: &std::path::Path) -> NativeHelper {
 }
 
 fn saved_login(helper: &NativeHelper) -> (String, String) {
-    let registration = handover_google_messages::registration::RegistrationAttempt::prepare()
+    let registration = crate::registration::RegistrationAttempt::prepare()
         .unwrap()
         .accept_response(
             br#"[[],"c3ludGhldGljLWlk",null,["c3ludGhldGljLXRva2Vu","3600000000"]]"#,
@@ -643,13 +640,13 @@ fn hello_announces_the_persisted_random_account_alias() {
     let directory = tempfile::tempdir().unwrap();
     let store = SessionStore::new(directory.path().join("sessions"));
     let response = br#"[[],"c3ludGhldGljLWlk",null,["c3ludGhldGljLXRva2Vu","3600000000"]]"#;
-    let registration = handover_google_messages::registration::RegistrationAttempt::prepare()
+    let registration = crate::registration::RegistrationAttempt::prepare()
         .unwrap()
         .accept_response(response, std::time::Duration::from_secs(3600))
         .unwrap();
     let account_id = registration.handover_account_id().to_string();
     let protocol_identity =
-        handover_google_messages::session_store::account_key_for_identity(b"synthetic-id").unwrap();
+        crate::session_store::account_key_for_identity(b"synthetic-id").unwrap();
     registration.persist_pending(&store).unwrap();
     let mut helper = NativeHelper::new();
     helper.store = Some(store);
@@ -696,7 +693,7 @@ fn saved_confirmed_login(
     confirmed_store
         .store(
             key,
-            &handover_google_messages::session_store::SessionRecord::new(record).unwrap(),
+            &crate::session_store::SessionRecord::new(record).unwrap(),
         )
         .unwrap();
     (account, store, confirmed_store)
@@ -817,10 +814,7 @@ fn hello_fails_closed_when_the_store_holds_an_unrecognized_record() {
     store
         .store(
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            &handover_google_messages::session_store::SessionRecord::new(
-                b"not a registration".to_vec(),
-            )
-            .unwrap(),
+            &crate::session_store::SessionRecord::new(b"not a registration".to_vec()).unwrap(),
         )
         .unwrap();
     let mut helper = NativeHelper::new();
@@ -1243,19 +1237,19 @@ async fn keyring_unlock_expedites_only_accounts_waiting_for_credentials() {
 
 #[test]
 fn a_bounded_receive_queue_overflow_retries_without_relaxing_payload_limits() {
-    use handover_google_messages::{ProbeError, receive::ReceiveError};
+    use crate::{ProbeError, receive::ReceiveError};
     assert!(reconnect_delay(&ProbeError::ReceiveProtocol(ReceiveError::Backpressure), 0).is_some());
     assert!(reconnect_delay(&ProbeError::ReceiveProtocol(ReceiveError::TooLarge), 0).is_none());
 }
 
 #[test]
 fn expired_session_after_suspend_retries_the_existing_registration_renewal_path() {
-    assert!(reconnect_delay(&handover_google_messages::ProbeError::SessionExpired, 0).is_some());
+    assert!(reconnect_delay(&crate::ProbeError::SessionExpired, 0).is_some());
 }
 
 #[tokio::test(start_paused = true)]
 async fn recoverable_receive_failures_restore_online_without_login() {
-    use handover_google_messages::{ProbeError, RpcStatus, session::SessionError};
+    use crate::{ProbeError, RpcStatus, session::SessionError};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1399,9 +1393,8 @@ async fn recoverable_receive_failures_restore_online_without_login() {
 
 #[test]
 fn stale_conversation_inventory_reconnects_instead_of_staying_offline() {
-    let error = handover_google_messages::ProbeError::SessionProtocol(
-        handover_google_messages::session::SessionError::UnknownUpdateConversation,
-    );
+    let error =
+        crate::ProbeError::SessionProtocol(crate::session::SessionError::UnknownUpdateConversation);
     assert!(
         reconnect_delay(&error, 0).is_some(),
         "A valid push for an uncached conversation must refresh the session inventory"
@@ -1410,7 +1403,7 @@ fn stale_conversation_inventory_reconnects_instead_of_staying_offline() {
 
 #[test]
 fn reconnect_survives_locked_credentials_and_a_prolonged_network_outage() {
-    use handover_google_messages::{ProbeError, credential_store::CredentialError};
+    use crate::{ProbeError, credential_store::CredentialError};
     for error in [
         ProbeError::CredentialStore(CredentialError::Missing),
         ProbeError::RegistrationNotSubmitted,
@@ -1420,12 +1413,8 @@ fn reconnect_survives_locked_credentials_and_a_prolonged_network_outage() {
         ProbeError::Network,
         ProbeError::Timeout,
         ProbeError::ReceiveFailed,
-        ProbeError::ReceiveProtocol(
-            handover_google_messages::receive::ReceiveError::SessionTimeout,
-        ),
-        ProbeError::ReceiveProtocol(
-            handover_google_messages::receive::ReceiveError::InactivityTimeout,
-        ),
+        ProbeError::ReceiveProtocol(crate::receive::ReceiveError::SessionTimeout),
+        ProbeError::ReceiveProtocol(crate::receive::ReceiveError::InactivityTimeout),
     ] {
         for attempt in 0..=u8::MAX {
             let delay = reconnect_delay(&error, attempt)
@@ -1437,7 +1426,7 @@ fn reconnect_survives_locked_credentials_and_a_prolonged_network_outage() {
 
 #[test]
 fn unexpected_server_responses_do_not_permanently_stop_recovery() {
-    use handover_google_messages::ProbeError;
+    use crate::ProbeError;
     for attempt in [0, 1, 6, u8::MAX] {
         assert_eq!(
             reconnect_delay(&ProbeError::UnexpectedResponse, attempt),
@@ -1449,7 +1438,7 @@ fn unexpected_server_responses_do_not_permanently_stop_recovery() {
 
 #[test]
 fn temporary_server_rejections_recover_without_retrying_authentication() {
-    use handover_google_messages::{ProbeError, RpcStatus};
+    use crate::{ProbeError, RpcStatus};
     for error in [
         ProbeError::HttpError(408),
         ProbeError::HttpError(429),
@@ -1471,10 +1460,7 @@ fn temporary_server_rejections_recover_without_retrying_authentication() {
         ProbeError::RpcErrorWithStatus(RpcStatus::PermissionDenied),
         ProbeError::RpcErrorWithStatus(RpcStatus::InvalidArgument),
         ProbeError::RpcErrorWithStatus(RpcStatus::FailedPrecondition),
-        ProbeError::RpcErrorWithReason(
-            RpcStatus::Unknown,
-            handover_google_messages::RpcReason::ApiKeyInvalid,
-        ),
+        ProbeError::RpcErrorWithReason(RpcStatus::Unknown, crate::RpcReason::ApiKeyInvalid),
     ] {
         assert!(
             reconnect_delay(&error, 0).is_none(),
@@ -1485,7 +1471,7 @@ fn temporary_server_rejections_recover_without_retrying_authentication() {
 
 #[test]
 fn interrupted_receive_documents_schedule_bounded_recovery() {
-    use handover_google_messages::{
+    use crate::{
         ProbeError,
         receive::{ReceiveError, ReceiveStream},
     };
@@ -1516,7 +1502,7 @@ fn interrupted_receive_documents_schedule_bounded_recovery() {
 
 #[test]
 fn reconnect_delay_is_capped_and_never_retries_preemption_or_invalid_authentication() {
-    use handover_google_messages::{ProbeError, receive::ReceiveError, session::SessionError};
+    use crate::{ProbeError, receive::ReceiveError, session::SessionError};
     assert_eq!(
         reconnect_delay(&ProbeError::Network, 0).unwrap().as_secs(),
         1
@@ -1536,12 +1522,8 @@ fn reconnect_delay_is_capped_and_never_retries_preemption_or_invalid_authenticat
         60
     );
     for error in [
-        ProbeError::CredentialStore(
-            handover_google_messages::credential_store::CredentialError::Invalid,
-        ),
-        ProbeError::CredentialStore(
-            handover_google_messages::credential_store::CredentialError::Ambiguous,
-        ),
+        ProbeError::CredentialStore(crate::credential_store::CredentialError::Invalid),
+        ProbeError::CredentialStore(crate::credential_store::CredentialError::Ambiguous),
         ProbeError::InvalidCredentials,
         ProbeError::HttpError(401),
         ProbeError::RegistrationRenewalDue,
@@ -1611,7 +1593,7 @@ async fn message_updates_publish_content_before_normalized_delivery_status() {
         panic!("status")
     };
     assert_eq!(
-        handover_gmessages::normalize::parse_status(status).unwrap(),
+        crate::normalize::parse_status(status).unwrap(),
         handover_core::messaging::MessageStatus::Delivered
     );
 }
@@ -1674,8 +1656,9 @@ async fn live_messages_keep_thread_binding_without_closing_history() {
         assert!(!page_complete && !full);
         assert!(cursor_next.is_none() && generation.is_none() && fetch_id.is_none());
         assert!(
-            messages.iter().all(|message| message.transport
-                == Some(handover_gmessages::contract::WireTransport::Sms))
+            messages
+                .iter()
+                .all(|message| message.transport == Some(crate::contract::WireTransport::Sms))
         );
         count += messages.len();
         threads.insert(conversation);
@@ -1715,7 +1698,7 @@ async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
         "fixture".into(),
         "thread".into(),
         Some(7),
-        handover_google_messages::history::HistoryPage {
+        crate::history::HistoryPage {
             messages: records,
             cursor_next: Some("opaque-cursor".into()),
             downloads: Vec::new(),
@@ -1766,7 +1749,7 @@ async fn history_chunks_preserve_fetch_correlation_and_close_empty_pages() {
         "fixture".into(),
         "thread".into(),
         Some(8),
-        handover_google_messages::history::HistoryPage {
+        crate::history::HistoryPage {
             messages: Vec::new(),
             cursor_next: None,
             downloads: Vec::new(),
@@ -1816,7 +1799,7 @@ fn cursor_links_evict_old_entries_without_crossing_account_or_thread() {
         helper.remember_cursor(
             "fixture",
             "thread",
-            &handover_google_messages::history::HistoryPage {
+            &crate::history::HistoryPage {
                 messages: vec![message],
                 cursor_next: Some(format!("cursor-{index}")),
                 downloads: Vec::new(),

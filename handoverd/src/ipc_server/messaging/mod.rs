@@ -65,7 +65,7 @@ pub(crate) async fn handle_submit_draft<W: AsyncWrite + Unpin>(
             text: text.clone(),
             reply_to: reply_to.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::SendText {
+        move |request_id| handover_google_messages::contract::HelperCommand::SendText {
             request_id,
             account,
             conversation,
@@ -101,7 +101,7 @@ where
             text: text.clone(),
             reply_to: reply_to.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::SendText {
+        move |request_id| handover_google_messages::contract::HelperCommand::SendText {
             request_id,
             account,
             conversation,
@@ -130,10 +130,12 @@ async fn stage_send_url(
         .ok_or((ErrorCode::InvalidResource, "invalid file"))?;
     let staged = tokio::task::spawn_blocking(move || {
         let metadata = std::fs::metadata(&path).ok()?;
-        if !metadata.is_file() || metadata.len() > handover_gmessages::staging::MAX_STAGED_BYTES {
+        if !metadata.is_file()
+            || metadata.len() > handover_google_messages::staging::MAX_STAGED_BYTES
+        {
             return None;
         }
-        handover_gmessages::staging::stage_send_copy(&path).ok()
+        handover_google_messages::staging::stage_send_copy(&path).ok()
     })
     .await
     .ok()
@@ -181,7 +183,7 @@ where
             file_url: url,
             caption: caption.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::SendMedia {
+        move |request_id| handover_google_messages::contract::HelperCommand::SendMedia {
             request_id,
             account,
             conversation,
@@ -250,7 +252,7 @@ where
             file_urls,
             caption: caption.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::SendMediaBatch {
+        move |request_id| handover_google_messages::contract::HelperCommand::SendMediaBatch {
             request_id,
             account,
             conversation,
@@ -293,7 +295,7 @@ where
     };
     request_messaging(
         command,
-        move |request_id| handover_gmessages::contract::HelperCommand::React {
+        move |request_id| handover_google_messages::contract::HelperCommand::React {
             request_id,
             account,
             conversation,
@@ -338,7 +340,7 @@ where
             conversation_id: conversation_id.clone(),
             message_id: message_id.clone(),
         },
-        handover_gmessages::contract::HelperCommand::MarkRead {
+        handover_google_messages::contract::HelperCommand::MarkRead {
             account,
             conversation,
             message: resolved,
@@ -366,7 +368,7 @@ where
         MessagingCommand::TypingStart {
             conversation_id: conversation_id.clone(),
         },
-        handover_gmessages::contract::HelperCommand::Typing {
+        handover_google_messages::contract::HelperCommand::Typing {
             account,
             conversation,
         },
@@ -394,7 +396,7 @@ where
         MessagingCommand::DeleteMessage {
             message_id: message_id.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::DeleteMessage {
+        move |request_id| handover_google_messages::contract::HelperCommand::DeleteMessage {
             request_id,
             account,
             conversation,
@@ -423,7 +425,7 @@ where
             account_id: account_id.clone(),
             addresses: addresses.clone(),
         },
-        move |request_id| handover_gmessages::contract::HelperCommand::OpenConversation {
+        move |request_id| handover_google_messages::contract::HelperCommand::OpenConversation {
             request_id,
             account,
             addresses,
@@ -437,7 +439,7 @@ where
 
 async fn fire_account_command<W: AsyncWrite + Unpin>(
     account_id: MessagingAccountId,
-    command: handover_gmessages::contract::HelperCommand,
+    command: handover_google_messages::contract::HelperCommand,
     writer: &mut W,
     hub: &MessagingHub,
 ) -> Result<bool, IpcError> {
@@ -485,7 +487,7 @@ pub(crate) async fn handle_sync<W: AsyncWrite + Unpin>(
     let account = account_id.as_str().into();
     fire_account_command(
         account_id,
-        handover_gmessages::contract::HelperCommand::Sync { account },
+        handover_google_messages::contract::HelperCommand::Sync { account },
         writer,
         hub,
     )
@@ -527,7 +529,7 @@ pub(crate) async fn handle_login<W: AsyncWrite + Unpin>(
             return Ok(true);
         }
     };
-    if handover_gmessages::contract::is_native_browser_login_bundle(&bundle_b64)
+    if handover_google_messages::contract::is_native_browser_login_bundle(&bundle_b64)
         && !hub.accepts_native_browser_login().await
     {
         write_json_line(
@@ -545,7 +547,7 @@ pub(crate) async fn handle_login<W: AsyncWrite + Unpin>(
     let account = account_id.as_str().to_string();
     fire_account_command(
         account_id,
-        handover_gmessages::contract::HelperCommand::Login {
+        handover_google_messages::contract::HelperCommand::Login {
             account,
             bundle_b64,
         },
@@ -573,7 +575,7 @@ pub(crate) async fn handle_logout<W: AsyncWrite + Unpin>(
     let account = account_id.as_str().into();
     fire_account_command(
         account_id,
-        handover_gmessages::contract::HelperCommand::Logout { account },
+        handover_google_messages::contract::HelperCommand::Logout { account },
         writer,
         hub,
     )
@@ -934,7 +936,7 @@ fn validated_messaging_hub<'a>(
 /// and reply with the acceptance. Acceptance is never delivery.
 async fn request_send<W>(
     command: MessagingCommand,
-    build: impl FnOnce(String) -> handover_gmessages::contract::HelperCommand,
+    build: impl FnOnce(String) -> handover_google_messages::contract::HelperCommand,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
     messaging: &Option<MessagingHub>,
@@ -1061,7 +1063,7 @@ where
 
 pub(crate) async fn request_messaging<W>(
     command: MessagingCommand,
-    build: impl FnOnce(String) -> handover_gmessages::contract::HelperCommand,
+    build: impl FnOnce(String) -> handover_google_messages::contract::HelperCommand,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
     messaging: &Option<MessagingHub>,
@@ -1100,7 +1102,7 @@ where
 /// queue it for the helper. The reply confirms daemon acceptance only.
 pub(crate) async fn fire_messaging<W>(
     command: MessagingCommand,
-    helper: handover_gmessages::contract::HelperCommand,
+    helper: handover_google_messages::contract::HelperCommand,
     conversation_id: ConversationId,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
@@ -1132,6 +1134,9 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod loopback;
 
 #[cfg(test)]
 mod tests;

@@ -2,9 +2,9 @@ use super::*;
 
 pub(super) fn wire_transport(
     transport: handover_core::messaging::TransportKind,
-) -> handover_gmessages::contract::WireTransport {
+) -> crate::contract::WireTransport {
+    use crate::contract::WireTransport;
     use handover_core::messaging::TransportKind;
-    use handover_gmessages::contract::WireTransport;
     match transport {
         TransportKind::Rcs => WireTransport::Rcs,
         TransportKind::Sms => WireTransport::Sms,
@@ -15,9 +15,9 @@ pub(super) fn wire_transport(
 
 pub(super) fn wire_conversation(
     conversation: handover_core::messaging::Conversation,
-) -> handover_gmessages::contract::WireConversation {
+) -> crate::contract::WireConversation {
+    use crate::contract::{WireConversation, WireConversationKind, WireParticipant};
     use handover_core::messaging::ConversationKind;
-    use handover_gmessages::contract::{WireConversation, WireConversationKind, WireParticipant};
     WireConversation {
         local_id: conversation.id.local_id,
         kind: match conversation.kind {
@@ -100,15 +100,13 @@ pub(super) async fn publish_history<W: AsyncWrite + Unpin>(
     account: String,
     conversation: String,
     fetch_id: Option<u64>,
-    page: handover_google_messages::history::HistoryPage,
+    page: crate::history::HistoryPage,
 ) -> std::io::Result<()> {
     publish_messages(writer, account, conversation, fetch_id, page, true).await
 }
 
-pub(super) fn wire_message(
-    message: handover_core::Message,
-) -> handover_gmessages::contract::WireMessage {
-    use handover_gmessages::contract::{WireAttachment, WireMessage};
+pub(super) fn wire_message(message: handover_core::Message) -> crate::contract::WireMessage {
+    use crate::contract::{WireAttachment, WireMessage};
     WireMessage {
         local_id: message.id.local_id,
         sender: message.sender.local_id,
@@ -131,7 +129,7 @@ pub(super) fn wire_message(
         reactions: message
             .reactions
             .into_iter()
-            .map(|reaction| handover_gmessages::contract::WireReaction {
+            .map(|reaction| crate::contract::WireReaction {
                 emoji: reaction.emoji,
                 participant_ids: reaction.participant_ids,
             })
@@ -145,7 +143,7 @@ pub(super) async fn publish_messages<W: AsyncWrite + Unpin>(
     account: String,
     conversation: String,
     fetch_id: Option<u64>,
-    page: handover_google_messages::history::HistoryPage,
+    page: crate::history::HistoryPage,
     history: bool,
 ) -> std::io::Result<()> {
     let mut event = HelperEvent::Messages {
@@ -259,7 +257,7 @@ pub(super) async fn publish_push_messages<W: AsyncWrite + Unpin>(
             account.clone(),
             conversation,
             None,
-            handover_google_messages::history::HistoryPage {
+            crate::history::HistoryPage {
                 messages,
                 cursor_next: None,
                 downloads: Vec::new(),
@@ -279,7 +277,7 @@ pub(super) async fn publish_page<W: AsyncWrite + Unpin>(
     page: Vec<handover_core::messaging::Conversation>,
     generation: Option<u64>,
 ) -> std::io::Result<()> {
-    let mut chunks: Vec<Vec<handover_gmessages::contract::WireConversation>> = Vec::new();
+    let mut chunks: Vec<Vec<crate::contract::WireConversation>> = Vec::new();
     let mut current = Vec::new();
     for conversation in page {
         current.push(wire_conversation(conversation));

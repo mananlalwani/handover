@@ -1662,19 +1662,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "handover-gmessages"
-version = "0.4.5"
-dependencies = [
- "handover-core",
- "libc",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "handover-google-messages"
 version = "0.4.5"
 dependencies = [
@@ -1685,7 +1672,6 @@ dependencies = [
  "ctr",
  "futures-util",
  "handover-core",
- "handover-gmessages",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "libc",
@@ -1785,7 +1771,7 @@ dependencies = [
  "enigo",
  "futures-util",
  "handover-core",
- "handover-gmessages",
+ "handover-google-messages",
  "handover-ipc",
  "handover-native",
  "hex",

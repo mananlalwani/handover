@@ -9,16 +9,11 @@ rust-version.workspace = true
 name = "handover-google-messages-auth-probe"
 path = "src/bin/auth_probe.rs"
 
-[[bin]]
-name = "handover-google-messages-helper"
-path = "src/bin/helper/main.rs"
-
 [dependencies]
 base64 = "0.22.1"
 futures-util.workspace = true
 zbus.workspace = true
 handover-core.workspace = true
-handover-gmessages.workspace = true
 prost = "0.14.1"
 p256 = { version = "0.14.0", features = ["pkcs8"] }
 roxmltree = "0.21.1"

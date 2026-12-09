@@ -41,8 +41,6 @@ install -Dm755 target/release/handoverd "$STAGE_DIR/bin/handoverd"
 install -Dm755 target/release/handover-messages "$STAGE_DIR/bin/handover-messages"
 install -Dm755 target/release/handover-control "$STAGE_DIR/bin/handover-control"
 install -Dm755 target/release/handoverctl "$STAGE_DIR/bin/handoverctl"
-install -Dm755 target/release/handover-google-messages-helper \
-	"$STAGE_DIR/bin/handover-google-messages-helper"
 install -Dm755 target/release/handover-google-messages-auth-probe \
 	"$STAGE_DIR/bin/handover-google-messages-auth-probe"
 install -Dm755 scripts/handover-gui "$STAGE_DIR/bin/handover-gui"
@@ -53,7 +51,6 @@ install -Dm644 google-messages/tools/setup_google_messages.py \
 if command -v strip >/dev/null 2>&1; then
 	strip "$STAGE_DIR/bin/handoverd" \
 		"$STAGE_DIR/bin/handoverctl" "$STAGE_DIR/bin/handover-messages" "$STAGE_DIR/bin/handover-control" \
-		"$STAGE_DIR/bin/handover-google-messages-helper" \
 		"$STAGE_DIR/bin/handover-google-messages-auth-probe" || true
 fi
 

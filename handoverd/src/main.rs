@@ -134,9 +134,9 @@ async fn main() {
     // from crashed runs at startup so the directory stays bounded.
     // Retention matches the admission limits: 30 days, 512 MiB,
     // 1,024 files, oldest first.
-    match handover_gmessages::staging::imported_staging_directory() {
+    match handover_google_messages::staging::imported_staging_directory() {
         Ok(directory) => {
-            match handover_gmessages::staging::sweep_directory(
+            match handover_google_messages::staging::sweep_directory(
                 &directory,
                 std::time::Duration::from_secs(30 * 24 * 60 * 60),
                 512 * 1024 * 1024,
@@ -151,9 +151,9 @@ async fn main() {
     }
     // Same for the daemon-owned staging root (outbound send copies
     // and loopback staging): 7 days, 256 MiB.
-    match handover_gmessages::staging::default_staging_directory() {
+    match handover_google_messages::staging::default_staging_directory() {
         Ok(directory) => {
-            match handover_gmessages::staging::sweep_directory(
+            match handover_google_messages::staging::sweep_directory(
                 &directory,
                 std::time::Duration::from_secs(7 * 24 * 60 * 60),
                 256 * 1024 * 1024,

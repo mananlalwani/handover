@@ -3,8 +3,8 @@
 //! event decoding, generation grouping, cursors, status tokens, and tolerance
 //! for unknown future keys.
 
-use handover_gmessages::contract::HelperEvent;
-use handover_gmessages::normalize::parse_status;
+use handover_google_messages::contract::HelperEvent;
+use handover_google_messages::normalize::parse_status;
 
 fn fixture() -> Vec<HelperEvent> {
     let raw = include_str!("fixtures/helper-events.jsonl");
@@ -24,7 +24,7 @@ fn helper_events_decode_to_known_shapes() {
     assert!(matches!(
         events[18],
         HelperEvent::Diagnostic {
-            code: handover_gmessages::contract::HelperDiagnostic::TypingRegistered
+            code: handover_google_messages::contract::HelperDiagnostic::TypingRegistered
         }
     ));
     assert!(matches!(events[0], HelperEvent::Hello { .. }));
