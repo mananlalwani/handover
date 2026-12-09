@@ -263,27 +263,6 @@ impl Client {
             .await
     }
 
-    #[deprecated(note = "use Client::device_ping with a DeviceId")]
-    pub async fn native_ping(&mut self, id: String) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativePing { id }).await
-    }
-
-    #[deprecated(note = "use Client::device_ring with a DeviceId")]
-    pub async fn native_ring(&mut self, id: String) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativeRing { id }).await
-    }
-
-    #[deprecated(note = "use Client::device_lock with a DeviceId")]
-    pub async fn native_lock(&mut self, id: String) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativeLock { id }).await
-    }
-
-    #[deprecated(note = "use Client::device_keep_awake with a DeviceId")]
-    pub async fn native_keep_awake(&mut self, id: String, inhibit: bool) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativeKeepAwake { id, inhibit })
-            .await
-    }
-
     pub async fn audio_streams(
         &mut self,
     ) -> Result<Vec<handover_core::AudioStreamStatus>, IpcError> {
@@ -367,21 +346,6 @@ impl Client {
             Method::AudioStop { device_id }
         })
         .await
-    }
-
-    #[deprecated(note = "use Client::device_tethering with a DeviceId")]
-    pub async fn native_tethering(&mut self, id: String) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativeTethering { id }).await
-    }
-
-    #[deprecated(note = "use Client::filesystem_page with a DeviceId")]
-    pub async fn native_filesystem_list(
-        &mut self,
-        id: String,
-        path: String,
-    ) -> Result<(), IpcError> {
-        self.request_accepted(Method::NativeFilesystemList { id, path })
-            .await
     }
 
     /// Force the desktop idle inhibitor on (`true`), off (`false`), or back
@@ -501,25 +465,6 @@ impl Client {
         self.send(Method::CallsList).await?;
         match self.receive().await?.payload {
             ServerPayload::Calls { calls } => Ok(calls),
-            payload => Err(unexpected(payload)),
-        }
-    }
-
-    #[deprecated(note = "use Client::call_control with a DeviceId")]
-    pub async fn native_call(
-        &mut self,
-        id: String,
-        action: String,
-        address: Option<String>,
-    ) -> Result<(), IpcError> {
-        self.send(Method::NativeCall {
-            id,
-            action,
-            address,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::CallQueued { .. } => Ok(()),
             payload => Err(unexpected(payload)),
         }
     }

@@ -832,30 +832,6 @@ where
                 "device tethering",
             )
         }
-        Method::NativePing { id } => native_command_response(
-            native_backend().map(|native| native.ping(&id)),
-            "native ping",
-        ),
-        Method::NativeRing { id } => native_command_response(
-            native_backend().map(|native| native.ring(&id)),
-            "native ring",
-        ),
-        Method::NativeLock { id } => native_command_response(
-            native_backend().map(|native| native.lock_device(&id)),
-            "native lock",
-        ),
-        Method::NativeKeepAwake { id, inhibit } => native_command_response(
-            native_backend().map(|native| native.keep_awake(&id, inhibit)),
-            "native keep-awake",
-        ),
-        Method::NativeTethering { id } => native_command_response(
-            native_backend().map(|native| native.tethering_settings(&id)),
-            "native tethering",
-        ),
-        Method::NativeFilesystemList { id, path } => native_command_response(
-            native_backend().map(|native| native.filesystem_list(&id, path).map(|_| ())),
-            "native filesystem listing",
-        ),
         Method::ScreensaverInhibit => {
             crate::set_manual_screensaver(Some(true));
             crate::refresh_screensaver(state);
@@ -903,33 +879,6 @@ where
                 }),
                 "remote input",
             )
-        }
-        Method::NativeCall {
-            id,
-            action,
-            address,
-        } => {
-            let action = match action.as_str() {
-                "place" => Some(handover_core::CallAction::Place),
-                "answer" => Some(handover_core::CallAction::Answer),
-                "decline" => Some(handover_core::CallAction::Decline),
-                "hangup" => Some(handover_core::CallAction::Hangup),
-                _ => None,
-            };
-            match action {
-                Some(action) => route_call(
-                    state,
-                    DeviceId::new(format!("native:{id}")),
-                    action,
-                    address,
-                    None,
-                ),
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "unknown call action".into(),
-                    conversation_id: None,
-                },
-            }
         }
         Method::CallsControl {
             device_id,

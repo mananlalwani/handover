@@ -16,17 +16,12 @@ FISH_COMPLETION_DIR := $(DESTDIR)$(USER_DATA_HOME)/fish/vendor_completions.d
 APPLICATIONS_DIR := $(DESTDIR)$(USER_DATA_HOME)/applications
 BIN_DIR := $(DESTDIR)$(PREFIX)/bin
 
-.PHONY: install-user uninstall-user systemd-smoke dist install-files google-login-probe install-google-messages-setup
+.PHONY: install-user uninstall-user systemd-smoke dist install-files install-google-messages-setup
 
 install-google-messages-setup:
 	install -Dm755 scripts/handover-google-messages-setup $(BIN_DIR)/handover-google-messages-setup
 	install -d $(GOOGLE_MESSAGES_TOOLS_DIR)
 	install -Dm644 google-messages/tools/setup_google_messages.py google-messages/tools/chromium_login_probe.py google-messages/tools/chromium_auth_capture.py google-messages/tools/chromium_browsers.py $(GOOGLE_MESSAGES_TOOLS_DIR)/
-
-# Optional experiment; normal builds and installs do not require Qt WebEngine.
-google-login-probe:
-	cmake -S google-messages/login-window -B target/google-login-probe -DCMAKE_BUILD_TYPE=MinSizeRel
-	cmake --build target/google-login-probe
 
 systemd-smoke: target/debug/handoverd target/debug/handoverctl
 	./scripts/systemd-smoke.sh target/debug/handoverd target/debug/handoverctl
@@ -65,11 +60,6 @@ install-files:
 	install -d $(QUICKSHELL_INSTALL_DIR)/pages $(QUICKSHELL_INSTALL_DIR)/components
 	install -Dm644 quickshell/pages/*.qml $(QUICKSHELL_INSTALL_DIR)/pages/
 	install -Dm644 quickshell/components/*.qml $(QUICKSHELL_INSTALL_DIR)/components/
-	install -Dm755 google-messages/tools/install_native_probe.py $(GOOGLE_MESSAGES_TOOLS_DIR)/install_native_probe.py
-	install -Dm644 google-messages/tools/chrome-observer/manifest.json $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/manifest.json
-	install -Dm644 google-messages/tools/chrome-observer/popup.html $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/popup.html
-	install -Dm644 google-messages/tools/chrome-observer/*.js $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/
-	install -Dm644 google-messages/tools/chrome-observer/privacy.mjs google-messages/tools/chrome-observer/wire-shape.mjs google-messages/tools/chrome-observer/README.md $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/
 	install -Dm644 LICENSE $(LICENSE_DIR)/LICENSE
 	install -Dm644 third_party/ukey2/LICENSE $(LICENSE_DIR)/ukey2/LICENSE
 	install -Dm644 third_party/ukey2/README.md $(LICENSE_DIR)/ukey2/README.md
@@ -125,12 +115,6 @@ uninstall-user:
 	rm -f $(QUICKSHELL_INSTALL_DIR)/README.md
 	rm -f $(QUICKSHELL_INSTALL_DIR)/pages/*.qml
 	rm -f $(QUICKSHELL_INSTALL_DIR)/components/*.qml
-	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/install_native_probe.py
-	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/manifest.json
-	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/popup.html
-	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/*.js
-	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/privacy.mjs $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/wire-shape.mjs $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer/README.md
-	-rmdir $(GOOGLE_MESSAGES_TOOLS_DIR)/chrome-observer
 	-rmdir $(GOOGLE_MESSAGES_TOOLS_DIR)
 	-rmdir $(DESTDIR)$(USER_DATA_HOME)/handover/google-messages
 	-rmdir $(QUICKSHELL_INSTALL_DIR)/pages

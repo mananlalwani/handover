@@ -47,11 +47,8 @@ def source_assets():
         if path.is_file() and path.stem != "messages" and (path.suffix in (".qml", ".js", ".py") or path.name == "README.md"):
             assets[str(path.relative_to(ROOT))] = "share/handover/" + str(path.relative_to(ROOT))
     for name in ("setup_google_messages.py", "chromium_login_probe.py", "chromium_auth_capture.py",
-                 "chromium_browsers.py", "install_native_probe.py"):
+                 "chromium_browsers.py"):
         assets[f"google-messages/tools/{name}"] = f"share/handover/google-messages/tools/{name}"
-    for path in (ROOT / "google-messages/tools/chrome-observer").iterdir():
-        if path.suffix in (".js", ".html", ".json") or path.name in ("README.md", "privacy.mjs", "wire-shape.mjs"):
-            assets[str(path.relative_to(ROOT))] = "share/handover/" + str(path.relative_to(ROOT))
     return assets
 
 

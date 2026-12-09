@@ -37,7 +37,7 @@ mkdir -p \
 	"$STAGE_DIR/share/systemd/user" \
 	"$STAGE_DIR/share/handover/quickshell/pages" \
 	"$STAGE_DIR/share/handover/quickshell/components" \
-	"$STAGE_DIR/share/handover/google-messages/tools/chrome-observer"
+	"$STAGE_DIR/share/handover/google-messages/tools"
 
 install -Dm755 target/release/handoverd "$STAGE_DIR/bin/handoverd"
 install -Dm755 target/release/handover-desktop "$STAGE_DIR/bin/handover-desktop"
@@ -96,18 +96,6 @@ install -Dm644 quickshell/pages/*.qml \
 	"$STAGE_DIR/share/handover/quickshell/pages/"
 install -Dm644 quickshell/components/*.qml \
 	"$STAGE_DIR/share/handover/quickshell/components/"
-install -Dm755 google-messages/tools/install_native_probe.py \
-	"$STAGE_DIR/share/handover/google-messages/tools/install_native_probe.py"
-install -Dm644 google-messages/tools/chrome-observer/manifest.json \
-	"$STAGE_DIR/share/handover/google-messages/tools/chrome-observer/manifest.json"
-install -Dm644 google-messages/tools/chrome-observer/popup.html \
-	"$STAGE_DIR/share/handover/google-messages/tools/chrome-observer/popup.html"
-install -Dm644 google-messages/tools/chrome-observer/*.js \
-	"$STAGE_DIR/share/handover/google-messages/tools/chrome-observer/"
-install -Dm644 google-messages/tools/chrome-observer/privacy.mjs \
-	google-messages/tools/chrome-observer/wire-shape.mjs \
-	google-messages/tools/chrome-observer/README.md \
-	"$STAGE_DIR/share/handover/google-messages/tools/chrome-observer/"
 install -Dm755 scripts/install-from-dist.sh "$STAGE_DIR/install.sh"
 install -Dm755 scripts/install-service-unit.sh "$STAGE_DIR/install-service-unit.sh"
 install -Dm644 LICENSE "$STAGE_DIR/share/licenses/handover/LICENSE"

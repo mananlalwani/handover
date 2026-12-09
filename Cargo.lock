@@ -1701,7 +1701,6 @@ dependencies = [
  "futures-util",
  "handover-core",
  "handover-gmessages",
- "handover-ipc",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "libc",
