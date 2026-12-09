@@ -2,19 +2,13 @@ use crate::*;
 use handover_core::{DeviceVolumeState, VolumeKind};
 impl NativeBackend {
     pub fn volume_states(&self) -> Vec<DeviceVolumeState> {
-        self.inner
-            .lock()
-            .unwrap()
-            .volume_states
-            .values()
-            .cloned()
-            .collect()
+        self.lock_inner().volume_states.values().cloned().collect()
     }
     pub fn request_volume(&self, peer: &str) -> Result<(), NativeCommandError> {
         if !self
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .peers
             .peers
             .get(peer)
@@ -35,7 +29,7 @@ impl NativeBackend {
         event: &Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) {
         let expired = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let pending = inner.volume_requests.entry(peer.into()).or_default();
             let expired: Vec<_> = pending
                 .iter()
@@ -66,7 +60,7 @@ impl NativeBackend {
     ) -> Result<String, NativeCommandError> {
         let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             if !inner.active.contains_key(peer) {
                 return Err(NativeCommandError::Offline);
             }
@@ -100,9 +94,7 @@ impl NativeBackend {
                 level,
             },
         ) {
-            self.inner
-                .lock()
-                .unwrap()
+            self.lock_inner()
                 .volume_requests
                 .entry(peer.into())
                 .or_default()

@@ -176,6 +176,12 @@ pub(crate) fn release_source(inner: &mut Runtime, source: IpAddr) {
 
 type EventSink = Arc<dyn Fn(StateEvent) + Send + Sync>;
 
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[derive(Clone)]
 pub struct NativeBackend {
     remote_desktop: Arc<Mutex<remote_desktop::Broker>>,
@@ -188,6 +194,22 @@ pub struct NativeBackend {
     pub(crate) certificate: X509,
     pub(crate) key: PKey<Private>,
     pub(crate) id: String,
+}
+
+impl NativeBackend {
+    pub(crate) fn lock_inner(&self) -> std::sync::MutexGuard<'_, Runtime> {
+        lock_unpoisoned(&self.inner)
+    }
+
+    pub(crate) fn lock_remote_desktop(&self) -> std::sync::MutexGuard<'_, remote_desktop::Broker> {
+        lock_unpoisoned(&self.remote_desktop)
+    }
+
+    pub(crate) fn lock_audio_output(
+        &self,
+    ) -> std::sync::MutexGuard<'_, audio_output::OutputRouter> {
+        lock_unpoisoned(&self.audio_output)
+    }
 }
 
 // Serializes session teardown with peer admission so an old disconnect cannot
@@ -207,7 +229,7 @@ impl Drop for Session<'_> {
         self.backend
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .connecting
             .remove(&self.peer.id);
     }
@@ -219,7 +241,7 @@ impl Session<'_> {
         // callbacks may call back into the backend (screensaver refresh does),
         // and emitting under the lock would deadlock the session thread.
         let pending_events = {
-            let mut inner = self.backend.inner.lock().unwrap();
+            let mut inner = self.backend.lock_inner();
             let pairing_changed = inner.pending.remove(&self.peer.id).is_some();
             if !self.published {
                 drop(inner);
@@ -233,7 +255,7 @@ impl Session<'_> {
             self.backend
                 .remote_desktop
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .disconnect(&self.peer.id);
             if let Some(audio) = inner.audio.get_mut(&self.peer.id) {
                 audio.disconnected();
@@ -349,7 +371,7 @@ struct QuotaReservation {
 
 impl QuotaReservation {
     fn commit_rename(mut self, partial: &Path, destination: &Path) -> Result<(), NativeError> {
-        let mut inner = self.backend.inner.lock().unwrap();
+        let mut inner = self.backend.lock_inner();
         // Keep the rename and reservation release under the same runtime
         // lock. Quota scans cannot observe the completed file while the
         // reservation still counts it.
@@ -366,7 +388,7 @@ impl Drop for QuotaReservation {
         if self.committed {
             return;
         }
-        let mut inner = self.backend.inner.lock().unwrap();
+        let mut inner = self.backend.lock_inner();
         inner.quota_reserved.0 = inner.quota_reserved.0.saturating_sub(self.bytes);
         inner.quota_reserved.1 = inner.quota_reserved.1.saturating_sub(1);
     }
@@ -487,19 +509,10 @@ impl NativeBackend {
         &self.id
     }
     pub fn peers(&self) -> Vec<Peer> {
-        self.inner
-            .lock()
-            .unwrap()
-            .peers
-            .peers
-            .values()
-            .cloned()
-            .collect()
+        self.lock_inner().peers.peers.values().cloned().collect()
     }
     pub fn device_name(&self, id: &str) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap()
+        self.lock_inner()
             .peers
             .peers
             .get(id)
@@ -511,7 +524,7 @@ impl NativeBackend {
         if name.chars().count() > 80 || name.chars().any(char::is_control) {
             return Err(NativeError::InvalidDeviceName);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let mut peers = inner.peers.clone();
         let peer = peers.peers.get_mut(id).ok_or(NativeError::UnknownPeer)?;
         peer.nickname = (!name.is_empty()).then(|| name.to_owned());
@@ -527,7 +540,7 @@ impl NativeBackend {
             .collect()
     }
     pub fn pending(&self) -> Vec<PendingPeer> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         inner
             .pending
             .retain(|_, candidate| candidate.created.elapsed() < PAIRING_TIMEOUT);
@@ -542,7 +555,7 @@ impl NativeBackend {
             .collect()
     }
     pub fn approve(&self, id: &str, code: &str) -> Result<(), NativeError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         inner
             .pending
             .retain(|_, candidate| candidate.created.elapsed() < PAIRING_TIMEOUT);
@@ -559,7 +572,7 @@ impl NativeBackend {
         Ok(())
     }
     pub fn unpair(&self, id: &str) -> Result<bool, NativeError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         inner.pending.remove(id);
         if let Some(audio) = inner.audio.remove(id) {
             audio.cancel();
@@ -585,7 +598,7 @@ impl NativeBackend {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         {
-            let mut remote = self.remote_desktop.lock().unwrap();
+            let mut remote = self.lock_remote_desktop();
             remote.disconnect(id);
             remote.forget(id);
         }
@@ -630,7 +643,7 @@ impl NativeBackend {
                 action_id: action_id.clone(),
             },
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer_id) {
             return Err(NativeCommandError::Offline);
         }
@@ -899,9 +912,7 @@ impl NativeBackend {
 
     /// Peer IDs currently asking the desktop to stay awake.
     pub fn phone_screensaver_requests(&self) -> Vec<String> {
-        self.inner
-            .lock()
-            .unwrap()
+        self.lock_inner()
             .screensaver_requests
             .iter()
             .cloned()
@@ -923,7 +934,7 @@ impl NativeBackend {
         peer_id: &str,
         message: Message,
     ) -> Result<(), NativeCommandError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer_id) {
             return Err(NativeCommandError::Offline);
         }
@@ -1043,7 +1054,7 @@ impl NativeBackend {
         if !valid_transfer_id(transfer_id) {
             return false;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let mut temps = Vec::new();
         let mut removed = false;
         if let Some(queue) = inner.outbox.get_mut(peer_id) {
@@ -1083,7 +1094,7 @@ impl NativeBackend {
         message: Message,
         transfer_id: String,
     ) -> Result<String, Box<(NativeCommandError, Message)>> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer_id) {
             return Err(Box::new((NativeCommandError::Offline, message)));
         }
@@ -1116,7 +1127,7 @@ impl NativeBackend {
         if incoming > MAX_RECEIVED_BYTES {
             return Err(NativeError::InvalidFrame);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let mut subdirs: Vec<PathBuf> = Vec::new();
         // Downloads belong to the user. Only private state storage is a
@@ -1308,7 +1319,7 @@ impl NativeBackend {
         listener: TcpListener,
         event: Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) -> Result<(), NativeError> {
-        self.inner.lock().unwrap().listen_port = Some(listener.local_addr()?.port());
+        self.lock_inner().listen_port = Some(listener.local_addr()?.port());
         // Sessions retain their pairing-time peer data. Always resolve the local
         // nickname at publication so battery, media, and disconnect events use it.
         let runtime = self.inner.clone();
@@ -1316,7 +1327,12 @@ impl NativeBackend {
             if let StateEvent::Device(DeviceEvent::Added(device) | DeviceEvent::Updated(device)) =
                 &mut update
                 && let Some(id) = device.id.as_str().strip_prefix("native:")
-                && let Some(peer) = runtime.lock().unwrap().peers.peers.get(id)
+                && let Some(peer) = runtime
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .peers
+                    .peers
+                    .get(id)
             {
                 device.name = peer.display_name().to_owned();
             }
@@ -1336,7 +1352,7 @@ impl NativeBackend {
             let Ok(source) = stream.peer_addr().map(|address| address.ip()) else {
                 continue;
             };
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             if inner.sessions >= MAX_SESSIONS || !admit_source(&mut inner, source, Instant::now()) {
                 continue;
             }

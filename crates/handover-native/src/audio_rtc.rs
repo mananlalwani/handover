@@ -260,7 +260,7 @@ async fn stream(
     let supported = backend
         .inner
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .audio
         .get(peer)
         .is_some_and(|audio| audio.silence_standby);

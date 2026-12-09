@@ -302,7 +302,7 @@ impl NativeBackend {
                 mode,
             },
         ) {
-            self.remote_desktop.lock().unwrap().disconnect(peer);
+            self.lock_remote_desktop().disconnect(peer);
             return Err(error);
         }
         Ok(endpoint)
@@ -314,7 +314,7 @@ impl NativeBackend {
         target: RemoteDesktopTarget,
         mode: RemoteDesktopMode,
     ) -> Result<RemoteDesktopEndpoint, NativeCommandError> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.lock_inner();
         if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
@@ -328,7 +328,7 @@ impl NativeBackend {
         let (sender, signals) = mpsc::channel(8);
         let (closed, stopped) = watch::channel(false);
         {
-            let mut broker = self.remote_desktop.lock().unwrap();
+            let mut broker = self.lock_remote_desktop();
             broker.expire();
             if broker.entries.get(peer).is_some_and(|entry| {
                 entry.session.phase != RemoteDesktopPhase::Closed
@@ -418,9 +418,7 @@ impl NativeBackend {
         }
     }
     pub fn remote_desktop_input_allowed(&self, peer: &str, id: &str) -> bool {
-        self.remote_desktop
-            .lock()
-            .unwrap()
+        self.lock_remote_desktop()
             .entries
             .get(peer)
             .is_some_and(|entry| {
@@ -437,7 +435,7 @@ impl NativeBackend {
         signal: RemoteDesktopSignal,
     ) -> Result<(), NativeCommandError> {
         {
-            let mut broker = self.remote_desktop.lock().unwrap();
+            let mut broker = self.lock_remote_desktop();
             broker.expire();
             let entry = broker
                 .entries
@@ -456,7 +454,7 @@ impl NativeBackend {
                 signal,
             },
         ) {
-            self.remote_desktop.lock().unwrap().disconnect(peer);
+            self.lock_remote_desktop().disconnect(peer);
             return Err(error);
         }
         Ok(())
@@ -467,7 +465,7 @@ impl NativeBackend {
         id: &str,
         signal: RemoteDesktopSignal,
     ) {
-        let mut broker = self.remote_desktop.lock().unwrap();
+        let mut broker = self.lock_remote_desktop();
         broker.expire();
         let Some(entry) = broker
             .entries
@@ -485,16 +483,14 @@ impl NativeBackend {
     }
     /// Media connectivity is established locally; a peer cannot assert it by message.
     pub fn remote_desktop_connected(&self, peer: &str, id: &str) -> bool {
-        self.remote_desktop
-            .lock()
-            .unwrap()
+        self.lock_remote_desktop()
             .entries
             .get_mut(peer)
             .filter(|entry| entry.session.session_id == id && entry.offer && entry.answer)
             .is_some_and(|entry| entry.session.connected())
     }
     pub fn remote_desktop_sessions(&self) -> Vec<RemoteDesktopSession> {
-        let mut broker = self.remote_desktop.lock().unwrap();
+        let mut broker = self.lock_remote_desktop();
         broker.expire();
         broker
             .entries

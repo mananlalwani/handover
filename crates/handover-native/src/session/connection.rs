@@ -90,7 +90,7 @@ impl NativeBackend {
             screen_capture,
         };
         if trusted_server_id.as_deref() == Some(self.id.as_str())
-            && !self.inner.lock().unwrap().peers.peers.contains_key(&id)
+            && !self.lock_inner().peers.peers.contains_key(&id)
         {
             write_frame(
                 &mut tls,
@@ -143,7 +143,7 @@ impl NativeBackend {
         peer: &mut Peer,
         session: &mut Session<'_>,
     ) -> Result<handover_core::Device, NativeError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
             return Err(NativeError::InvalidFrame);
         }
@@ -252,7 +252,7 @@ impl SessionLoop<'_> {
             .backend
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .peers
             .peers
             .contains_key(&self.id)
@@ -264,7 +264,7 @@ impl SessionLoop<'_> {
                 .backend
                 .inner
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .notif_enabled
                 .contains_key(&self.id);
             if !answered {
@@ -292,7 +292,7 @@ impl SessionLoop<'_> {
     }
 
     fn expire_pending_shares(&self) -> Vec<String> {
-        let mut inner = self.backend.inner.lock().unwrap();
+        let mut inner = self.backend.lock_inner();
         let pending = inner.pending_shares.entry(self.id.clone()).or_default();
         let expired = take_expired_shares(pending, Instant::now());
         if let Some(queue) = inner.outbox.get_mut(&self.id) {
@@ -318,7 +318,7 @@ impl SessionLoop<'_> {
 
     fn drain_outbox(&mut self) -> Result<(), NativeError> {
         let (outbound, latest_generation) = {
-            let mut inner = self.backend.inner.lock().unwrap();
+            let mut inner = self.backend.lock_inner();
             let outbound = inner.outbox.remove(&self.id).unwrap_or_default();
             let generation = inner.call_generations.get(&self.id).copied();
             (outbound, generation)
@@ -344,7 +344,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_shares
                     .get(&self.id)
                     .and_then(|pending| pending.get(transfer_id))
@@ -359,7 +359,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_shares
                     .entry(self.id.clone())
                     .or_default()
@@ -394,7 +394,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_call_results
                     .entry(self.id.clone())
                     .or_default()
@@ -457,7 +457,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_shares
                     .entry(self.id.clone())
                     .or_default()

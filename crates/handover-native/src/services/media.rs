@@ -78,7 +78,7 @@ impl NativeBackend {
         event: &Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) -> Result<(), NativeError> {
         let session = normalize_native_media(peer, &wire)?;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
             return Err(NativeError::InvalidFrame);
         }
@@ -117,7 +117,7 @@ impl NativeBackend {
         if player.is_empty() || player.len() > MAX_MEDIA_PLAYER {
             return Err(NativeError::InvalidFrame);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let known = inner
             .media_players
             .get_mut(&peer.id)
@@ -149,7 +149,7 @@ impl NativeBackend {
             }
             sessions.push(normalize_native_media(peer, wire)?);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
             return Err(NativeError::InvalidFrame);
         }
@@ -198,7 +198,7 @@ impl NativeBackend {
         peer: &Peer,
         event: &Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let previous = inner.media_players.remove(&peer.id).unwrap_or_default();
         let was_enabled = inner.media_enabled.remove(&peer.id).unwrap_or(false);
         let device_update = (was_enabled && inner.peers.peers.contains_key(&peer.id)).then(|| {
