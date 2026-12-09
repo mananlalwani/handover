@@ -201,10 +201,7 @@ pub(crate) async fn write_state_chunks<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    let mut chunk = SnapshotChunkData {
-        kind,
-        ..Default::default()
-    };
+    let mut chunk = SnapshotChunkData::new(kind);
     for item in devices {
         chunk.push_device(writer, item).await?;
     }
@@ -232,9 +229,10 @@ where
     write_json_line(writer, &chunk.message(true)).await
 }
 
-#[derive(Default)]
 pub(crate) struct SnapshotChunkData {
     kind: SnapshotChunkKind,
+    encoded_bytes: usize,
+    record_count: usize,
     devices: Vec<handover_core::Device>,
     notifications: Vec<handover_core::Notification>,
     media_sessions: Vec<handover_core::MediaSession>,
@@ -246,6 +244,26 @@ pub(crate) struct SnapshotChunkData {
 }
 
 impl SnapshotChunkData {
+    fn new(kind: SnapshotChunkKind) -> Self {
+        let mut chunk = Self {
+            kind,
+            encoded_bytes: 0,
+            record_count: 0,
+            devices: Vec::new(),
+            notifications: Vec::new(),
+            media_sessions: Vec::new(),
+            calls: Vec::new(),
+            messaging_accounts: Vec::new(),
+            conversations: Vec::new(),
+            typing_states: Vec::new(),
+            read_states: Vec::new(),
+        };
+        chunk.encoded_bytes = serde_json::to_vec(&chunk.message(false))
+            .map(|encoded| encoded.len())
+            .unwrap_or(0);
+        chunk
+    }
+
     fn message(&self, done: bool) -> ServerMessage {
         let payload = match self.kind {
             SnapshotChunkKind::Snapshot => ServerPayload::SnapshotChunk {
@@ -273,21 +291,6 @@ impl SnapshotChunkData {
         };
         ServerMessage::new(payload)
     }
-    fn fits(&self) -> bool {
-        serde_json::to_vec(&self.message(false)).is_ok_and(|v| {
-            fits_collection_line(
-                v.len(),
-                self.devices.len()
-                    + self.notifications.len()
-                    + self.media_sessions.len()
-                    + self.calls.len()
-                    + self.messaging_accounts.len()
-                    + self.conversations.len()
-                    + self.typing_states.len()
-                    + self.read_states.len(),
-            )
-        })
-    }
 }
 
 macro_rules! snapshot_push {
@@ -297,15 +300,24 @@ macro_rules! snapshot_push {
             writer: &mut W,
             item: $ty,
         ) -> Result<(), IpcError> {
-            self.$field.push(item);
-            if !self.fits() {
-                let last = self.$field.pop().expect("chunk contains the candidate");
+            let item_bytes = serde_json::to_vec(&item)?.len();
+            let separator = usize::from(!self.$field.is_empty());
+            if !fits_collection_line(
+                self.encoded_bytes + item_bytes + separator,
+                self.record_count + 1,
+            ) {
+                if self.record_count == 0 {
+                    return Err(IpcError::LineTooLong);
+                }
                 flush_snapshot_chunk(writer, self).await?;
-                self.$field.push(last);
-                if !self.fits() {
+                if !fits_collection_line(self.encoded_bytes + item_bytes, 1) {
                     return Err(IpcError::LineTooLong);
                 }
             }
+            let separator = usize::from(!self.$field.is_empty());
+            self.$field.push(item);
+            self.encoded_bytes += item_bytes + separator;
+            self.record_count += 1;
             Ok(())
         }
     };
@@ -346,10 +358,7 @@ where
 {
     write_json_line(writer, &chunk.message(false)).await?;
     let kind = chunk.kind;
-    *chunk = SnapshotChunkData {
-        kind,
-        ..Default::default()
-    };
+    *chunk = SnapshotChunkData::new(kind);
     Ok(())
 }
 

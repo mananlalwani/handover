@@ -167,7 +167,7 @@ pub(super) async fn write_list_response<T, W, Full, Chunk>(
     chunk_payload: Chunk,
 ) -> Result<(), IpcError>
 where
-    T: Clone,
+    T: Clone + Serialize,
     W: AsyncWrite + Unpin,
     Full: Fn(&[T]) -> ServerPayload,
     Chunk: Fn(&[T], bool) -> ServerPayload,
@@ -193,25 +193,31 @@ pub(super) async fn write_list_chunks<T, W, Measure, Payload>(
     payload: Payload,
 ) -> Result<(), IpcError>
 where
+    T: Serialize,
     W: AsyncWrite + Unpin,
     Measure: Fn(&[T]) -> Result<usize, IpcError>,
     Payload: Fn(Vec<T>, bool) -> ServerPayload,
 {
+    let base_bytes = line_len(&[])?;
     let mut chunk = Vec::new();
+    let mut chunk_bytes = base_bytes;
     for item in items {
-        chunk.push(item);
-        if fits_collection_line(line_len(&chunk)?, chunk.len()) {
+        let item_bytes = serde_json::to_vec(&item)?.len();
+        let separator = usize::from(!chunk.is_empty());
+        if fits_collection_line(chunk_bytes + item_bytes + separator, chunk.len() + 1) {
+            chunk.push(item);
+            chunk_bytes += item_bytes + separator;
             continue;
         }
-        let last = chunk.pop().ok_or(IpcError::LineTooLong)?;
         if chunk.is_empty() {
             return Err(IpcError::LineTooLong);
         }
         write_json_line(writer, &ServerMessage::new(payload(chunk, false))).await?;
-        chunk = vec![last];
-        if !fits_collection_line(line_len(&chunk)?, 1) {
+        if !fits_collection_line(base_bytes + item_bytes, 1) {
             return Err(IpcError::LineTooLong);
         }
+        chunk = vec![item];
+        chunk_bytes = base_bytes + item_bytes;
     }
     write_json_line(writer, &ServerMessage::new(payload(chunk, true))).await
 }

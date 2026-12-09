@@ -45,7 +45,10 @@ struct Export {
 impl Export {
     async fn update(&self, session: MediaSession, device_name: String) -> Result<(), Error> {
         let (changed, invalidated, identity) = {
-            let mut state = self.state.write().unwrap();
+            let mut state = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let old = &state.session;
             let metadata_changed = old.title != session.title
                 || old.artist != session.artist
@@ -172,7 +175,11 @@ impl Registry {
             .collect();
         for id in removed {
             if let Some(export) = self.exports.remove(&id) {
-                export.state.write().unwrap().active = false;
+                export
+                    .state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .active = false;
                 let _ = timeout(CALL_TIMEOUT, export.connection.clone().close()).await;
             }
         }
@@ -181,7 +188,10 @@ impl Registry {
             let name = self.devices[&id.device_id].name.clone();
             if let Some(export) = self.exports.get(&id) {
                 let unchanged = {
-                    let state = export.state.read().unwrap();
+                    let state = export
+                        .state
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.session == session && state.device_name == name
                 };
                 if !unchanged {
@@ -217,7 +227,11 @@ impl Registry {
 
     async fn close(&mut self) {
         for export in self.exports.values() {
-            export.state.write().unwrap().active = false;
+            export
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active = false;
         }
         let exports = std::mem::take(&mut self.exports);
         let _ = timeout(
