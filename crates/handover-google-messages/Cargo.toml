@@ -11,7 +11,7 @@ path = "src/bin/auth_probe.rs"
 
 [[bin]]
 name = "handover-google-messages-helper"
-path = "src/bin/helper.rs"
+path = "src/bin/helper/main.rs"
 
 [dependencies]
 base64 = "0.22.1"
