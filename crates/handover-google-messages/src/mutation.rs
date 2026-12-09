@@ -166,7 +166,10 @@ pub(crate) fn get_conversation_response(
     }
     crate::conversation::project(account, &response.conversation).map(Some)
 }
-pub(crate) fn open_conversation(addresses: &[String]) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
+pub(crate) fn open_conversation(
+    addresses: &[String],
+    rcs_group: bool,
+) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
     if addresses.is_empty() || addresses.len() > handover_core::messaging::MAX_PARTICIPANTS {
         return Err(invalid());
     }
@@ -186,8 +189,8 @@ pub(crate) fn open_conversation(addresses: &[String]) -> Result<Zeroizing<Vec<u8
     }
     Ok(Zeroizing::new(
         CreateConversationRequest {
+            rcs_group: rcs_group && destinations.len() > 1,
             destinations,
-            rcs_group: false,
         }
         .encode_to_vec(),
     ))
@@ -460,13 +463,28 @@ mod tests {
         assert_eq!(get_req.conversation_ref.as_ref().unwrap().id, "thread-1");
         assert!(get_conversation_response("acct", &[]).unwrap().is_none());
 
-        let open = open_conversation(&["+15555550100".into()]).unwrap();
+        let open = open_conversation(&["+15555550100".into()], true).unwrap();
         let open_req = CreateConversationRequest::decode(open.as_slice()).unwrap();
         assert_eq!(open_req.destinations.len(), 1);
         assert_eq!(open_req.destinations[0].kind, 1);
         assert_eq!(open_req.destinations[0].address, "+15555550100");
-        assert!(open_conversation(&[]).is_err());
-        assert!(open_conversation(&["\n".into()]).is_err());
+        assert!(!open_req.rcs_group);
+        let group_rcs =
+            open_conversation(&["+15555550100".into(), "+15555550101".into()], true).unwrap();
+        assert!(
+            CreateConversationRequest::decode(group_rcs.as_slice())
+                .unwrap()
+                .rcs_group
+        );
+        let group_mms =
+            open_conversation(&["+15555550100".into(), "+15555550101".into()], false).unwrap();
+        assert!(
+            !CreateConversationRequest::decode(group_mms.as_slice())
+                .unwrap()
+                .rcs_group
+        );
+        assert!(open_conversation(&[], false).is_err());
+        assert!(open_conversation(&["\n".into()], false).is_err());
         assert!(
             open_conversation_response("acct", &[24, 2])
                 .unwrap()
