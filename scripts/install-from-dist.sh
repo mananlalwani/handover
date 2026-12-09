@@ -66,27 +66,6 @@ install -Dm644 "$ROOT/share/fish/vendor_completions.d/handoverctl.fish" \
 	"$USER_DATA_HOME/systemd/user/handoverd.service" "$PREFIX/bin/handoverd"
 "$ROOT/install-service-unit.sh" "$ROOT/share/systemd/user/handover-desktop.service" \
 	"$USER_DATA_HOME/systemd/user/handover-desktop.service" "$PREFIX/bin/handover-desktop"
-install -d "$USER_DATA_HOME/handover/quickshell/pages" "$USER_DATA_HOME/handover/quickshell/components"
-install -Dm644 "$ROOT/share/handover/quickshell/HandoverService.qml" \
-	"$USER_DATA_HOME/handover/quickshell/HandoverService.qml"
-install -Dm644 "$ROOT/share/handover/quickshell/IpcRequest.qml" \
-	"$USER_DATA_HOME/handover/quickshell/IpcRequest.qml"
-install -Dm644 "$ROOT/share/handover/quickshell/MessageList.qml" \
-	"$USER_DATA_HOME/handover/quickshell/MessageList.qml"
-install -Dm644 "$ROOT/share/handover/quickshell/MessagesApp.py" \
-	"$USER_DATA_HOME/handover/quickshell/MessagesApp.py"
-install -Dm644 "$ROOT/share/handover/quickshell/"*.js \
-	"$USER_DATA_HOME/handover/quickshell/"
-install -Dm644 "$ROOT/share/handover/quickshell/example.qml" \
-	"$USER_DATA_HOME/handover/quickshell/example.qml"
-install -Dm644 "$ROOT/share/handover/quickshell/send.qml" \
-	"$USER_DATA_HOME/handover/quickshell/send.qml"
-install -Dm644 "$ROOT/share/handover/quickshell/README.md" \
-	"$USER_DATA_HOME/handover/quickshell/README.md"
-install -Dm644 "$ROOT/share/handover/quickshell/pages/"*.qml \
-	"$USER_DATA_HOME/handover/quickshell/pages/"
-install -Dm644 "$ROOT/share/handover/quickshell/components/"*.qml \
-	"$USER_DATA_HOME/handover/quickshell/components/"
 install -Dm644 "$ROOT/share/licenses/handover/LICENSE" \
 	"$PREFIX/share/licenses/handover/LICENSE"
 install -Dm644 "$ROOT/share/licenses/handover/ukey2/LICENSE" \

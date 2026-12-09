@@ -4,7 +4,6 @@ USER_DATA_HOME := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 USER_UNIT_DIR := $(DESTDIR)$(USER_DATA_HOME)/systemd/user
 UNIT_SRC := packaging/systemd/handoverd.local.service
 DESKTOP_UNIT_SRC ?= packaging/systemd/handover-desktop.local.service
-QUICKSHELL_INSTALL_DIR := $(DESTDIR)$(USER_DATA_HOME)/handover/quickshell
 GOOGLE_MESSAGES_TOOLS_DIR := $(DESTDIR)$(USER_DATA_HOME)/handover/google-messages/tools
 GOOGLE_MESSAGES_SETUP ?= 0
 MAN_DIR := $(DESTDIR)$(PREFIX)/share/man/man1
@@ -49,17 +48,6 @@ install-files:
 	install -Dm644 completions/handoverctl.fish $(FISH_COMPLETION_DIR)/handoverctl.fish
 	./scripts/install-service-unit.sh "$(UNIT_SRC)" "$(USER_UNIT_DIR)/handoverd.service" "$(PREFIX)/bin/handoverd"
 	./scripts/install-service-unit.sh "$(DESKTOP_UNIT_SRC)" "$(USER_UNIT_DIR)/handover-desktop.service" "$(PREFIX)/bin/handover-desktop"
-	install -Dm644 quickshell/HandoverService.qml $(QUICKSHELL_INSTALL_DIR)/HandoverService.qml
-	install -Dm644 quickshell/IpcRequest.qml $(QUICKSHELL_INSTALL_DIR)/IpcRequest.qml
-	install -Dm644 quickshell/MessageList.qml $(QUICKSHELL_INSTALL_DIR)/MessageList.qml
-	install -Dm644 quickshell/MessagesApp.py $(QUICKSHELL_INSTALL_DIR)/MessagesApp.py
-	install -Dm644 quickshell/*.js $(QUICKSHELL_INSTALL_DIR)/
-	install -Dm644 quickshell/example.qml $(QUICKSHELL_INSTALL_DIR)/example.qml
-	install -Dm644 quickshell/send.qml $(QUICKSHELL_INSTALL_DIR)/send.qml
-	install -Dm644 quickshell/README.md $(QUICKSHELL_INSTALL_DIR)/README.md
-	install -d $(QUICKSHELL_INSTALL_DIR)/pages $(QUICKSHELL_INSTALL_DIR)/components
-	install -Dm644 quickshell/pages/*.qml $(QUICKSHELL_INSTALL_DIR)/pages/
-	install -Dm644 quickshell/components/*.qml $(QUICKSHELL_INSTALL_DIR)/components/
 	install -Dm644 LICENSE $(LICENSE_DIR)/LICENSE
 	install -Dm644 third_party/ukey2/LICENSE $(LICENSE_DIR)/ukey2/LICENSE
 	install -Dm644 third_party/ukey2/README.md $(LICENSE_DIR)/ukey2/README.md
@@ -105,19 +93,6 @@ uninstall-user:
 	rm -f $(BASH_COMPLETION_DIR)/handoverctl
 	rm -f $(ZSH_COMPLETION_DIR)/_handoverctl
 	rm -f $(FISH_COMPLETION_DIR)/handoverctl.fish
-	rm -f $(QUICKSHELL_INSTALL_DIR)/HandoverService.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/IpcRequest.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/MessageList.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/MessagesApp.py
-	rm -f $(QUICKSHELL_INSTALL_DIR)/*.js
-	rm -f $(QUICKSHELL_INSTALL_DIR)/example.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/send.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/README.md
-	rm -f $(QUICKSHELL_INSTALL_DIR)/pages/*.qml
-	rm -f $(QUICKSHELL_INSTALL_DIR)/components/*.qml
 	-rmdir $(GOOGLE_MESSAGES_TOOLS_DIR)
 	-rmdir $(DESTDIR)$(USER_DATA_HOME)/handover/google-messages
-	-rmdir $(QUICKSHELL_INSTALL_DIR)/pages
-	-rmdir $(QUICKSHELL_INSTALL_DIR)/components
-	-rmdir $(QUICKSHELL_INSTALL_DIR)
 	-systemctl --user daemon-reload

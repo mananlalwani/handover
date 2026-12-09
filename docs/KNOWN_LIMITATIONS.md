@@ -37,9 +37,6 @@ Handover is pre-1.0. Public interfaces may change.
   selections and captions persist through the daemon unless storage is disabled.
   Inline audio/video playback depends on installed GTK media codecs.
   The media browser lists saved history and cannot download missing media.
-  The app does not yet expose every messaging operation in the Quickshell reference
-  client.
-- The Quickshell example is a reference client, not a stable desktop application.
 - Unix-socket IPC uses protocol 1 and is experimental for outside clients.
 - IPC snapshots are bounded to 16 MiB and 256 chunks. Ordinary batches target
   1 MiB; individual normalized records can use a 2 MiB line. Larger records or

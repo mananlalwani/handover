@@ -12,7 +12,7 @@ helper for development and tests.
 ## Layout
 
 ```text
-handoverctl / Quickshell
+handoverctl / handover-messages / handover-control
         |  Unix socket, protocol 1, messages.*
 handoverd (MIT)
   owns normalized messaging state

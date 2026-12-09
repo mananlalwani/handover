@@ -35,8 +35,6 @@ mkdir -p \
 	"$STAGE_DIR/share/applications" \
 	"$STAGE_DIR/share/licenses/handover/ukey2" \
 	"$STAGE_DIR/share/systemd/user" \
-	"$STAGE_DIR/share/handover/quickshell/pages" \
-	"$STAGE_DIR/share/handover/quickshell/components" \
 	"$STAGE_DIR/share/handover/google-messages/tools"
 
 install -Dm755 target/release/handoverd "$STAGE_DIR/bin/handoverd"
@@ -78,24 +76,6 @@ install -Dm644 packaging/handover-send.desktop \
 	"$STAGE_DIR/share/applications/handover-send.desktop"
 install -Dm644 packaging/handover-messages.desktop \
 	"$STAGE_DIR/share/applications/handover-messages.desktop"
-install -Dm644 quickshell/HandoverService.qml \
-	"$STAGE_DIR/share/handover/quickshell/HandoverService.qml"
-install -Dm644 quickshell/IpcRequest.qml \
-	"$STAGE_DIR/share/handover/quickshell/IpcRequest.qml"
-install -Dm644 quickshell/MessageList.qml \
-	"$STAGE_DIR/share/handover/quickshell/MessageList.qml"
-install -Dm644 quickshell/MessagesApp.py "$STAGE_DIR/share/handover/quickshell/MessagesApp.py"
-install -Dm644 quickshell/*.js "$STAGE_DIR/share/handover/quickshell/"
-install -Dm644 quickshell/example.qml \
-	"$STAGE_DIR/share/handover/quickshell/example.qml"
-install -Dm644 quickshell/send.qml \
-	"$STAGE_DIR/share/handover/quickshell/send.qml"
-install -Dm644 quickshell/README.md \
-	"$STAGE_DIR/share/handover/quickshell/README.md"
-install -Dm644 quickshell/pages/*.qml \
-	"$STAGE_DIR/share/handover/quickshell/pages/"
-install -Dm644 quickshell/components/*.qml \
-	"$STAGE_DIR/share/handover/quickshell/components/"
 install -Dm755 scripts/install-from-dist.sh "$STAGE_DIR/install.sh"
 install -Dm755 scripts/install-service-unit.sh "$STAGE_DIR/install-service-unit.sh"
 install -Dm644 LICENSE "$STAGE_DIR/share/licenses/handover/LICENSE"

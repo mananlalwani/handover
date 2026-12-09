@@ -110,14 +110,14 @@ def account_test(archive, previous, case):
         if case == "reinstall":
             assert original_identity is not None, "current daemon did not persist its identity"
         # An obsolete client asset must be replaced by the upgrade.
-        view = account_directory / ".local/share/handover/quickshell/HandoverService.qml"
-        view.write_text("obsolete installed view\n")
+        desktop = account_directory / ".local/share/applications/handover.desktop"
+        desktop.write_text("obsolete installed entry\n")
         second = install(current, prefix)
         assert first != second, "upgrade did not start a new service invocation"
         assert sentinel.read_text() == "synthetic package upgrade state\n"
         if original_identity is not None:
             assert digest(identity) == original_identity, "upgrade replaced the native identity"
-        assert digest(view) == digest(current / "share/handover/quickshell/HandoverService.qml")
+        assert digest(desktop) == digest(current / "share/applications/handover.desktop")
         print(f"PASS: {case} started a new service invocation, replaced assets, preserved synthetic state"
               + (" and native identity" if original_identity else ""), flush=True)
 

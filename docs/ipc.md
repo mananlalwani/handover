@@ -25,19 +25,17 @@ older client understands every current response.
   migration rather than a new interpretation of existing data.
 - A new method can be optional when clients request it explicitly and handle
   rejection by an older daemon. New response types or enum values are not generally
-  compatible with old clients. Rust readers reject unknown variants; Quickshell
-  warns and ignores unknown top-level message types outside an assembly. Do not
-  depend on that difference to negotiate a capability or infer a known state.
+  compatible with old clients. Rust readers reject unknown variants.
 - Every envelope must use a supported `protocol`. `hello` reports
   `supported_protocols`; the Rust `Client::hello` returns that list for its caller
   to check, as the CLI does. It does not automatically select or downgrade a
   version. Never retry a mutation with a different protocol after an uncertain
   response.
-- Check compatibility changes across the daemon, Rust client, CLI, desktop
-  bridge, and Quickshell. An Android transport change also needs its own wire
+- Check compatibility changes across the daemon, Rust client, CLI, and desktop
+  apps. An Android transport change also needs its own wire
   validation; desktop IPC versioning does not version the phone protocol.
 
-Compatibility checks run with the workspace and Quickshell test suites.
+Compatibility checks run with the workspace test suite.
 
 ## Framing and limits
 
@@ -58,8 +56,7 @@ content and 256 chunks. Count envelopes as well as records. Reject an excessive
 or interrupted assembly and reconnect. Never publish part of a snapshot or
 silently discard a record to make a response fit. Rust clients return
 `IpcError::SnapshotTooLarge` on aggregate overflow and `IpcError::LineTooLong` on
-line overflow. Quickshell guards completed lines and retained snapshot state;
-its `SplitParser` owns buffering before the newline arrives.
+line overflow.
 
 The daemon admits at most 64 IPC connections. Pre-subscription reads and writes
 have 15-second deadlines. A slow connection can be closed without stopping other
@@ -88,9 +85,9 @@ command in flight on a command connection. Requests have no general request ID;
 subscription events can otherwise arrive between a command and its reply.
 The Rust `Client` convenience methods expect their corresponding response.
 
-The reference Quickshell client uses an unsubscribed connection for each ordinary
+The desktop apps use an unsubscribed connection for each ordinary
 request, with a limit of 16 concurrent requests and no queued mutations. Request
-errors and partial lists stay on their owning connection. It does not retry a
+errors and partial lists stay on their owning connection. They do not retry a
 mutation when its response is lost. This is a client implementation choice;
 protocol 1 does not add request IDs or require a new socket for every command.
 

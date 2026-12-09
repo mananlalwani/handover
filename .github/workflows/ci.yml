@@ -215,24 +215,9 @@ jobs:
           force-avd-creation: false
           script: bash scripts/test-android-framework.sh ${{ matrix.storage_permission }}
 
-  quickshell:
+  launcher:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
-      - run: nix profile install nixpkgs#quickshell nixpkgs#qt6Packages.qtdeclarative
-      - name: Lint Quickshell files
-        run: |
-          command -v quickshell
-          command -v qmllint
-          quickshell_qml="$(nix eval --raw nixpkgs#quickshell)/lib/qt-6/qml"
-          qt_qml="$(nix eval --raw nixpkgs#qt6Packages.qtdeclarative)/lib/qt-6/qml"
-          test -f "$quickshell_qml/Quickshell/qmldir"
-          qmllint -I "$quickshell_qml" -I "$qt_qml" \
-            quickshell/IpcRequest.qml quickshell/HandoverService.qml quickshell/example.qml quickshell/send.qml quickshell/pages/*.qml quickshell/components/*.qml
       - name: Check desktop launcher
         run: sh scripts/test-handover-gui.sh
-      - name: Test desktop sharing without a phone
-        run: |
-          node --test quickshell/tests/*.test.mjs
-          python3 scripts/test-handover-send.py

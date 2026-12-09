@@ -43,8 +43,7 @@ the phone is connected or that a new send was delivered.
 
 ## Archive size and full storage
 
-The reference Quickshell Messages page has a **Private archive size** dialog.
-Changing the limit preserves history. A limit below the database's current size
+Changing the private archive size limit preserves history. A limit below the database's current size
 is rejected; lowering it does not delete older messages.
 
 IPC clients can query or change the limit through protocol 1:

@@ -287,12 +287,9 @@ write lock, and IPC snapshots take a short read lock and clone the state.
 No lock guard crosses an async wait.
 
 `handoverctl devices` makes a one-shot request. `handoverctl monitor` reconnects
-every two seconds after daemon loss. The Quickshell singleton follows the same
-fixed retry interval, requests a new snapshot after each connection, and owns
+every two seconds after daemon loss. The GTK4 desktop apps follow the same
+fixed retry interval, request a new snapshot after each connection, and own
 only disposable view state.
 
-Future UI clients must be safe to close, restart, or replace without affecting
+UI clients must be safe to close, restart, or replace without affecting
 daemon state.
-
-Quickshell is the first reference frontend. It demonstrates the public IPC and
-domain model, but neither the daemon nor the libraries depend on Quickshell.

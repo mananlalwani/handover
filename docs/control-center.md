@@ -1,8 +1,7 @@
 # Native control center
 
 Launch **Handover**, `handover-control`, or `handover-gui`. Use
-`handover-gui --qml` for the Quickshell client and `handover-gui --send` for
-the send picker. Install matching binaries through `make install-user` or the
+`handover-gui --send` for sharing a file or URL. Install matching binaries through `make install-user` or the
 release installer. GTK 4.10 and libadwaita 1.4 or newer are required.
 
 Controls follow daemon reports. Command acceptance does not confirm a phone
