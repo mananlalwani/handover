@@ -163,11 +163,20 @@ pub(crate) fn reply(bytes: &[u8]) -> Result<Reply, ProbeError> {
         Response::decode(bytes).map_err(|_| error(SessionError::SendReplyEncoding))?;
     match response.result {
         Some(1) => {
-            if response.message.is_empty() {
+            let message_id = if !response.message.is_empty() {
+                std::mem::take(&mut response.message)
+            } else {
+                response
+                    .message_ref
+                    .take()
+                    .map(|mut reference| std::mem::take(&mut reference.id))
+                    .unwrap_or_default()
+            };
+            if message_id.is_empty() {
                 return Ok(Reply::Accepted(None));
             }
-            identifier(&response.message).map_err(|_| error(SessionError::SendReplyIdentity))?;
-            Ok(Reply::Accepted(Some(std::mem::take(&mut response.message))))
+            identifier(&message_id).map_err(|_| error(SessionError::SendReplyIdentity))?;
+            Ok(Reply::Accepted(Some(message_id)))
         }
         Some(2..=4) => Ok(Reply::Rejected),
         None => Err(error(SessionError::MissingSendResult)),
@@ -270,6 +279,8 @@ struct Response {
     message: String,
     #[prost(int32, optional, tag = "3")]
     result: Option<i32>,
+    #[prost(message, optional, tag = "4")]
+    message_ref: Option<crate::conversation::WireConversationIdRef>,
 }
 #[derive(Message)]
 struct Capability {
@@ -317,6 +328,16 @@ mod tests {
             assert!(operation_id(invalid).is_none());
         }
         assert_ne!(temporary("other-request"), temporary("other-request"));
+    }
+    #[test]
+    fn send_reply_falls_back_to_field_4_message_id_ref() {
+        let bytes = Response {
+            message: String::new(),
+            result: Some(1),
+            message_ref: Some(crate::conversation::WireConversationIdRef { id: "msg-4".into() }),
+        }
+        .encode_to_vec();
+        assert!(matches!(reply(&bytes), Ok(Reply::Accepted(Some(id))) if id == "msg-4"));
     }
     #[test]
     fn invalid_replies_report_fixed_categories_without_payloads() {

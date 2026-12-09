@@ -118,7 +118,8 @@ is empty:
 - Conversations (`_.lu`): flat `field 1` falls back to `field 31.1`.
 - Messages (`_.Gu`): flat conversation ID `field 7` falls back to `field 23.1`,
   and flat message ID `field 1` falls back to `field 24.1`.
+- Send replies (`_.Ru`): flat message ID `field 2` falls back to `field 4.1`.
 
 Handover accepts both the legacy flat fields and the nested `31.1` / `23.1` /
-`24.1` fields when projecting conversations, history pages, and live message
-updates.
+`24.1` / `4.1` fields when projecting conversations, history pages, live
+message updates, and send acknowledgements.
