@@ -83,7 +83,7 @@ pub(crate) fn original_message(
         return Ok(None);
     }
     let wire = WireMessage::decode(response.message.as_slice()).map_err(|_| invalid())?;
-    if wire.id != id || wire.conversation_id() != conversation.id.local_id {
+    if wire.message_id() != id || wire.conversation_id() != conversation.id.local_id {
         return Err(invalid());
     }
     let mut messages = decode_records(conversation, vec![response.message.clone()])?;
@@ -106,7 +106,7 @@ pub(crate) fn original_download(
     }
     let response = OriginalResponse::decode(bytes).map_err(|_| invalid())?;
     let wire = WireMessage::decode(response.message.as_slice()).map_err(|_| invalid())?;
-    if wire.id != message {
+    if wire.message_id() != message {
         return Err(invalid());
     }
     let validated = decode_records(conversation, vec![response.message.clone()])?;
@@ -185,9 +185,12 @@ pub(crate) fn decode(conversation: &Conversation, bytes: &[u8]) -> Result<Histor
                 if media.blob.is_empty() {
                     continue;
                 }
-                if let Some(download) =
-                    crate::media::Download::from_part(&wire.id, &part.id, &media.blob, &media.key)
-                {
+                if let Some(download) = crate::media::Download::from_part(
+                    wire.message_id(),
+                    &part.id,
+                    &media.blob,
+                    &media.key,
+                ) {
                     downloads.push(download);
                 }
             }
@@ -337,7 +340,7 @@ pub(crate) fn decode_records(
         let text = (!texts.is_empty()).then(|| texts.join("\n"));
         texts.iter_mut().for_each(Zeroize::zeroize);
         let record = CoreMessage {
-            id: MessageId::new(conversation.id.clone(), std::mem::take(&mut wire.id)),
+            id: MessageId::new(conversation.id.clone(), wire.message_id().to_owned()),
             sender,
             transport: match wire.kind {
                 1 => Some(TransportKind::Sms),
@@ -500,8 +503,20 @@ struct WireMessage {
     reply: Option<ReplyReference>,
     #[prost(message, optional, tag = "23")]
     conversation_ref: Option<crate::conversation::WireConversationIdRef>,
+    #[prost(message, optional, tag = "24")]
+    id_ref: Option<crate::conversation::WireConversationIdRef>,
 }
 impl WireMessage {
+    fn message_id(&self) -> &str {
+        if !self.id.is_empty() {
+            &self.id
+        } else {
+            self.id_ref
+                .as_ref()
+                .map(|reference| reference.id.as_str())
+                .unwrap_or("")
+        }
+    }
     fn conversation_id(&self) -> &str {
         if !self.conversation.is_empty() {
             &self.conversation
@@ -712,17 +727,23 @@ mod tests {
             reply: None,
             reactions: Vec::new(),
             conversation_ref: None,
+            id_ref: None,
         }
     }
     #[test]
     fn accepts_field_23_conversation_id_ref_when_field_7_is_empty() {
         let mut msg = record();
+        msg.id.clear();
+        msg.id_ref = Some(crate::conversation::WireConversationIdRef {
+            id: "msg-24".into(),
+        });
         msg.conversation.clear();
         msg.conversation_ref = Some(crate::conversation::WireConversationIdRef {
             id: "thread".into(),
         });
         let decoded = decode(&conversation(), &page(msg)).unwrap();
         assert_eq!(decoded.messages.len(), 1);
+        assert_eq!(decoded.messages[0].id.local_id, "msg-24");
         assert_eq!(decoded.messages[0].id.conversation_id.local_id, "thread");
     }
     fn page(record: WireMessage) -> Vec<u8> {
