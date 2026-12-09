@@ -137,6 +137,7 @@ pub struct Window {
     close_prompt: Cell<bool>,
     rendering: Cell<bool>,
     scheduled: Cell<bool>,
+    messages_window: RefCell<Option<Rc<crate::messages::ui::Window>>>,
 }
 impl Window {
     pub fn new(application: &adw::Application) -> Rc<Self> {
@@ -187,12 +188,13 @@ impl Window {
             .build();
         device_picker.add_css_class("device-selector");
         let phone_pane = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let messages = gtk::Button::with_label("Messages ↗");
+        let messages = gtk::Button::new();
         messages.add_css_class("nav-button");
         messages.set_tooltip_text(Some("Open Messages"));
-        if let Some(label) = messages.child().and_downcast::<gtk::Label>() {
-            label.set_xalign(0.0);
-        }
+        let messages_label = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        messages_label.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
+        messages_label.append(&text("Messages", "nav-label"));
+        messages.set_child(Some(&messages_label));
         let rail = gtk::Box::new(gtk::Orientation::Vertical, 4);
         rail.set_width_request(204);
         rail.add_css_class("navigation-rail");
@@ -359,6 +361,7 @@ impl Window {
             close_prompt: Cell::new(false),
             rendering: Cell::new(false),
             scheduled: Cell::new(false),
+            messages_window: RefCell::new(None),
         });
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
@@ -533,24 +536,29 @@ impl Window {
         self.refresh_page();
         self.render();
     }
-    fn launch_messages(&self) {
-        let program = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.join("handover-messages")))
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| "handover-messages".into());
-        match std::process::Command::new(program).spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-            Err(_) => {
-                self.model.borrow_mut().notice =
-                    "Messages is not installed or could not start.".into();
-                self.status.set_label(&self.model.borrow().notice);
-            }
+    fn launch_messages(self: &Rc<Self>) {
+        if let Some(existing) = self.messages_window.borrow().as_ref() {
+            existing.window.present();
+            return;
         }
+        let Some(app) = self
+            .window
+            .application()
+            .and_then(|app| app.downcast::<adw::Application>().ok())
+        else {
+            self.model.borrow_mut().notice = "Messages could not open.".into();
+            self.status.set_label(&self.model.borrow().notice);
+            return;
+        };
+        let messages = crate::messages::ui::Window::new(&app);
+        let weak = Rc::downgrade(self);
+        messages.window.connect_destroy(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.messages_window.borrow_mut().take();
+            }
+        });
+        messages.window.present();
+        *self.messages_window.borrow_mut() = Some(messages);
     }
     fn request(self: &Rc<Self>, request: Request) {
         let read = request.read_key().is_some();
