@@ -543,6 +543,13 @@ impl Window {
                         .any(|request| matches!(request, Request::Sync(_))),
             );
         }
+        self.new_conversation.set_sensitive(
+            model.connected
+                && model
+                    .accounts
+                    .iter()
+                    .any(|account| account.connected && account.authenticated),
+        );
         self.banner.set_revealed(!model.connected);
         self.stack
             .set_visible_child_name(if model.selected.is_some() {
@@ -661,8 +668,30 @@ impl Window {
         if let Some(parent) = self.organization_box.parent().and_downcast::<gtk::Box>() {
             parent.remove(&self.organization_box);
         }
+        if let Some(parent) = self
+            .delete_conversation_button
+            .parent()
+            .and_downcast::<gtk::Box>()
+        {
+            parent.remove(&self.delete_conversation_button);
+        }
         detail.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         detail.append(&self.organization_box);
+        let can_delete_conversation = model.can(MessagingCapability::ConversationDelete);
+        self.delete_conversation_button
+            .set_visible(can_delete_conversation);
+        self.delete_conversation_button.set_sensitive(
+            can_delete_conversation
+                && !self
+                    .pending
+                    .borrow()
+                    .values()
+                    .any(|request| matches!(request, Request::DeleteConversation(target) if Some(target) == model.selected.as_ref())),
+        );
+        if can_delete_conversation {
+            detail.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            detail.append(&self.delete_conversation_button);
+        }
         self.details.set_child(Some(&detail));
         self.render_organization();
         let pending = self.pending.borrow().values().any(|request| match request {

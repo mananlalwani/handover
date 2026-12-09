@@ -827,6 +827,22 @@ where
         Method::MessagesDelete { message_id } => {
             return handle_delete_message(message_id, writer, state, messaging).await;
         }
+        Method::MessagesArchiveConversation {
+            conversation_id,
+            archived,
+        } => {
+            return handle_archive_conversation(
+                conversation_id,
+                archived,
+                writer,
+                state,
+                messaging,
+            )
+            .await;
+        }
+        Method::MessagesDeleteConversation { conversation_id } => {
+            return handle_delete_conversation(conversation_id, writer, state, messaging).await;
+        }
         Method::MessagesOpen {
             account_id,
             addresses,

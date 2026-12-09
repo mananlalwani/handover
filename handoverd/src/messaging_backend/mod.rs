@@ -75,6 +75,8 @@ fn redact_command(command: &HelperCommand) -> &'static str {
         HelperCommand::MarkRead { .. } => "mark_read",
         HelperCommand::Typing { .. } => "typing",
         HelperCommand::DeleteMessage { .. } => "delete_message",
+        HelperCommand::ArchiveConversation { .. } => "archive_conversation",
+        HelperCommand::DeleteConversation { .. } => "delete_conversation",
         HelperCommand::OpenConversation { .. } => "open_conversation",
         HelperCommand::Shutdown => "shutdown",
     }

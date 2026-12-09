@@ -126,3 +126,14 @@ is empty:
 Handover accepts both the legacy flat fields and the nested `31.1` / `23.1` /
 `24.1` / `4.1` fields when projecting conversations, history pages, live
 message updates, and send acknowledgements.
+
+## Additional phone actions
+
+The same public `mw_conversation` capture (`messagesweb.mw.en_US.UzOSF1rnKaM.O`)
+documents these encrypted Gaia session actions:
+
+- Action `9` (`CreateConversation`): request `{ tag 2: repeated Destination { tag 1: 1, tag 2: address }, tag 4: rcs_group }`; response `{ tag 2: conversation_bytes, tag 3: result_code (1 = success) }`.
+- Action `12` (`Typing`): request `{ tag 2: { tag 1: conversation_id, tag 3: active, tag 4: { tag 1: conversation_id } } }`; empty completion allowed.
+- Action `15` (`UpdateConversation`): request `{ tag 2: action_code, tag 3: conversation_id, tag 6: { tag 1: conversation_id } }`; response `{ tag 1: bool success }`. Only directly confirmed sub-action codes are accepted (`1` = delete conversation, `3` = unarchive, `4` = archive); any other code is rejected fail-closed.
+- Action `23` (`DeleteMessage`): request `{ tag 2: message_id }`; response `{ tag 2: bool success }`.
+- Action `43` (`GetConversation`): request `{ tag 1: conversation_id, tag 2: { tag 1: conversation_id } }`; response `{ tag 1: conversation_bytes }`. Used after Action `10` (`MarkRead`) to refresh a single conversation without re-listing the full inbox.

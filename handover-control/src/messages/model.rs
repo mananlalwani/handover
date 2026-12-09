@@ -561,7 +561,12 @@ impl Model {
                 self.new_messages
                     .retain(|id| id.conversation_id != conversation_id);
                 self.previews.remove(&conversation_id);
-                self.conversations.retain(|c| c.id != conversation_id)
+                self.conversations.retain(|c| c.id != conversation_id);
+                if self.selected.as_ref() == Some(&conversation_id) {
+                    self.selected = None;
+                    self.anchor = None;
+                    self.messages.clear();
+                }
             }
             ServerPayload::MessageAdded { message } => {
                 self.note_arrival(&message);

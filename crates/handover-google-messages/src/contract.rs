@@ -138,6 +138,17 @@ pub enum HelperCommand {
         conversation: String,
         message: String,
     },
+    ArchiveConversation {
+        request_id: String,
+        account: String,
+        conversation: String,
+        archived: bool,
+    },
+    DeleteConversation {
+        request_id: String,
+        account: String,
+        conversation: String,
+    },
     OpenConversation {
         request_id: String,
         account: String,

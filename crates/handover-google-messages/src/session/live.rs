@@ -26,6 +26,15 @@ pub enum LiveCommand {
         message: String,
         result: oneshot::Sender<bool>,
     },
+    ArchiveConversation {
+        conversation: String,
+        archived: bool,
+        result: oneshot::Sender<bool>,
+    },
+    DeleteConversation {
+        conversation: String,
+        result: oneshot::Sender<bool>,
+    },
     Typing {
         conversation: String,
     },
@@ -86,6 +95,7 @@ pub enum LiveEvent {
     Online,
     Conversations(Vec<Conversation>),
     ConversationUpdates(Vec<Conversation>),
+    ConversationRemoved(String),
     History {
         conversation: String,
         fetch_id: Option<u64>,
@@ -147,6 +157,7 @@ impl LiveState {
                 Capability::ReadReceipts,
                 Capability::TypingSend,
                 Capability::MessageDeleteOwn,
+                Capability::ConversationDelete,
             ] {
                 record.capabilities.remove(&capability);
             }
@@ -156,6 +167,7 @@ impl LiveState {
                     Capability::Media,
                     Capability::ReadReceipts,
                     Capability::MessageDeleteOwn,
+                    Capability::ConversationDelete,
                 ]);
                 if record.transport == TransportKind::Rcs {
                     record.capabilities.extend([
@@ -578,8 +590,11 @@ impl RecoveredSession {
                     &command,
                     LiveCommand::React { .. }
                         | LiveCommand::DeleteMessage { .. }
+                        | LiveCommand::ArchiveConversation { .. }
+                        | LiveCommand::DeleteConversation { .. }
                         | LiveCommand::Unpair { .. }
                 ) {
+                    let mut removed_conversation = None;
                     let (action, payload, result) = match command {
                         LiveCommand::React {
                             conversation,
@@ -624,6 +639,55 @@ impl RecoveredSession {
                             }
                             (23, crate::mutation::delete_message(&message)?, result)
                         }
+                        LiveCommand::ArchiveConversation {
+                            conversation,
+                            archived,
+                            result,
+                        } => {
+                            if result.is_closed()
+                                || !state.online
+                                || !state.can_send
+                                || !state
+                                    .known
+                                    .iter()
+                                    .any(|model| model.id.local_id == conversation)
+                            {
+                                let _ = result.send(false);
+                                continue;
+                            }
+                            let code = if archived {
+                                crate::mutation::UPDATE_CONVERSATION_ARCHIVE
+                            } else {
+                                crate::mutation::UPDATE_CONVERSATION_UNARCHIVE
+                            };
+                            (
+                                15,
+                                crate::mutation::update_conversation(&conversation, code)?,
+                                result,
+                            )
+                        }
+                        LiveCommand::DeleteConversation {
+                            conversation,
+                            result,
+                        } => {
+                            if result.is_closed()
+                                || !state.online
+                                || !state.can_send
+                                || !state
+                                    .known
+                                    .iter()
+                                    .any(|model| model.id.local_id == conversation)
+                            {
+                                let _ = result.send(false);
+                                continue;
+                            }
+                            let payload = crate::mutation::update_conversation(
+                                &conversation,
+                                crate::mutation::UPDATE_CONVERSATION_DELETE,
+                            )?;
+                            removed_conversation = Some(conversation);
+                            (15, payload, result)
+                        }
                         LiveCommand::Unpair { result } => {
                             if result.is_closed() || !state.online {
                                 let _ = result.send(false);
@@ -657,6 +721,13 @@ impl RecoveredSession {
                             push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
                         }
                     };
+                    if confirmed && let Some(conversation) = removed_conversation {
+                        state
+                            .known
+                            .retain(|model| model.id.local_id != conversation);
+                        self.rcs.conversations(&state.known);
+                        publish(&events, LiveEvent::ConversationRemoved(conversation)).await?;
+                    }
                     // A later ACK failure cannot erase an attested phone result.
                     let _ = result.send(confirmed);
                     self.acknowledge(&short, endpoint, inbox_id).await?;
@@ -1029,6 +1100,8 @@ impl RecoveredSession {
                 let (conversations, history, fetch_id) = match &command {
                     LiveCommand::React { .. }
                     | LiveCommand::DeleteMessage { .. }
+                    | LiveCommand::ArchiveConversation { .. }
+                    | LiveCommand::DeleteConversation { .. }
                     | LiveCommand::Typing { .. }
                     | LiveCommand::OpenConversation { .. }
                     | LiveCommand::MarkRead { .. }

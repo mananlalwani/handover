@@ -380,6 +380,13 @@ pub enum Method {
     MessagesTyping { conversation_id: ConversationId },
     #[serde(rename = "messages.delete")]
     MessagesDelete { message_id: MessageId },
+    #[serde(rename = "messages.archive_conversation")]
+    MessagesArchiveConversation {
+        conversation_id: ConversationId,
+        archived: bool,
+    },
+    #[serde(rename = "messages.delete_conversation")]
+    MessagesDeleteConversation { conversation_id: ConversationId },
     #[serde(rename = "messages.open")]
     MessagesOpen {
         account_id: MessagingAccountId,

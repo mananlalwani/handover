@@ -50,6 +50,7 @@ struct RowStamp {
     group: bool,
     replies: bool,
     reactions: bool,
+    delete_own: bool,
     quote: Option<String>,
     delivery: Option<&'static str>,
     failure: Option<SendFailure>,
@@ -92,6 +93,7 @@ pub struct Window {
     photos: RefCell<crate::messages::contact_photos::ContactPhotos>,
     organization_box: gtk::Box,
     organization_buttons: [gtk::CheckButton; 4],
+    delete_conversation_button: gtk::Button,
     organization_updating: Cell<bool>,
     settings_again: Cell<bool>,
     reminder_open: RefCell<Option<ConversationId>>,
@@ -110,6 +112,7 @@ pub struct Window {
     sequence: Cell<u64>,
     draft_mutations: RefCell<BTreeMap<ConversationId, u64>>,
     search: gtk::SearchEntry,
+    new_conversation: gtk::Button,
     find: Rc<crate::messages::conversation_find::Find>,
     accounts: gtk::DropDown,
     list: gtk::ListBox,
@@ -182,6 +185,7 @@ pub struct Window {
     restoring: Cell<bool>,
     scroll_timer: RefCell<Option<glib::SourceId>>,
     last_read: RefCell<Option<MessageId>>,
+    last_typing: RefCell<Option<(ConversationId, std::time::Instant)>>,
     render_revision: Cell<u64>,
     search_request: Cell<Option<u64>>,
     contacts_request: Cell<Option<u64>>,
@@ -196,6 +200,7 @@ struct SidebarWidgets {
     sidebar: gtk::Box,
     scroll: gtk::ScrolledWindow,
     search: gtk::SearchEntry,
+    new_conversation: gtk::Button,
     chat_filter: gtk::DropDown,
     list: gtk::ListBox,
     accounts: gtk::DropDown,
@@ -268,6 +273,10 @@ fn build_sidebar() -> SidebarWidgets {
     );
     menu.append(Some("Keyboard shortcuts"), Some("win.shortcuts"));
     menu.append(Some("About Handover Messages"), Some("win.about"));
+    let new_conversation = gtk::Button::from_icon_name("mail-message-new-symbolic");
+    new_conversation.set_tooltip_text(Some("New conversation"));
+    new_conversation.add_css_class("flat");
+    sidebar_header.append(&new_conversation);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .menu_model(&menu)
@@ -330,6 +339,7 @@ fn build_sidebar() -> SidebarWidgets {
         sidebar,
         scroll,
         search,
+        new_conversation,
         chat_filter,
         list,
         accounts,
@@ -712,6 +722,12 @@ impl Window {
             photos: RefCell::new(crate::messages::contact_photos::ContactPhotos::default()),
             organization_box,
             organization_buttons,
+            delete_conversation_button: {
+                let button = gtk::Button::with_label("Delete conversation…");
+                button.add_css_class("flat");
+                button.add_css_class("error");
+                button
+            },
             organization_updating: Cell::new(false),
             settings_again: Cell::new(false),
             reminder_open: RefCell::new(None),
@@ -730,6 +746,7 @@ impl Window {
             sequence: Cell::new(0),
             draft_mutations: RefCell::new(BTreeMap::new()),
             search: sidebar.search,
+            new_conversation: sidebar.new_conversation,
             find,
             accounts: sidebar.accounts,
             list: sidebar.list,
@@ -802,6 +819,7 @@ impl Window {
             restoring: Cell::new(false),
             scroll_timer: RefCell::new(None),
             last_read: RefCell::new(None),
+            last_typing: RefCell::new(None),
             render_revision: Cell::new(0),
             search_request: Cell::new(None),
             contacts_request: Cell::new(None),
@@ -853,6 +871,12 @@ impl Window {
                     this.media.refresh();
                 }
             });
+        let weak = Rc::downgrade(self);
+        self.new_conversation.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.open_new_conversation_dialog();
+            }
+        });
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |_| {
             if let Some(this) = weak.upgrade() {
@@ -1047,6 +1071,16 @@ impl Window {
         self.context_back.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.return_to_conversation();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.delete_conversation_button.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.details.popdown();
+                let id = this.model.borrow().selected.clone();
+                if let Some(id) = id {
+                    this.confirm_delete_conversation(id);
+                }
             }
         });
         let weak = Rc::downgrade(self);

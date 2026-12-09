@@ -885,6 +885,50 @@ impl LoopbackRelay {
         ]
     }
 
+    fn archive_conversation(
+        &mut self,
+        request_id: &str,
+        account: &str,
+        conversation: &str,
+    ) -> Vec<HelperEvent> {
+        let Some(stored) = self.account_mut(account) else {
+            return vec![Self::result(request_id, false, Some("unknown account"))];
+        };
+        if !stored.conversations.contains_key(conversation) {
+            return vec![Self::result(
+                request_id,
+                false,
+                Some("unknown conversation"),
+            )];
+        }
+        vec![Self::result(request_id, true, None)]
+    }
+
+    fn delete_conversation(
+        &mut self,
+        request_id: &str,
+        account: &str,
+        conversation: &str,
+    ) -> Vec<HelperEvent> {
+        let Some(stored) = self.account_mut(account) else {
+            return vec![Self::result(request_id, false, Some("unknown account"))];
+        };
+        if stored.conversations.remove(conversation).is_none() {
+            return vec![Self::result(
+                request_id,
+                false,
+                Some("unknown conversation"),
+            )];
+        }
+        vec![
+            Self::result(request_id, true, None),
+            HelperEvent::ConversationRemoved {
+                account: account.into(),
+                conversation: conversation.into(),
+            },
+        ]
+    }
+
     fn open_conversation(
         &mut self,
         request_id: &str,
@@ -1221,6 +1265,21 @@ impl LoopbackHelper {
             } => self
                 .relay
                 .delete_message(&request_id, &account, &conversation, &message),
+            HelperCommand::ArchiveConversation {
+                request_id,
+                account,
+                conversation,
+                ..
+            } => self
+                .relay
+                .archive_conversation(&request_id, &account, &conversation),
+            HelperCommand::DeleteConversation {
+                request_id,
+                account,
+                conversation,
+            } => self
+                .relay
+                .delete_conversation(&request_id, &account, &conversation),
             HelperCommand::OpenConversation {
                 request_id,
                 account,
