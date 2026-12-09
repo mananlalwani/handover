@@ -102,7 +102,10 @@ impl Root {
     }
     #[zbus(property)]
     fn identity(&self) -> String {
-        self.0.read().unwrap().identity()
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .identity()
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> &str {
@@ -131,7 +134,10 @@ impl Player {
             .try_acquire()
             .map_err(|_| fdo::Error::LimitsExceeded("Another media command is pending".into()))?;
         let command = {
-            let state = self.state.read().unwrap();
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !state.active {
                 return Err(fdo::Error::Disconnected(
                     "Media session is no longer available".into(),
@@ -209,17 +215,25 @@ impl Player {
     }
     #[zbus(property)]
     fn playback_status(&self) -> fdo::Result<String> {
-        Ok(self.state.read().unwrap().status()?.into())
+        Ok(self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .status()?
+            .into())
     }
     #[zbus(property)]
     fn metadata(&self) -> HashMap<String, Value<'static>> {
-        self.state.read().unwrap().metadata()
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .metadata()
     }
     #[zbus(property(emits_changed_signal = "false"))]
     fn position(&self) -> fdo::Result<i64> {
         self.state
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .session
             .position_ms
             .and_then(microseconds)
@@ -249,7 +263,7 @@ impl Player {
     fn volume(&self) -> fdo::Result<f64> {
         self.state
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .session
             .volume_percent
             .filter(|value| *value <= 100)
@@ -262,19 +276,31 @@ impl Player {
     }
     #[zbus(property)]
     fn can_go_next(&self) -> bool {
-        self.state.read().unwrap().supports(MediaControl::Next)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .supports(MediaControl::Next)
     }
     #[zbus(property)]
     fn can_go_previous(&self) -> bool {
-        self.state.read().unwrap().supports(MediaControl::Previous)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .supports(MediaControl::Previous)
     }
     #[zbus(property)]
     fn can_play(&self) -> bool {
-        self.state.read().unwrap().supports(MediaControl::Play)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .supports(MediaControl::Play)
     }
     #[zbus(property)]
     fn can_pause(&self) -> bool {
-        self.state.read().unwrap().supports(MediaControl::Pause)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .supports(MediaControl::Pause)
     }
     #[zbus(property)]
     fn can_seek(&self) -> bool {

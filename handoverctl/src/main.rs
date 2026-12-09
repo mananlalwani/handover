@@ -557,7 +557,7 @@ async fn clipboard_mirror(action: &str) -> Result<(), CliError> {
 }
 
 async fn clipboard_history(command: ClipboardHistoryCommand) -> Result<(), CliError> {
-    let mut client = Client::connect().await?;
+    let mut client = connected_client().await?;
     match command {
         ClipboardHistoryCommand::List => {
             let entries = client.clipboard_history().await?;

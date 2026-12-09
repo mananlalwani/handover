@@ -1262,6 +1262,19 @@ impl NativeBackend {
         if total.saturating_add(incoming) > MAX_RECEIVED_BYTES || count >= MAX_RECEIVED_FILES {
             return Err(NativeError::QuotaExceeded);
         }
+        if self.downloads_directory.is_some()
+            && let Some(available) = available_filesystem_bytes(directory)
+        {
+            const FREE_SPACE_RESERVE: u64 = 128 * 1024 * 1024;
+            let needed = inner
+                .quota_reserved
+                .0
+                .saturating_add(incoming)
+                .saturating_add(FREE_SPACE_RESERVE);
+            if available < needed {
+                return Err(NativeError::QuotaExceeded);
+            }
+        }
         for subdir in subdirs {
             // Succeeds only when every child is gone.
             let _ = fs::remove_dir(subdir);
@@ -1437,6 +1450,21 @@ impl NativeBackend {
         }
         Ok(())
     }
+}
+
+pub(crate) fn available_filesystem_bytes(path: &Path) -> Option<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: c_path is NUL-terminated and stat points to valid writable storage.
+    if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs succeeded and initialized stat.
+    let stat = unsafe { stat.assume_init() };
+    #[allow(clippy::unnecessary_cast)]
+    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
 }
 
 pub(crate) fn device(

@@ -246,14 +246,14 @@ impl Controller {
                     profile,
                 )
             };
-            match backend::start_route(
-                self.inventory.as_ref().unwrap(),
-                &selection,
-                &active,
-                &persist,
-            )
-            .await
-            {
+            let Some(inventory) = self.inventory.as_ref() else {
+                route.state = CallAudioRouteState::Failed {
+                    message: "Call audio inventory is unavailable".into(),
+                };
+                self.view.route = Some(route);
+                return;
+            };
+            match backend::start_route(inventory, &selection, &active, &persist).await {
                 Ok(owned) => self.owned = Some(owned),
                 Err(mut message) => {
                     // Setup may have changed the card profile before failing. Recover it

@@ -65,18 +65,50 @@ pub(crate) fn fit_history_page(
     mut messages: Vec<handover_core::Message>,
     mut cursor_next: Option<String>,
 ) -> (Vec<handover_core::Message>, Option<String>) {
-    while messages.len() > 1 {
-        let probe = serde_json::to_vec(&ServerMessage::new(ServerPayload::History {
+    if messages.len() <= 1 {
+        return (messages, cursor_next);
+    }
+    let item_lens: Vec<usize> = messages
+        .iter()
+        .map(|message| {
+            serde_json::to_vec(message)
+                .map(|v| v.len())
+                .unwrap_or(MAX_HISTORY_LINE_BYTES + 1)
+        })
+        .collect();
+    let envelope_len = |cursor: &Option<String>| {
+        serde_json::to_vec(&ServerMessage::new(ServerPayload::History {
             conversation_id: conversation_id.clone(),
-            messages: messages.clone(),
-            cursor_next: cursor_next.clone(),
+            messages: Vec::new(),
+            cursor_next: cursor.clone(),
         }))
-        .map(|line| line.len())
-        .unwrap_or(usize::MAX);
-        if probe <= MAX_HISTORY_LINE_BYTES {
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX)
+    };
+    let total_items: usize = item_lens.iter().sum::<usize>() + messages.len().saturating_sub(1);
+    if envelope_len(&cursor_next).saturating_add(total_items) <= MAX_HISTORY_LINE_BYTES {
+        return (messages, cursor_next);
+    }
+    // Keep the newest suffix that fits within MAX_HISTORY_LINE_BYTES.
+    let mut suffix_bytes = 0usize;
+    let mut keep_start = messages.len() - 1;
+    for index in (0..messages.len()).rev() {
+        let add = item_lens[index] + usize::from(index + 1 < messages.len());
+        let next_bytes = suffix_bytes.saturating_add(add);
+        let candidate_cursor = if index == 0 {
+            cursor_next.clone()
+        } else {
+            Some(messages[index].id.local_id.clone())
+        };
+        if envelope_len(&candidate_cursor).saturating_add(next_bytes) <= MAX_HISTORY_LINE_BYTES {
+            suffix_bytes = next_bytes;
+            keep_start = index;
+        } else {
             break;
         }
-        messages.remove(0);
+    }
+    if keep_start > 0 {
+        messages.drain(..keep_start);
         cursor_next = messages.first().map(|message| message.id.local_id.clone());
     }
     (messages, cursor_next)
@@ -771,10 +803,14 @@ where
             button,
             text,
         } => {
-            let peer_id = device_id
-                .as_str()
-                .strip_prefix("native:")
-                .unwrap_or_default();
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
             native_command_response(
                 native_backend().map(|native| {
                     native.remote_input(
@@ -835,10 +871,14 @@ where
             title,
             body,
         } => {
-            let peer_id = device_id
-                .as_str()
-                .strip_prefix("native:")
-                .unwrap_or_default();
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
             native_send_response(
                 native_backend().map(|native| native.send_notification(peer_id, app, title, body)),
                 "notification",
@@ -850,10 +890,14 @@ where
             html,
             uri,
         } => {
-            let peer_id = device_id
-                .as_str()
-                .strip_prefix("native:")
-                .unwrap_or_default();
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
             native_send_response(
                 native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)),
                 "clipboard",
@@ -930,68 +974,75 @@ where
                 },
             }
         }
-        Method::ClipboardSendCurrent { device_id } => match read_wayland_clipboard().await {
-            Ok(WaylandClipboard::Text { text, html, uri }) => {
-                let peer_id = device_id
-                    .as_str()
-                    .strip_prefix("native:")
-                    .unwrap_or_default();
-                match native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri))
-                {
-                    Some(Ok(())) => ServerPayload::NativeAccepted,
-                    Some(Err(_)) => ServerPayload::Error {
-                        code: ErrorCode::BackendRejected,
-                        message: "clipboard was not accepted".into(),
-                        conversation_id: None,
-                    },
-                    None => ServerPayload::Error {
-                        code: ErrorCode::BackendUnavailable,
-                        message: "native backend unavailable".into(),
-                        conversation_id: None,
-                    },
-                }
-            }
-            Ok(WaylandClipboard::File { path, mime }) => {
-                let peer_id = device_id
-                    .as_str()
-                    .strip_prefix("native:")
-                    .unwrap_or_default();
-                // clipboard_file takes ownership of the temp on every
-                // outcome, but a missing backend never sees it.
-                match native_backend() {
-                    None => {
-                        let _ = std::fs::remove_file(&path);
-                        ServerPayload::Error {
+        Method::ClipboardSendCurrent { device_id } => {
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            match read_wayland_clipboard().await {
+                Ok(WaylandClipboard::Text { text, html, uri }) => {
+                    match native_backend()
+                        .map(|native| native.clipboard_set(peer_id, &text, html, uri))
+                    {
+                        Some(Ok(())) => ServerPayload::NativeAccepted,
+                        Some(Err(_)) => ServerPayload::Error {
+                            code: ErrorCode::BackendRejected,
+                            message: "clipboard was not accepted".into(),
+                            conversation_id: None,
+                        },
+                        None => ServerPayload::Error {
                             code: ErrorCode::BackendUnavailable,
                             message: "native backend unavailable".into(),
                             conversation_id: None,
-                        }
-                    }
-                    Some(native) => match native.clipboard_file(peer_id, path, mime) {
-                        Ok(_) => ServerPayload::NativeAccepted,
-                        Err(_) => ServerPayload::Error {
-                            code: ErrorCode::BackendRejected,
-                            message: "clipboard file was not accepted".into(),
-                            conversation_id: None,
                         },
-                    },
+                    }
                 }
+                Ok(WaylandClipboard::File { path, mime }) => {
+                    // clipboard_file takes ownership of the temp on every
+                    // outcome, but a missing backend never sees it.
+                    match native_backend() {
+                        None => {
+                            let _ = std::fs::remove_file(&path);
+                            ServerPayload::Error {
+                                code: ErrorCode::BackendUnavailable,
+                                message: "native backend unavailable".into(),
+                                conversation_id: None,
+                            }
+                        }
+                        Some(native) => match native.clipboard_file(peer_id, path, mime) {
+                            Ok(_) => ServerPayload::NativeAccepted,
+                            Err(_) => ServerPayload::Error {
+                                code: ErrorCode::BackendRejected,
+                                message: "clipboard file was not accepted".into(),
+                                conversation_id: None,
+                            },
+                        },
+                    }
+                }
+                _ => ServerPayload::Error {
+                    code: ErrorCode::BackendRejected,
+                    message: "could not read the Wayland clipboard".into(),
+                    conversation_id: None,
+                },
             }
-            _ => ServerPayload::Error {
-                code: ErrorCode::BackendRejected,
-                message: "could not read the Wayland clipboard".into(),
-                conversation_id: None,
-            },
-        },
+        }
         Method::ContactsList => {
             write_contacts_response(writer, snapshot(state).contacts).await?;
             return Ok(true);
         }
         Method::ContactsSync { device_id } => {
-            let peer_id = device_id
-                .as_str()
-                .strip_prefix("native:")
-                .unwrap_or_default();
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
             match native_backend().map(|native| native.request_contacts_sync(peer_id)) {
                 Some(true) => ServerPayload::NativeAccepted,
                 Some(false) => ServerPayload::Error {
