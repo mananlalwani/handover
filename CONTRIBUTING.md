@@ -17,10 +17,9 @@
 | --- | --- |
 | Public models or backend boundaries | [Design](DESIGN.md), affected `handover-core` types, and backend adapter |
 | Desktop IPC or client recovery | [Design](DESIGN.md), [IPC contract](docs/ipc.md), `crates/handover-ipc` |
-| Message persistence, drafts, or history | [Message storage](docs/message-storage.md) |
 | Google Messages auth, pairing, media, or service lifecycle | [Native client](google-messages/README.md), [service contract](docs/gmessages-helper.md), [protocol evidence](google-messages/protocol-evidence.md) |
-| CLI arguments, man pages, or completions | `handoverctl/src/cli.rs`, [generated artifacts](docs/cli/operations.md#generated-artifacts) |
-| User-facing behavior or limits | [User guide](docs/user-guide.md), linked app guides, [Known limitations](docs/KNOWN_LIMITATIONS.md) |
+| CLI arguments, man pages, or completions | `handoverctl/src/cli.rs` (regenerate with `cargo run -p handoverctl --bin handoverctl-gen -- <out-dir>`) |
+| User-facing behavior or limits | [User guide](docs/user-guide.md) |
 
 Report bugs via GitHub Issues; report security issues privately per [SECURITY.md](SECURITY.md).
 

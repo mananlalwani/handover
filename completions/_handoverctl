@@ -2662,23 +2662,3 @@ _handoverctl_generated_device_completion() {
 functions[_handoverctl_generated]=$functions[_handoverctl]
 unfunction _handoverctl
 function _handoverctl { _handoverctl_generated_device_completion "$@" }
-
-
-# Live device arguments are supplied by the daemon.
-_handoverctl_live_devices() {
-    local -a values
-    values=( ${(f)"$(handoverctl devices 2>/dev/null | awk 'NR > 1 && NF { print $1 }')"} )
-    _describe 'Handover devices' values
-}
-_handoverctl_generated_device_completion() {
-    case "${words[CURRENT-1]}" in
-        view|stop|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
-            _handoverctl_live_devices
-            return 0
-            ;;
-    esac
-    _handoverctl_generated "$@"
-}
-functions[_handoverctl_generated]=$functions[_handoverctl]
-unfunction _handoverctl
-function _handoverctl { _handoverctl_generated_device_completion "$@" }

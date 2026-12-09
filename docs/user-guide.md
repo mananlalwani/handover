@@ -1,23 +1,12 @@
 # Handover user guide
 
-Handover's desktop apps (`handover-control` and `handover-messages`) and CLI (`handoverctl`) talk to the background `handoverd` service.
+Follow [README.md](../README.md#install) to install Handover and pair your phone.
 
-## Install and pair
+## Apps and CLI
 
-Follow the [installation and pairing instructions](../README.md#install).
-
-## Guides
-
-- [Control center](control-center.md): pairing, notifications, file transfers, phone folders, calls, contacts, remote desktop, and clipboard history.
-- [Messages](messages-app.md): conversations, drafts, search, attachments, shortcuts, and desktop message alerts.
-- [Laptop audio](laptop-audio.md): stream laptop sound to your phone and manage app routing and quality presets.
-- [CLI reference](cli/handoverctl.md): terminal commands and daemon operation.
-- [Message storage](message-storage.md): local history limits, recovery, and disabling persistence.
-- [Known limitations](KNOWN_LIMITATIONS.md): current gaps and platform requirements.
-
-## Idle and sleep
-
-By default, Handover prevents idle locking and sleep while a paired phone is connected. Set `HANDOVER_INHIBIT_ON_CONNECT=0` in the daemon's environment to allow normal idle behavior while connected. Explicit keep-awake requests from the phone and `handoverctl screensaver inhibit` still hold an inhibitor.
+- **Handover** (`handover-control` / `handover-gui`): pairing, notifications, file transfers, phone folders, calls, contacts, remote desktop, laptop audio, and clipboard history. Use `handover-gui --send` to share a file or URL.
+- **Handover Messages** (`handover-messages` / `handover-control --messages`): SMS/RCS conversations, search (`Ctrl+K` / `Ctrl+F`), drafts, reactions, quoted replies, attachments (up to 10 files, 50 MiB each), and local archive browsing.
+- **CLI** (`handoverctl`): run `handoverctl --help` or `man handoverctl` for all commands.
 
 ## Google Messages
 
@@ -25,105 +14,73 @@ Google Messages runs inside `handoverd` and requires Google Messages on your pho
 
 ### Browser setup
 
-Install the optional browser setup helper with `./install.sh --with-google-messages-setup` (from a release) or `make install-user GOOGLE_MESSAGES_SETUP=1` (from source). It requires Python 3 and an installed Chromium browser (Chrome, Chromium, Brave, Edge, Vivaldi, Opera, or Helium, or any custom executable path).
+Install the optional browser setup tool with `./install.sh --with-google-messages-setup` or `make install-user GOOGLE_MESSAGES_SETUP=1` (requires Python 3 and an installed Chromium browser).
 
 1. In Messages, choose **Connect Google Messages** and pick a browser.
-2. Sign in to Google Messages, then choose **Exit** from the browser menu.
-3. Setup briefly reopens its temporary profile to finish authentication, closes it, deletes the temporary profile, and starts pairing. Confirm the displayed symbol on your phone if prompted.
+2. Sign in, then choose **Exit** from the browser menu.
+3. Setup finishes authentication in a temporary profile, deletes it, and starts pairing. Confirm the symbol on your phone if prompted.
 
-Your regular browser profile is untouched, and Google credentials stay in your desktop Secret Service keyring. Messaging pauses during setup while other Handover features keep working. If pairing is interrupted, check your phone's linked devices before trying again.
+Your regular browser profile stays untouched, and Google credentials are stored in your desktop Secret Service keyring. To disconnect, choose **Disconnect → Disconnect and unpair**. From a terminal, run `handover-google-messages-setup`.
 
-To disconnect an online account, choose **Disconnect** → **Disconnect and unpair**. Credentials remain unless the phone confirms unpairing.
+If you opened Google Messages in a web browser, close that tab and choose **Reconnect** in the Messages menu to resume syncing.
 
-From a terminal, run `handover-google-messages-setup` (`--browser PATH` to pick a browser, `--list-browsers` to inspect detected browsers).
+## Notifications and media
 
-## Notifications
+- On Android's **Notifications** page, allow or block forwarding per app (new apps are allowed by default). Blocking removes desktop entries without dismissing phone notifications.
+- `handoverd` mirrors notifications and MPRIS media controls to your Linux desktop automatically when a D-Bus session bus is available.
+- **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 
-Grant Android permissions only for the features you use. On Android's **Notifications** page, search by app or package and tap a row to allow or block forwarding (**Allow all** and **Block all** apply to the full list; new apps are allowed by default).
+## Laptop audio
 
-Blocking removes notifications from your desktop without dismissing them on your phone; allowing restores active ones. Direct Google Messages alerts use desktop conversation mute settings instead.
+Stream laptop sound to your paired phone over encrypted WebRTC (requires `parec` from `libpulse` / `pulseaudio-utils` and a reachable LAN or Tailscale UDP path).
 
-## Clipboard
+- Start/stop from **Media** or `handoverctl audio start|stop|status "Phone"`.
+- Choose **All apps** or specific running apps, and route audio to **Phone**, **Laptop**, or **Both**.
+- Presets: `balanced` (default, 96 kbit/s, 20 ms), `music` (160 kbit/s, 20 ms), and `low-delay` (64 kbit/s, 5 ms).
+- Silence standby pauses encoding after 30 seconds of silence and wakes automatically on audio.
+- During a phone call, Android offers **Try listening during this call** to opt in to local playback despite lost audio focus.
 
-Clipboard transfer is manual by default: use **Send current clipboard to Linux** on Android, or from Linux:
+## Files, folders, and clipboard
 
-```sh
-handoverctl clipboard "Phone" "text to copy"
-# Or send the current Wayland clipboard:
-handoverctl clipboard "Phone"
-```
+- **Send files/links:** tap **Send files to desktop** on Android or share to **Send to PC** (up to 32 files, 100 MiB each; saved under `~/Downloads/Handover/`). From Linux, drag and drop into **Handover** or use `handoverctl send-file` / `send-url`.
+- **Browse phone folders:** enable **Share all phone storage** (Android 11+) or **Share one folder** on Android's **Files, power & commands** page, then browse under **Files → On phone** (read-only; downloads up to 8 GiB per file and 10,000 folder entries with pause/resume).
+- **Share a desktop folder:** off by default. Opt in per paired phone by writing the root path to `${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse/<PEER_FINGERPRINT>.root` (get the fingerprint from `handoverctl native peers`). Delete the file to disable.
+- **Clipboard:** send explicitly from Android (**Send current clipboard to Linux**) or Linux (`handoverctl clipboard "Phone" [TEXT]`), or enable opt-in background text mirroring on Android. Text is capped at 32 KiB; image/file clips up to 10 MiB use the file stream.
 
-- Text clipboard values are limited to 32 KiB; image and file-backed clipboard items up to 10 MiB are sent over the authenticated file stream.
-- Received text is stored in a bounded history (up to 25 recent and 25 pinned entries) at `${XDG_STATE_HOME:-$HOME/.local/state}/handover/clipboard-history.json`.
-- Background text clipboard mirroring is an opt-in Android setting (off by default).
+## Daemon configuration and storage
 
-## Files and links
+State lives under `${XDG_STATE_HOME:-$HOME/.local/state}/handover/` (mode `0700` dirs / `0600` files, not encrypted at rest): pairing records, clipboard history (25 recent + 25 pinned), message cache (`messaging-cache.json`), drafts (`messaging-workspace.sqlite`), and history archive (`messaging-history.sqlite`, default 1 GiB limit).
 
-On Android, tap **Send files to desktop** to pick up to 32 files (100 MiB each), or share files/links to **Send to PC** from another app while connected. Files arrive in your desktop Downloads folder under `Handover/YYYY-MM-DD_HH-MM-SS/` with original filenames preserved. Check **Activity → Recent transfers** for results.
+Environment variables for `handoverd` (set via `systemctl --user edit handoverd.service`):
 
-### Browse phone files
+- `HANDOVER_DISABLE_DESKTOP=1` — disable the desktop notification and MPRIS bridge (headless setups).
+- `HANDOVER_INHIBIT_ON_CONNECT=0` — allow desktop idle/sleep while a phone is connected.
+- `HANDOVER_CLIPBOARD_MIRROR=1` — enable Linux-to-phone background clipboard mirroring at startup.
+- `HANDOVER_MESSAGING_CACHE=0` — disable on-disk message cache and history archive (drafts stay session-only).
+- `HANDOVER_GMESSAGES_STAGING_DIR` — optional private absolute path for Google Messages attachment staging.
 
-On Android's **Files, power & commands** page, choose:
+## Known limitations
 
-- **Share all phone storage** (Android 11+ with all-files access) to browse internal storage and removable volumes.
-- **Share one folder** to grant read-only access to a single directory.
-- **Stop sharing** to disable either mode immediately.
+- Handover is pre-1.0; public interfaces may change.
+- **Google Messages:** requires Google Messages on your phone (not direct carrier RCS); cannot create new conversations, delete messages, or send typing indicators. Incoming typing works only in direct RCS chats with one configured RCS SIM.
+- **Discovery & VPN:** automatic discovery requires multicast; enter an IP or Tailscale name otherwise. VPN-loss alerts watch `100.64.0.0/10` VPN interfaces and cannot verify Tailscale login state.
+- **MPRIS:** seeking is unavailable, and playback position reflects the latest phone report.
+- **Android:** background clipboard reads are restricted by Android; private app data and protected system files cannot be browsed; lock-screen notification actions and auth-required actions are blocked.
 
-Android always blocks access to private app data and protected system files. See [Phone folders](control-center.md#phone-folders) for download limits, cancel, and resume.
-
-### Share a desktop folder
-
-Desktop browsing is off by default. Opt in per paired phone by creating a root file named after the phone's 64-character SHA-256 fingerprint (from `handoverctl native peers`):
-
-```sh
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse"
-printf '%s\n' "$HOME/Public" > "${XDG_CONFIG_HOME:-$HOME/.config}/handover/desktop-browse/PEER_FINGERPRINT.root"
-```
-
-Handover stays within that directory and does not follow symlinks. Delete the file to disable browsing for that phone.
-
-## Media, calls, and desktop controls
-
-Android provides presentation, pointer, keyboard, Linux volume, and confirmed laptop sleep/power-off controls. Linux's **Media** and **Calls** views adjust supported phone volume streams; **Calls** can also route Bluetooth call audio through selected laptop speakers and microphone during active calls.
-
-## Privacy and security
-
-- Connections use TLS pinned to each peer's certificate fingerprint; the Android private key stays in Android Keystore.
-- Received files are size-limited and written atomically (Android caps received files at 128 files / 2 GiB while keeping 256 MiB free).
-- Google Messages credentials stay in the desktop credential store and are never exposed in logs or normalized Handover state.
-- Handover logs identifiers, counts, and state transitions—never message bodies, notification text, URLs, tokens, keys, or file contents.
-- Android blocks notification actions and replies while the phone is locked, and hides actions that require device authentication.
-- Verify `SHA256SUMS` and GitHub build provenance attestations before installing release downloads.
-
-## Troubleshooting
-
-Check the daemon and recent logs:
+## Troubleshooting and removal
 
 ```sh
 systemctl --user status handoverd
 journalctl --user -u handoverd --since today
-```
-
-Restart the daemon if its socket or connection gets stuck:
-
-```sh
 systemctl --user restart handoverd
 ```
 
-Trusted peers reconnect automatically. Pair again if you revoked a device or reinstalled the Android app.
-
-## Remove Handover
-
-Remove installed binaries and the user service:
+To uninstall a user install (`make install-user` or `./install.sh`):
 
 ```sh
 make uninstall-user
-```
-
-Uninstalling keeps local state (pairing records, clipboard history, cached messages). Delete it if you want a clean slate:
-
-```sh
+# Optional: remove all local state (pairing, clipboard history, cached messages)
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/handover"
 ```
 
-Files in `Downloads/Handover` remain. Uninstall the Android app separately to clear its storage and Keystore identity.
+Files in `~/Downloads/Handover` are kept. Uninstall the Android app separately.

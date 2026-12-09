@@ -18,6 +18,6 @@ First-party source builds and observed field meanings are recorded in [protocol 
 
 ## Integration and licensing
 
-The in-process service implements the [Google Messages service contract](../docs/gmessages-helper.md). See [Known limitations](../docs/KNOWN_LIMITATIONS.md) for unavailable operations.
+The in-process service implements the [Google Messages service contract](../docs/gmessages-helper.md). See [Known limitations](../docs/user-guide.md#known-limitations) for unavailable operations.
 
 Handover's client code is licensed under [MIT](../LICENSE). The included [UKEY2 dependency](../third_party/ukey2/README.md) retains Apache-2.0 licensing.
