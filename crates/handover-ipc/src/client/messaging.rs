@@ -9,11 +9,11 @@ use super::{Client, SnapshotBudget, unexpected};
 
 impl Client {
     pub async fn messaging_accounts(&mut self) -> Result<Vec<MessagingAccount>, IpcError> {
-        self.send(Method::MessagesAccounts).await?;
-        match self.receive().await?.payload {
-            ServerPayload::Accounts { accounts } => Ok(accounts),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesAccounts, |p| match p {
+            ServerPayload::Accounts { accounts } => Some(accounts),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn search_messages(
@@ -22,16 +22,18 @@ impl Client {
         account_id: Option<MessagingAccountId>,
         offset: u32,
     ) -> Result<(Vec<handover_core::MessageSearchHit>, bool), IpcError> {
-        self.send(Method::MessagesSearch {
-            query,
-            account_id,
-            offset,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageSearch { hits, has_more } => Ok((hits, has_more)),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesSearch {
+                query,
+                account_id,
+                offset,
+            },
+            |p| match p {
+                ServerPayload::MessageSearch { hits, has_more } => Some((hits, has_more)),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn search_conversation_messages(
@@ -41,26 +43,28 @@ impl Client {
         offset: u32,
     ) -> Result<(Vec<handover_core::MessageSearchHit>, bool), IpcError> {
         let expected = conversation_id.clone();
-        self.send(Method::MessagesSearchConversation {
-            conversation_id,
-            query,
-            offset,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageSearch { hits, has_more } => {
-                if hits
-                    .iter()
-                    .any(|hit| hit.message_id.conversation_id != expected)
-                {
-                    return Err(IpcError::UnexpectedResponse(
-                        "conversation search returned a hit from another conversation".into(),
-                    ));
-                }
-                Ok((hits, has_more))
-            }
-            payload => Err(unexpected(payload)),
+        let (hits, has_more) = self
+            .request_map(
+                Method::MessagesSearchConversation {
+                    conversation_id,
+                    query,
+                    offset,
+                },
+                |p| match p {
+                    ServerPayload::MessageSearch { hits, has_more } => Some((hits, has_more)),
+                    _ => None,
+                },
+            )
+            .await?;
+        if hits
+            .iter()
+            .any(|hit| hit.message_id.conversation_id != expected)
+        {
+            return Err(IpcError::UnexpectedResponse(
+                "conversation search returned a hit from another conversation".into(),
+            ));
         }
+        Ok((hits, has_more))
     }
 
     /// List saved messages with attachments for one conversation.
@@ -70,27 +74,28 @@ impl Client {
         offset: u32,
     ) -> Result<(Vec<Message>, bool), IpcError> {
         let expected_id = conversation_id.clone();
-        self.send(Method::MessagesMedia {
-            conversation_id,
-            offset,
-        })
-        .await?;
         let mut has_more = false;
         let messages = self
-            .collect_list(|payload| match payload {
-                ServerPayload::MessageMedia {
+            .request_list(
+                Method::MessagesMedia {
                     conversation_id,
-                    messages,
-                    has_more: frame_has_more,
-                    done,
-                } if conversation_id == expected_id => {
-                    if done {
-                        has_more = frame_has_more;
+                    offset,
+                },
+                |p| match p {
+                    ServerPayload::MessageMedia {
+                        conversation_id,
+                        messages,
+                        has_more: frame_has_more,
+                        done,
+                    } if conversation_id == expected_id => {
+                        if done {
+                            has_more = frame_has_more;
+                        }
+                        Some((messages, done))
                     }
-                    Some((messages, done))
-                }
-                _ => None,
-            })
+                    _ => None,
+                },
+            )
             .await?;
         Ok((messages, has_more))
     }
@@ -100,9 +105,7 @@ impl Client {
         &mut self,
         conversation_ids: Vec<ConversationId>,
     ) -> Result<Vec<Message>, IpcError> {
-        self.send(Method::MessagesPreviews { conversation_ids })
-            .await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::MessagesPreviews { conversation_ids }, |p| match p {
             ServerPayload::MessagePreviews { messages, done } => Some((messages, done)),
             _ => None,
         })
@@ -142,27 +145,28 @@ impl Client {
         refresh: bool,
     ) -> Result<(Vec<Message>, Option<String>), IpcError> {
         let id = message_id.conversation_id.clone();
-        self.send(Method::MessagesContext {
-            message_id,
-            refresh,
-        })
-        .await?;
         let mut cursor = None;
         let messages = self
-            .collect_list(|payload| match payload {
-                ServerPayload::MessageContext {
-                    conversation_id,
-                    messages,
-                    done,
-                    cursor_next,
-                } if conversation_id == id => {
-                    if done {
-                        cursor = cursor_next;
+            .request_list(
+                Method::MessagesContext {
+                    message_id,
+                    refresh,
+                },
+                |p| match p {
+                    ServerPayload::MessageContext {
+                        conversation_id,
+                        messages,
+                        done,
+                        cursor_next,
+                    } if conversation_id == id => {
+                        if done {
+                            cursor = cursor_next;
+                        }
+                        Some((messages, done))
                     }
-                    Some((messages, done))
-                }
-                _ => None,
-            })
+                    _ => None,
+                },
+            )
             .await?;
         Ok((messages, cursor))
     }
@@ -170,79 +174,84 @@ impl Client {
     pub async fn messaging_workspace(
         &mut self,
     ) -> Result<handover_core::MessagingWorkspace, IpcError> {
-        self.send(Method::MessagesWorkspace).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessagingWorkspace { workspace } => Ok(workspace),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesWorkspace, |p| match p {
+            ServerPayload::MessagingWorkspace { workspace } => Some(workspace),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn select_message_location(
         &mut self,
         location: Option<handover_core::MessagingLocation>,
     ) -> Result<handover_core::MessagingWorkspace, IpcError> {
-        self.send(Method::MessagesSelect { location }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessagingWorkspace { workspace } => Ok(workspace),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesSelect { location }, |p| match p {
+            ServerPayload::MessagingWorkspace { workspace } => Some(workspace),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn conversation_settings(
         &mut self,
     ) -> Result<Vec<handover_core::ConversationSettings>, IpcError> {
-        self.send(Method::MessagesConversationSettings).await?;
-        match self.receive().await?.payload {
+        self.request_map(Method::MessagesConversationSettings, |p| match p {
             ServerPayload::ConversationSettings { settings } if settings.len() <= 512 => {
-                Ok(settings)
+                Some(settings)
             }
-            payload => Err(unexpected(payload)),
-        }
+            _ => None,
+        })
+        .await
     }
+
     pub async fn save_conversation_settings(
         &mut self,
         settings: handover_core::ConversationSettings,
     ) -> Result<handover_core::ConversationSettings, IpcError> {
-        self.send(Method::MessagesSaveConversationSettings { settings })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::ConversationSettingsUpdated { settings } => Ok(settings),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesSaveConversationSettings { settings },
+            |p| match p {
+                ServerPayload::ConversationSettingsUpdated { settings } => Some(settings),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn message_draft(
         &mut self,
         conversation_id: ConversationId,
     ) -> Result<handover_core::MessageDraft, IpcError> {
-        self.send(Method::MessagesDraft { conversation_id }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageDraft { draft } => Ok(draft),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesDraft { conversation_id }, |p| match p {
+            ServerPayload::MessageDraft { draft } => Some(draft),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn save_message_draft(
         &mut self,
         draft: handover_core::MessageDraft,
     ) -> Result<handover_core::MessageDraft, IpcError> {
-        self.send(Method::MessagesSaveDraft { draft }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageDraft { draft } => Ok(draft),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesSaveDraft { draft }, |p| match p {
+            ServerPayload::MessageDraft { draft } => Some(draft),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn attachment_draft(
         &mut self,
         conversation_id: ConversationId,
     ) -> Result<handover_core::MessageAttachmentDraft, IpcError> {
-        self.send(Method::MessagesAttachmentDraft { conversation_id })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageAttachmentDraft { draft } => Ok(draft),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesAttachmentDraft { conversation_id },
+            |p| match p {
+                ServerPayload::MessageAttachmentDraft { draft } => Some(draft),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn save_attachment_draft(
@@ -274,18 +283,20 @@ impl Client {
         revision: u64,
         resolve: bool,
     ) -> Result<handover_core::MessageAttachmentDraft, IpcError> {
-        self.send(Method::MessagesAttachmentSend {
-            conversation_id,
-            operation_id,
-            caption,
-            revision,
-            resolve,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageAttachmentDraft { draft } => Ok(draft),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesAttachmentSend {
+                conversation_id,
+                operation_id,
+                caption,
+                revision,
+                resolve,
+            },
+            |p| match p {
+                ServerPayload::MessageAttachmentDraft { draft } => Some(draft),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn save_attachment_queue(
@@ -300,39 +311,35 @@ impl Client {
                 "attachment queue exceeds 10 files".into(),
             ));
         }
-        let first = if files.is_empty() {
-            None
-        } else {
-            Some(files.remove(0))
-        };
+        let first = (!files.is_empty()).then(|| files.remove(0));
         let file_url = first.as_ref().map(|file| file.file_url.clone());
         let mime = first.and_then(|file| file.mime);
-        self.send(Method::MessagesSaveAttachmentDraft {
-            queued_files: files,
-            conversation_id,
-            file_url,
-            mime,
-            revision,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageAttachmentDraft { draft }
-                if usize::from(draft.attachment.is_some()) + draft.queued_attachments.len()
-                    == expected =>
-            {
-                Ok(draft)
-            }
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesSaveAttachmentDraft {
+                queued_files: files,
+                conversation_id,
+                file_url,
+                mime,
+                revision,
+            },
+            |p| match p {
+                ServerPayload::MessageAttachmentDraft { draft }
+                    if usize::from(draft.attachment.is_some()) + draft.queued_attachments.len()
+                        == expected =>
+                {
+                    Some(draft)
+                }
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn messaging_conversations(
         &mut self,
         account_id: MessagingAccountId,
     ) -> Result<Vec<Conversation>, IpcError> {
-        self.send(Method::MessagesConversations { account_id })
-            .await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::MessagesConversations { account_id }, |p| match p {
             ServerPayload::Conversations { conversations } => Some((conversations, true)),
             ServerPayload::ConversationsChunk {
                 conversations,
@@ -349,27 +356,28 @@ impl Client {
         limit: Option<u32>,
         cursor: Option<String>,
     ) -> Result<(Vec<Message>, Option<String>), IpcError> {
-        self.send(Method::MessagesHistory {
-            conversation_id,
-            limit,
-            cursor,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::History {
-                messages,
-                cursor_next,
-                ..
-            } => Ok((messages, cursor_next)),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::MessagesHistory {
+                conversation_id,
+                limit,
+                cursor,
+            },
+            |p| match p {
+                ServerPayload::History {
+                    messages,
+                    cursor_next,
+                    ..
+                } => Some((messages, cursor_next)),
+                _ => None,
+            },
+        )
+        .await
     }
 
     /// Read the daemon's durable outgoing operation records. Large snapshots
     /// arrive as bounded chunks and are collected here.
     pub async fn messaging_outgoing(&mut self) -> Result<Vec<OutgoingOperation>, IpcError> {
-        self.send(Method::MessagesOutgoing).await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::MessagesOutgoing, |p| match p {
             ServerPayload::OutgoingOperations { operations, done } => Some((operations, done)),
             _ => None,
         })
@@ -401,35 +409,40 @@ impl Client {
         }
     }
 
-    async fn expect_message_accepted(&mut self) -> Result<String, IpcError> {
-        match self.receive().await?.payload {
-            ServerPayload::MessageAccepted { request_id } => Ok(request_id),
-            payload => Err(unexpected(payload)),
-        }
+    async fn request_message_accepted(&mut self, method: Method) -> Result<String, IpcError> {
+        self.request_map(method, |p| match p {
+            ServerPayload::MessageAccepted { request_id } => Some(request_id),
+            _ => None,
+        })
+        .await
     }
 
-    async fn expect_conversation_accepted(
+    async fn request_conversation_accepted(
         &mut self,
+        method: Method,
         conversation_id: ConversationId,
     ) -> Result<(), IpcError> {
-        match self.receive().await?.payload {
+        self.request_map(method, |p| match p {
             ServerPayload::ConversationAccepted {
                 conversation_id: accepted,
-            } if accepted == conversation_id => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+            } if accepted == conversation_id => Some(()),
+            _ => None,
+        })
+        .await
     }
 
-    async fn expect_account_accepted(
+    async fn request_account_accepted(
         &mut self,
+        method: Method,
         account_id: MessagingAccountId,
     ) -> Result<(), IpcError> {
-        match self.receive().await?.payload {
+        self.request_map(method, |p| match p {
             ServerPayload::AccountAccepted {
                 account_id: accepted,
-            } if accepted == account_id => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+            } if accepted == account_id => Some(()),
+            _ => None,
+        })
+        .await
     }
 
     /// Submit and durably bind a text draft before forwarding it to the backend.
@@ -437,20 +450,19 @@ impl Client {
         &mut self,
         draft: handover_core::MessageDraft,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesSubmitDraft { draft }).await?;
-        self.expect_message_accepted().await
+        self.request_message_accepted(Method::MessagesSubmitDraft { draft })
+            .await
     }
 
     pub async fn resolve_draft_send(
         &mut self,
         draft: handover_core::MessageDraft,
     ) -> Result<handover_core::MessageDraft, IpcError> {
-        self.send(Method::MessagesResolveDraftSend { draft })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessageDraft { draft } => Ok(draft),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesResolveDraftSend { draft }, |p| match p {
+            ServerPayload::MessageDraft { draft } => Some(draft),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn send_message_text(
@@ -458,13 +470,12 @@ impl Client {
         conversation_id: ConversationId,
         text: String,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesSend {
+        self.request_message_accepted(Method::MessagesSend {
             conversation_id,
             text,
             reply_to: None,
         })
-        .await?;
-        self.expect_message_accepted().await
+        .await
     }
 
     pub async fn send_message_reply(
@@ -473,13 +484,12 @@ impl Client {
         text: String,
     ) -> Result<String, IpcError> {
         let conversation_id = message_id.conversation_id.clone();
-        self.send(Method::MessagesSend {
+        self.request_message_accepted(Method::MessagesSend {
             conversation_id,
             text,
             reply_to: Some(message_id),
         })
-        .await?;
-        self.expect_message_accepted().await
+        .await
     }
 
     pub async fn send_message_file(
@@ -488,13 +498,12 @@ impl Client {
         file_url: String,
         caption: Option<String>,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesSendFile {
+        self.request_message_accepted(Method::MessagesSendFile {
             conversation_id,
             file_url,
             caption,
         })
-        .await?;
-        self.expect_message_accepted().await
+        .await
     }
 
     pub async fn send_message_files(
@@ -503,13 +512,12 @@ impl Client {
         file_urls: Vec<String>,
         caption: Option<String>,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesSendFiles {
+        self.request_message_accepted(Method::MessagesSendFiles {
             conversation_id,
             file_urls,
             caption,
         })
-        .await?;
-        self.expect_message_accepted().await
+        .await
     }
 
     pub async fn react_to_message(
@@ -517,9 +525,8 @@ impl Client {
         message_id: MessageId,
         emoji: String,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesReact { message_id, emoji })
-            .await?;
-        self.expect_message_accepted().await
+        self.request_message_accepted(Method::MessagesReact { message_id, emoji })
+            .await
     }
 
     pub async fn unreact_to_message(
@@ -527,9 +534,8 @@ impl Client {
         message_id: MessageId,
         emoji: String,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesUnreact { message_id, emoji })
-            .await?;
-        self.expect_message_accepted().await
+        self.request_message_accepted(Method::MessagesUnreact { message_id, emoji })
+            .await
     }
 
     pub async fn mark_conversation_read(
@@ -537,25 +543,29 @@ impl Client {
         conversation_id: ConversationId,
         message_id: Option<MessageId>,
     ) -> Result<(), IpcError> {
-        self.send(Method::MessagesRead {
-            conversation_id: conversation_id.clone(),
-            message_id,
-        })
-        .await?;
-        self.expect_conversation_accepted(conversation_id).await
+        self.request_conversation_accepted(
+            Method::MessagesRead {
+                conversation_id: conversation_id.clone(),
+                message_id,
+            },
+            conversation_id,
+        )
+        .await
     }
 
     pub async fn start_typing(&mut self, conversation_id: ConversationId) -> Result<(), IpcError> {
-        self.send(Method::MessagesTyping {
-            conversation_id: conversation_id.clone(),
-        })
-        .await?;
-        self.expect_conversation_accepted(conversation_id).await
+        self.request_conversation_accepted(
+            Method::MessagesTyping {
+                conversation_id: conversation_id.clone(),
+            },
+            conversation_id,
+        )
+        .await
     }
 
     pub async fn delete_message(&mut self, message_id: MessageId) -> Result<String, IpcError> {
-        self.send(Method::MessagesDelete { message_id }).await?;
-        self.expect_message_accepted().await
+        self.request_message_accepted(Method::MessagesDelete { message_id })
+            .await
     }
 
     pub async fn open_conversation(
@@ -563,12 +573,11 @@ impl Client {
         account_id: MessagingAccountId,
         addresses: Vec<String>,
     ) -> Result<String, IpcError> {
-        self.send(Method::MessagesOpen {
+        self.request_message_accepted(Method::MessagesOpen {
             account_id,
             addresses,
         })
-        .await?;
-        self.expect_message_accepted().await
+        .await
     }
 
     pub async fn messaging_login(
@@ -576,46 +585,52 @@ impl Client {
         account_id: MessagingAccountId,
         bundle_b64: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::MessagesLogin {
-            account_id: account_id.clone(),
-            bundle_b64,
-        })
-        .await?;
-        self.expect_account_accepted(account_id).await
+        self.request_account_accepted(
+            Method::MessagesLogin {
+                account_id: account_id.clone(),
+                bundle_b64,
+            },
+            account_id,
+        )
+        .await
     }
 
     pub async fn messaging_logout(
         &mut self,
         account_id: MessagingAccountId,
     ) -> Result<(), IpcError> {
-        self.send(Method::MessagesLogout {
-            account_id: account_id.clone(),
-        })
-        .await?;
-        self.expect_account_accepted(account_id).await
+        self.request_account_accepted(
+            Method::MessagesLogout {
+                account_id: account_id.clone(),
+            },
+            account_id,
+        )
+        .await
     }
 
     pub async fn messaging_sync(&mut self, account_id: MessagingAccountId) -> Result<(), IpcError> {
-        self.send(Method::MessagesSync {
-            account_id: account_id.clone(),
-        })
-        .await?;
-        self.expect_account_accepted(account_id).await
+        self.request_account_accepted(
+            Method::MessagesSync {
+                account_id: account_id.clone(),
+            },
+            account_id,
+        )
+        .await
     }
 
     pub async fn messaging_setup_begin(&mut self) -> Result<String, IpcError> {
-        self.send(Method::MessagesSetupBegin).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessagingSetupPaused { lease, .. } => Ok(lease),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesSetupBegin, |p| match p {
+            ServerPayload::MessagingSetupPaused { lease, .. } => Some(lease),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn messaging_setup_end(&mut self, lease: String) -> Result<(), IpcError> {
-        self.send(Method::MessagesSetupEnd { lease }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MessagingSetupResumed => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MessagesSetupEnd { lease }, |p| match p {
+            ServerPayload::MessagingSetupResumed => Some(()),
+            _ => None,
+        })
+        .await
     }
 }

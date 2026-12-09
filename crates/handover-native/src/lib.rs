@@ -897,54 +897,47 @@ impl NativeBackend {
     }
 
     /// Queue a user-visible liveness ping for a live native session.
-    pub fn ping(&self, peer_id: &str) -> Result<(), NativeCommandError> {
+    fn queue_request(
+        &self,
+        peer_id: &str,
+        build: impl FnOnce(String) -> Message,
+    ) -> Result<(), NativeCommandError> {
         let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::UserPing {
-                protocol: WIRE_VERSION,
-                request_id,
-            },
-        )
+        self.queue_simple(peer_id, build(request_id))
+    }
+
+    pub fn ping(&self, peer_id: &str) -> Result<(), NativeCommandError> {
+        self.queue_request(peer_id, |request_id| Message::UserPing {
+            protocol: WIRE_VERSION,
+            request_id,
+        })
     }
 
     /// Queue a request for the phone to ring and vibrate.
     pub fn ring(&self, peer_id: &str) -> Result<(), NativeCommandError> {
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::Ring {
-                protocol: WIRE_VERSION,
-                request_id,
-            },
-        )
+        self.queue_request(peer_id, |request_id| Message::Ring {
+            protocol: WIRE_VERSION,
+            request_id,
+        })
     }
 
     /// Queue a request for the phone to lock itself. Android applies its
     /// device-admin permission check before executing the request.
     pub fn lock_device(&self, peer_id: &str) -> Result<(), NativeCommandError> {
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::LockDevice {
-                protocol: WIRE_VERSION,
-                request_id,
-            },
-        )
+        self.queue_request(peer_id, |request_id| Message::LockDevice {
+            protocol: WIRE_VERSION,
+            request_id,
+        })
     }
 
     /// Queue a request for the phone to hold (`inhibit: true`) or release its
     /// wake lock. Android reports the applied state as a device command result.
     pub fn keep_awake(&self, peer_id: &str, inhibit: bool) -> Result<(), NativeCommandError> {
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::KeepAwake {
-                protocol: WIRE_VERSION,
-                request_id,
-                inhibit,
-            },
-        )
+        self.queue_request(peer_id, |request_id| Message::KeepAwake {
+            protocol: WIRE_VERSION,
+            request_id,
+            inhibit,
+        })
     }
 
     /// Peer IDs currently asking the desktop to stay awake.
@@ -962,39 +955,10 @@ impl NativeBackend {
     /// Acceptance means the screen opened, never that sharing started: the
     /// platform reserves actual tethering control for system apps.
     pub fn tethering_settings(&self, peer_id: &str) -> Result<(), NativeCommandError> {
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::TetheringSettings {
-                protocol: WIRE_VERSION,
-                request_id,
-            },
-        )
-    }
-
-    /// Ask Android for a bounded directory listing. The response is delivered
-    /// asynchronously on the native session and is not treated as daemon
-    /// state.
-    pub fn filesystem_list(
-        &self,
-        peer_id: &str,
-        path: String,
-    ) -> Result<String, NativeCommandError> {
-        if !safe_browse_path(&path) {
-            return Err(NativeCommandError::QueueFull);
-        }
-        let request_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
-        self.queue_simple(
-            peer_id,
-            Message::FilesystemList {
-                protocol: WIRE_VERSION,
-                request_id: request_id.clone(),
-                path,
-                paged: false,
-                cursor: None,
-            },
-        )?;
-        Ok(request_id)
+        self.queue_request(peer_id, |request_id| Message::TetheringSettings {
+            protocol: WIRE_VERSION,
+            request_id,
+        })
     }
 
     pub(crate) fn queue_simple(

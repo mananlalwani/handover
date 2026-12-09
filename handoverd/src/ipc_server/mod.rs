@@ -427,65 +427,47 @@ where
                                 );
                                 ServerPayload::FileDownload { download }
                             }
-                            Some(Err(error)) => ServerPayload::Error {
-                                code: match error {
+                            Some(Err(error)) => err(
+                                match error {
                                     handover_native::NativeCommandError::Offline => {
                                         ErrorCode::DeviceDisconnected
                                     }
                                     handover_native::NativeCommandError::QueueFull
-                                    | handover_native::NativeCommandError::RemoteDesktopUnavailable | handover_native::NativeCommandError::Unsupported => {
+                                    | handover_native::NativeCommandError::RemoteDesktopUnavailable
+                                    | handover_native::NativeCommandError::Unsupported => {
                                         ErrorCode::BackendRejected
                                     }
                                     handover_native::NativeCommandError::InvalidResource => {
                                         ErrorCode::MalformedRequest
                                     }
                                 },
-                                message: error.to_string(),
-                                conversation_id: None,
-                            },
-                            None => ServerPayload::Error {
-                                code: ErrorCode::BackendUnavailable,
-                                message: "native backend unavailable".into(),
-                                conversation_id: None,
-                            },
+                                error.to_string(),
+                            ),
+                            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
                         }
                     }
                 }
             } else {
-                ServerPayload::Error {
-                    code: ErrorCode::UnknownDevice,
-                    message: "file downloads require a native phone".into(),
-                    conversation_id: None,
-                }
+                err(
+                    ErrorCode::UnknownDevice,
+                    "file downloads require a native phone",
+                )
             }
         }
         Method::FileList {
             device_id,
             path,
             cursor,
-        } => {
-            let Some(peer) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
+        } => with_native_peer(&device_id, |peer| {
             match native_backend().map(|n| n.filesystem_list_page(peer, path, cursor)) {
                 Some(Ok(request_id)) => ServerPayload::FilesystemQueued { request_id },
-                Some(Err(error)) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: error.to_string(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "File browsing is unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(Err(error)) => err(ErrorCode::BackendRejected, error.to_string()),
+                None => err(
+                    ErrorCode::BackendUnavailable,
+                    "File browsing is unavailable",
+                ),
             }
-        }
+        }),
         Method::FileDownloadControl {
             device_id,
             transfer_id,
@@ -498,16 +480,11 @@ where
                     apply_backend_event(state, events, StateEvent::FileDownload(download.clone()));
                     ServerPayload::FileDownload { download }
                 }
-                Some(Err(error)) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: error.to_string(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "Download controls are unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(Err(error)) => err(ErrorCode::BackendRejected, error.to_string()),
+                None => err(
+                    ErrorCode::BackendUnavailable,
+                    "Download controls are unavailable",
+                ),
             }
         }
         Method::RemoteDesktopSessions => ServerPayload::RemoteDesktopSessions {
@@ -516,22 +493,17 @@ where
                 .unwrap_or_default(),
         },
         Method::RemoteDesktopViewPhone { device_id } => {
-            let result = device_id
+            match device_id
                 .as_str()
                 .strip_prefix("native:")
-                .and_then(|peer| native_backend().map(|native| native.view_phone_screen(peer)));
-            match result {
+                .and_then(|peer| native_backend().map(|native| native.view_phone_screen(peer)))
+            {
                 Some(Ok(session)) => ServerPayload::RemoteDesktopSession { session },
-                Some(Err(error)) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: error.to_string(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "Screen sharing is unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(Err(error)) => err(ErrorCode::BackendRejected, error.to_string()),
+                None => err(
+                    ErrorCode::BackendUnavailable,
+                    "Screen sharing is unavailable",
+                ),
             }
         }
         Method::RemoteDesktopStop {
@@ -576,36 +548,23 @@ where
                 .and_then(|peer| native_backend().map(|n| n.set_volume(peer, kind, level)))
             {
                 Some(Ok(request_id)) => ServerPayload::DeviceVolumeQueued { request_id },
-                Some(Err(error)) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: error.to_string(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "Phone volume controls are unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(Err(error)) => err(ErrorCode::BackendRejected, error.to_string()),
+                None => err(
+                    ErrorCode::BackendUnavailable,
+                    "Phone volume controls are unavailable",
+                ),
             }
         }
         Method::CallAudioControls => match crate::call_audio::controls().await {
             Ok(controls) => ServerPayload::CallAudioControls { controls },
-            Err(message) => ServerPayload::Error {
-                code: ErrorCode::BackendUnavailable,
-                message,
-                conversation_id: None,
-            },
+            Err(message) => err(ErrorCode::BackendUnavailable, message),
         },
         Method::CallAudioConfigure {
             expected_revision,
             selection,
         } => match crate::call_audio::configure(expected_revision, selection).await {
             Ok(controls) => ServerPayload::CallAudioControls { controls },
-            Err(message) => ServerPayload::Error {
-                code: ErrorCode::BackendRejected,
-                message,
-                conversation_id: None,
-            },
+            Err(message) => err(ErrorCode::BackendRejected, message),
         },
         Method::DeviceRename { device_id, name } => {
             let current = state
@@ -650,32 +609,22 @@ where
                             }
                             ServerPayload::DeviceUpdated { device }
                         } else {
-                            ServerPayload::Error {
-                                code: ErrorCode::BackendRejected,
-                                message: "The device was removed before its name could be updated"
-                                    .into(),
-                                conversation_id: None,
-                            }
+                            err(
+                                ErrorCode::BackendRejected,
+                                "The device was removed before its name could be updated",
+                            )
                         }
                     }
-                    Err(handover_native::NativeError::InvalidDeviceName) => ServerPayload::Error {
-                        code: ErrorCode::MalformedRequest,
-                        message:
-                            "Use up to 80 characters without control characters for the device name"
-                                .into(),
-                        conversation_id: None,
-                    },
-                    Err(_) => ServerPayload::Error {
-                        code: ErrorCode::BackendRejected,
-                        message: "Could not save the device name".into(),
-                        conversation_id: None,
-                    },
+                    Err(handover_native::NativeError::InvalidDeviceName) => err(
+                        ErrorCode::MalformedRequest,
+                        "Use up to 80 characters without control characters for the device name",
+                    ),
+                    Err(_) => err(ErrorCode::BackendRejected, "Could not save the device name"),
                 },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "This paired device cannot be renamed".into(),
-                    conversation_id: None,
-                },
+                None => err(
+                    ErrorCode::BackendUnavailable,
+                    "This paired device cannot be renamed",
+                ),
             }
         }
         Method::DevicesList => ServerPayload::Devices {
@@ -725,16 +674,11 @@ where
         Method::NativePair { id, code } => {
             match native_backend().map(|native| native.approve(&id, &code)) {
                 Some(Ok(())) => ServerPayload::NativeAccepted,
-                Some(Err(_)) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "unknown pending peer or comparison code".into(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "native backend unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(Err(_)) => err(
+                    ErrorCode::BackendRejected,
+                    "unknown pending peer or comparison code",
+                ),
+                None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
             }
         }
         Method::NativeUnpair { id } => match native_backend().map(|native| native.unpair(&id)) {
@@ -746,91 +690,28 @@ where
                 );
                 ServerPayload::NativeAccepted
             }
-            Some(Ok(false)) => ServerPayload::Error {
-                code: ErrorCode::UnknownDevice,
-                message: "unknown native peer".into(),
-                conversation_id: None,
-            },
-            Some(Err(_)) => ServerPayload::Error {
-                code: ErrorCode::BackendRejected,
-                message: "native unpair failed".into(),
-                conversation_id: None,
-            },
-            None => ServerPayload::Error {
-                code: ErrorCode::BackendUnavailable,
-                message: "native backend unavailable".into(),
-                conversation_id: None,
-            },
+            Some(Ok(false)) => err(ErrorCode::UnknownDevice, "unknown native peer"),
+            Some(Err(_)) => err(ErrorCode::BackendRejected, "native unpair failed"),
+            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
         },
         Method::DevicePing { device_id } => {
-            let Some(id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| native.ping(id)),
-                "device ping",
-            )
+            native_device_cmd(&device_id, "device ping", |n, id| n.ping(id))
         }
         Method::DeviceRing { device_id } => {
-            let Some(id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| native.ring(id)),
-                "device ring",
-            )
+            native_device_cmd(&device_id, "device ring", |n, id| n.ring(id))
         }
         Method::DeviceLock { device_id } => {
-            let Some(id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| native.lock_device(id)),
-                "device lock",
-            )
+            native_device_cmd(&device_id, "device lock", |n, id| n.lock_device(id))
         }
         Method::DeviceKeepAwake { device_id, inhibit } => {
-            let Some(id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| native.keep_awake(id, inhibit)),
-                "device keep-awake",
-            )
+            native_device_cmd(&device_id, "device keep-awake", |n, id| {
+                n.keep_awake(id, inhibit)
+            })
         }
         Method::DeviceTethering { device_id } => {
-            let Some(id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| native.tethering_settings(id)),
-                "device tethering",
-            )
+            native_device_cmd(&device_id, "device tethering", |n, id| {
+                n.tethering_settings(id)
+            })
         }
         Method::ScreensaverInhibit => {
             crate::set_manual_screensaver(Some(true));
@@ -854,32 +735,19 @@ where
             delta_y,
             button,
             text,
-        } => {
-            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            native_command_response(
-                native_backend().map(|native| {
-                    native.remote_input(
-                        peer_id,
-                        &handover_core::RemoteInputCommand {
-                            device_id: device_id.clone(),
-                            action,
-                            delta_x,
-                            delta_y,
-                            button,
-                            text,
-                        },
-                    )
-                }),
-                "remote input",
+        } => native_device_cmd(&device_id, "remote input", |native, peer_id| {
+            native.remote_input(
+                peer_id,
+                &handover_core::RemoteInputCommand {
+                    device_id: device_id.clone(),
+                    action,
+                    delta_x,
+                    delta_y,
+                    button,
+                    text,
+                },
             )
-        }
+        }),
         Method::CallsControl {
             device_id,
             action,
@@ -895,49 +763,32 @@ where
             app,
             title,
             body,
-        } => {
-            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
+        } => with_native_peer(&device_id, |peer_id| {
             native_send_response(
                 native_backend().map(|native| native.send_notification(peer_id, app, title, body)),
                 "notification",
             )
-        }
+        }),
         Method::ClipboardSend {
             device_id,
             text,
             html,
             uri,
-        } => {
-            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
+        } => with_native_peer(&device_id, |peer_id| {
             native_send_response(
                 native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)),
                 "clipboard",
             )
-        }
+        }),
         Method::ClipboardMirror { enable } => match crate::mirror() {
             Some(mirror) => {
                 mirror.set_enabled(enable);
                 ServerPayload::NativeAccepted
             }
-            None => ServerPayload::Error {
-                code: ErrorCode::BackendUnavailable,
-                message: "clipboard mirroring is unavailable".into(),
-                conversation_id: None,
-            },
+            None => err(
+                ErrorCode::BackendUnavailable,
+                "clipboard mirroring is unavailable",
+            ),
         },
         Method::ClipboardMirrorStatus => ServerPayload::ClipboardMirror {
             enabled: crate::mirror().is_some_and(|mirror| mirror.enabled()),
@@ -948,55 +799,49 @@ where
         Method::ClipboardHistoryPin { id, pinned } => {
             match crate::clipboard_history().set_pinned(id, pinned) {
                 Ok(true) => ServerPayload::NativeAccepted,
-                Ok(false) => ServerPayload::Error {
-                    code: ErrorCode::ResourceNotFound,
-                    message: "clipboard history entry was not found".into(),
-                    conversation_id: None,
-                },
-                Err(_) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "clipboard history could not be saved".into(),
-                    conversation_id: None,
-                },
+                Ok(false) => err(
+                    ErrorCode::ResourceNotFound,
+                    "clipboard history entry was not found",
+                ),
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history could not be saved",
+                ),
             }
         }
         Method::ClipboardHistorySave { text } => {
             match crate::clipboard_history().save_pinned(&text) {
                 Ok(()) => ServerPayload::NativeAccepted,
-                Err(error) => ServerPayload::Error {
-                    code: if error.kind() == std::io::ErrorKind::InvalidInput {
+                Err(error) => err(
+                    if error.kind() == std::io::ErrorKind::InvalidInput {
                         ErrorCode::InvalidResource
                     } else {
                         ErrorCode::BackendRejected
                     },
-                    message: error.to_string(),
-                    conversation_id: None,
-                },
+                    error.to_string(),
+                ),
             }
         }
         Method::ClipboardHistoryCopy { id } => match crate::clipboard_history().text(id) {
             Some(text) => match crate::clipboard::apply_plain(&text) {
                 Ok(()) => ServerPayload::NativeAccepted,
-                Err(_) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "clipboard history entry could not be copied".into(),
-                    conversation_id: None,
-                },
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history entry could not be copied",
+                ),
             },
-            None => ServerPayload::Error {
-                code: ErrorCode::ResourceNotFound,
-                message: "clipboard history entry was not found".into(),
-                conversation_id: None,
-            },
+            None => err(
+                ErrorCode::ResourceNotFound,
+                "clipboard history entry was not found",
+            ),
         },
         Method::ClipboardHistoryClear { include_pinned } => {
             match crate::clipboard_history().clear(include_pinned) {
                 Ok(()) => ServerPayload::NativeAccepted,
-                Err(_) => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "clipboard history could not be cleared".into(),
-                    conversation_id: None,
-                },
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history could not be cleared",
+                ),
             }
         }
         Method::ClipboardSendCurrent { device_id } => {
@@ -1014,16 +859,10 @@ where
                         .map(|native| native.clipboard_set(peer_id, &text, html, uri))
                     {
                         Some(Ok(())) => ServerPayload::NativeAccepted,
-                        Some(Err(_)) => ServerPayload::Error {
-                            code: ErrorCode::BackendRejected,
-                            message: "clipboard was not accepted".into(),
-                            conversation_id: None,
-                        },
-                        None => ServerPayload::Error {
-                            code: ErrorCode::BackendUnavailable,
-                            message: "native backend unavailable".into(),
-                            conversation_id: None,
-                        },
+                        Some(Err(_)) => {
+                            err(ErrorCode::BackendRejected, "clipboard was not accepted")
+                        }
+                        None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
                     }
                 }
                 Ok(WaylandClipboard::File { path, mime }) => {
@@ -1032,56 +871,37 @@ where
                     match native_backend() {
                         None => {
                             let _ = std::fs::remove_file(&path);
-                            ServerPayload::Error {
-                                code: ErrorCode::BackendUnavailable,
-                                message: "native backend unavailable".into(),
-                                conversation_id: None,
-                            }
+                            err(ErrorCode::BackendUnavailable, "native backend unavailable")
                         }
                         Some(native) => match native.clipboard_file(peer_id, path, mime) {
                             Ok(_) => ServerPayload::NativeAccepted,
-                            Err(_) => ServerPayload::Error {
-                                code: ErrorCode::BackendRejected,
-                                message: "clipboard file was not accepted".into(),
-                                conversation_id: None,
-                            },
+                            Err(_) => err(
+                                ErrorCode::BackendRejected,
+                                "clipboard file was not accepted",
+                            ),
                         },
                     }
                 }
-                _ => ServerPayload::Error {
-                    code: ErrorCode::BackendRejected,
-                    message: "could not read the Wayland clipboard".into(),
-                    conversation_id: None,
-                },
+                _ => err(
+                    ErrorCode::BackendRejected,
+                    "could not read the Wayland clipboard",
+                ),
             }
         }
         Method::ContactsList => {
             write_contacts_response(writer, snapshot(state).contacts).await?;
             return Ok(true);
         }
-        Method::ContactsSync { device_id } => {
-            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
+        Method::ContactsSync { device_id } => with_native_peer(&device_id, |peer_id| {
             match native_backend().map(|native| native.request_contacts_sync(peer_id)) {
                 Some(true) => ServerPayload::NativeAccepted,
-                Some(false) => ServerPayload::Error {
-                    code: ErrorCode::DeviceDisconnected,
-                    message: "contacts sync was not accepted".into(),
-                    conversation_id: None,
-                },
-                None => ServerPayload::Error {
-                    code: ErrorCode::BackendUnavailable,
-                    message: "native backend unavailable".into(),
-                    conversation_id: None,
-                },
+                Some(false) => err(
+                    ErrorCode::DeviceDisconnected,
+                    "contacts sync was not accepted",
+                ),
+                None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
             }
-        }
+        }),
         Method::CallsAudio => ServerPayload::CallAudio {
             status: crate::call_audio::inspect().await,
         },
@@ -1357,31 +1177,8 @@ where
             return handle_setup_end(lease, writer, messaging).await;
         }
     };
-    if let ServerPayload::Subscribed {
-        devices,
-        notifications,
-        media_sessions,
-        calls,
-        messaging_accounts,
-        conversations,
-        typing_states,
-        read_states,
-    } = response
-    {
-        write_state_response(
-            writer,
-            ServerPayload::Subscribed {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-            },
-        )
-        .await?;
+    if matches!(response, ServerPayload::Subscribed { .. }) {
+        write_state_response(writer, response).await?;
         if flags.audio {
             write_json_line(
                 writer,
@@ -1408,6 +1205,37 @@ where
     Ok(true)
 }
 
+fn err(code: ErrorCode, message: impl Into<String>) -> ServerPayload {
+    ServerPayload::Error {
+        code,
+        message: message.into(),
+        conversation_id: None,
+    }
+}
+
+fn with_native_peer(
+    device_id: &DeviceId,
+    run: impl FnOnce(&str) -> ServerPayload,
+) -> ServerPayload {
+    match device_id.as_str().strip_prefix("native:") {
+        Some(id) => run(id),
+        None => err(ErrorCode::UnknownDevice, "device is not known"),
+    }
+}
+
+fn native_device_cmd(
+    device_id: &DeviceId,
+    label: &str,
+    run: impl FnOnce(
+        &handover_native::NativeBackend,
+        &str,
+    ) -> Result<(), handover_native::NativeCommandError>,
+) -> ServerPayload {
+    with_native_peer(device_id, |id| {
+        native_command_response(native_backend().map(|native| run(native, id)), label)
+    })
+}
+
 async fn audio_controls_response(
     change: Option<handover_core::AudioRoutingChange>,
     events: &broadcast::Sender<StateEvent>,
@@ -1419,26 +1247,21 @@ async fn audio_controls_response(
         events: events.clone(),
     };
     if !crate::local_cmd::submit_request(effect) {
-        return ServerPayload::Error {
-            code: ErrorCode::BackendUnavailable,
-            message: "desktop audio controls are busy".into(),
-            conversation_id: None,
-        };
+        return err(
+            ErrorCode::BackendUnavailable,
+            "desktop audio controls are busy",
+        );
     }
     match tokio::time::timeout(Duration::from_secs(10), result).await {
         Ok(Ok(Ok(snapshot))) => ServerPayload::AudioControls { snapshot },
-        Ok(Ok(Err(handover_core::AudioControlFailure::Unavailable))) | Ok(Err(_)) | Err(_) => {
-            ServerPayload::Error {
-                code: ErrorCode::BackendUnavailable,
-                message: "desktop audio controls are unavailable".into(),
-                conversation_id: None,
-            }
-        }
-        Ok(Ok(Err(_))) => ServerPayload::Error {
-            code: ErrorCode::BackendRejected,
-            message: "desktop audio routing change was rejected".into(),
-            conversation_id: None,
-        },
+        Ok(Ok(Err(handover_core::AudioControlFailure::Unavailable))) | Ok(Err(_)) | Err(_) => err(
+            ErrorCode::BackendUnavailable,
+            "desktop audio controls are unavailable",
+        ),
+        Ok(Ok(Err(_))) => err(
+            ErrorCode::BackendRejected,
+            "desktop audio routing change was rejected",
+        ),
     }
 }
 

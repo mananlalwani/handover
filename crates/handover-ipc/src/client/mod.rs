@@ -36,13 +36,13 @@ impl Client {
     }
 
     pub async fn hello(&mut self) -> Result<Vec<u32>, IpcError> {
-        self.send(Method::Hello).await?;
-        match self.receive().await?.payload {
+        self.request_map(Method::Hello, |p| match p {
             ServerPayload::Hello {
                 supported_protocols,
-            } => Ok(supported_protocols),
-            payload => Err(unexpected(payload)),
-        }
+            } => Some(supported_protocols),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn rename_device(
@@ -50,19 +50,18 @@ impl Client {
         device_id: DeviceId,
         name: String,
     ) -> Result<Device, IpcError> {
-        self.send(Method::DeviceRename { device_id, name }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::DeviceUpdated { device } => Ok(device),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::DeviceRename { device_id, name }, |p| match p {
+            ServerPayload::DeviceUpdated { device } => Some(device),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn transfer_activity(
         &mut self,
     ) -> Result<Vec<handover_core::TransferActivity>, IpcError> {
-        self.send(Method::TransfersList).await?;
         let values = self
-            .collect_list(|payload| match payload {
+            .request_list(Method::TransfersList, |p| match p {
                 ServerPayload::TransferActivity { activities } => Some((activities, true)),
                 ServerPayload::TransferActivityChunk { activities, done } => {
                     Some((activities, done))
@@ -91,16 +90,18 @@ impl Client {
         path: String,
         kind: handover_core::FileDownloadKind,
     ) -> Result<handover_core::FileDownload, IpcError> {
-        self.send(Method::FileDownload {
-            device_id,
-            path,
-            kind,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::FileDownload { download } => Ok(download),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::FileDownload {
+                device_id,
+                path,
+                kind,
+            },
+            |p| match p {
+                ServerPayload::FileDownload { download } => Some(download),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn filesystem_page(
@@ -109,125 +110,141 @@ impl Client {
         path: String,
         cursor: Option<String>,
     ) -> Result<String, IpcError> {
-        self.send(Method::FileList {
-            device_id,
-            path,
-            cursor,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::FilesystemQueued { request_id } => Ok(request_id),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::FileList {
+                device_id,
+                path,
+                cursor,
+            },
+            |p| match p {
+                ServerPayload::FilesystemQueued { request_id } => Some(request_id),
+                _ => None,
+            },
+        )
+        .await
     }
+
     pub async fn control_download(
         &mut self,
         device_id: DeviceId,
         transfer_id: String,
         control: handover_core::DownloadControl,
     ) -> Result<handover_core::FileDownload, IpcError> {
-        self.send(Method::FileDownloadControl {
-            device_id,
-            transfer_id,
-            control,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::FileDownload { download } => Ok(download),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::FileDownloadControl {
+                device_id,
+                transfer_id,
+                control,
+            },
+            |p| match p {
+                ServerPayload::FileDownload { download } => Some(download),
+                _ => None,
+            },
+        )
+        .await
     }
+
     pub async fn device_volumes(
         &mut self,
     ) -> Result<Vec<handover_core::DeviceVolumeState>, IpcError> {
-        self.send(Method::DeviceVolumes).await?;
-        match self.receive().await?.payload {
-            ServerPayload::DeviceVolumes { states } => Ok(states),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::DeviceVolumes, |p| match p {
+            ServerPayload::DeviceVolumes { states } => Some(states),
+            _ => None,
+        })
+        .await
     }
+
     pub async fn refresh_device_volume(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
         self.request_accepted(Method::DeviceVolumeRefresh { device_id })
             .await
     }
+
     pub async fn set_device_volume(
         &mut self,
         device_id: DeviceId,
         kind: handover_core::VolumeKind,
         level: u32,
     ) -> Result<String, IpcError> {
-        self.send(Method::DeviceVolumeSet {
-            device_id,
-            kind,
-            level,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::DeviceVolumeQueued { request_id } => Ok(request_id),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::DeviceVolumeSet {
+                device_id,
+                kind,
+                level,
+            },
+            |p| match p {
+                ServerPayload::DeviceVolumeQueued { request_id } => Some(request_id),
+                _ => None,
+            },
+        )
+        .await
     }
+
     pub async fn call_audio_controls(
         &mut self,
     ) -> Result<handover_core::CallAudioControls, IpcError> {
-        self.send(Method::CallAudioControls).await?;
-        match self.receive().await?.payload {
-            ServerPayload::CallAudioControls { controls } => Ok(controls),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::CallAudioControls, |p| match p {
+            ServerPayload::CallAudioControls { controls } => Some(controls),
+            _ => None,
+        })
+        .await
     }
+
     pub async fn configure_call_audio(
         &mut self,
         expected_revision: u64,
         selection: Option<handover_core::CallAudioSelection>,
     ) -> Result<handover_core::CallAudioControls, IpcError> {
-        self.send(Method::CallAudioConfigure {
-            expected_revision,
-            selection,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::CallAudioControls { controls } => Ok(controls),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::CallAudioConfigure {
+                expected_revision,
+                selection,
+            },
+            |p| match p {
+                ServerPayload::CallAudioControls { controls } => Some(controls),
+                _ => None,
+            },
+        )
+        .await
     }
+
     pub async fn devices(&mut self) -> Result<Vec<Device>, IpcError> {
-        self.send(Method::DevicesList).await?;
-        match self.receive().await?.payload {
-            ServerPayload::Devices { devices } => Ok(devices),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::DevicesList, |p| match p {
+            ServerPayload::Devices { devices } => Some(devices),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn native_pairing_info(&mut self) -> Result<Option<NativePairingInfo>, IpcError> {
-        self.send(Method::NativePairingInfo).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativePairingInfo { info } => Ok(info),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::NativePairingInfo, |p| match p {
+            ServerPayload::NativePairingInfo { info } => Some(info),
+            _ => None,
+        })
+        .await
     }
+
     pub async fn native_peers(&mut self) -> Result<Vec<NativePeer>, IpcError> {
-        self.send(Method::NativePeers).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativePeers { peers } => Ok(peers),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::NativePeers, |p| match p {
+            ServerPayload::NativePeers { peers } => Some(peers),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn native_pending(&mut self) -> Result<Vec<NativePendingPeer>, IpcError> {
-        self.send(Method::NativePending).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativePending { pending } => Ok(pending),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::NativePending, |p| match p {
+            ServerPayload::NativePending { pending } => Some(pending),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn native_pair(&mut self, id: String, code: String) -> Result<(), IpcError> {
-        self.send(Method::NativePair { id, code }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted | ServerPayload::CallQueued { .. } => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::NativePair { id, code }, |p| match p {
+            ServerPayload::NativeAccepted | ServerPayload::CallQueued { .. } => Some(()),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn native_unpair(&mut self, id: String) -> Result<(), IpcError> {
@@ -266,33 +283,34 @@ impl Client {
     pub async fn audio_streams(
         &mut self,
     ) -> Result<Vec<handover_core::AudioStreamStatus>, IpcError> {
-        self.send(Method::AudioList).await?;
-        match self.receive().await?.payload {
-            ServerPayload::AudioStreams { streams } => Ok(streams),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::AudioList, |p| match p {
+            ServerPayload::AudioStreams { streams } => Some(streams),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn remote_desktop_sessions(
         &mut self,
     ) -> Result<Vec<handover_core::RemoteDesktopSession>, IpcError> {
-        self.send(Method::RemoteDesktopSessions).await?;
-        match self.receive().await?.payload {
-            ServerPayload::RemoteDesktopSessions { sessions } => Ok(sessions),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::RemoteDesktopSessions, |p| match p {
+            ServerPayload::RemoteDesktopSessions { sessions } => Some(sessions),
+            _ => None,
+        })
+        .await
     }
+
     pub async fn view_phone_screen(
         &mut self,
         device_id: DeviceId,
     ) -> Result<handover_core::RemoteDesktopSession, IpcError> {
-        self.send(Method::RemoteDesktopViewPhone { device_id })
-            .await?;
-        match self.receive().await?.payload {
-            ServerPayload::RemoteDesktopSession { session } => Ok(session),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::RemoteDesktopViewPhone { device_id }, |p| match p {
+            ServerPayload::RemoteDesktopSession { session } => Some(session),
+            _ => None,
+        })
+        .await
     }
+
     pub async fn stop_remote_desktop(
         &mut self,
         device_id: DeviceId,
@@ -308,22 +326,22 @@ impl Client {
     pub async fn audio_controls(
         &mut self,
     ) -> Result<handover_core::AudioControlsSnapshot, IpcError> {
-        self.send(Method::AudioControls).await?;
-        match self.receive().await?.payload {
-            ServerPayload::AudioControls { snapshot } => Ok(snapshot),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::AudioControls, |p| match p {
+            ServerPayload::AudioControls { snapshot } => Some(snapshot),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn audio_configure(
         &mut self,
         change: handover_core::AudioRoutingChange,
     ) -> Result<handover_core::AudioControlsSnapshot, IpcError> {
-        self.send(Method::AudioConfigure { change }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::AudioControls { snapshot } => Ok(snapshot),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::AudioConfigure { change }, |p| match p {
+            ServerPayload::AudioControls { snapshot } => Some(snapshot),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn audio_profile(
@@ -365,19 +383,19 @@ impl Client {
     }
 
     pub async fn clipboard_mirror_status(&mut self) -> Result<bool, IpcError> {
-        self.send(Method::ClipboardMirrorStatus).await?;
-        match self.receive().await?.payload {
-            ServerPayload::ClipboardMirror { enabled } => Ok(enabled),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::ClipboardMirrorStatus, |p| match p {
+            ServerPayload::ClipboardMirror { enabled } => Some(enabled),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn clipboard_history(&mut self) -> Result<Vec<ClipboardHistoryEntry>, IpcError> {
-        self.send(Method::ClipboardHistoryList).await?;
-        match self.receive().await?.payload {
-            ServerPayload::ClipboardHistory { entries } => Ok(entries),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::ClipboardHistoryList, |p| match p {
+            ServerPayload::ClipboardHistory { entries } => Some(entries),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn set_clipboard_history_pin(
@@ -423,27 +441,29 @@ impl Client {
         address: Option<String>,
         expected_generation: Option<u64>,
     ) -> Result<(), IpcError> {
-        self.send(Method::CallsControl {
-            device_id,
-            action,
-            address,
-            expected_generation,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::CallQueued { .. } => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::CallsControl {
+                device_id,
+                action,
+                address,
+                expected_generation,
+            },
+            |p| match p {
+                ServerPayload::CallQueued { .. } => Some(()),
+                _ => None,
+            },
+        )
+        .await
     }
 
     /// Current normalized call states. Absence of a device means no call
     /// state is attested, not that the phone is idle.
     pub async fn call_audio_status(&mut self) -> Result<handover_core::CallAudioStatus, IpcError> {
-        self.send(Method::CallsAudio).await?;
-        match self.receive().await?.payload {
-            ServerPayload::CallAudio { status } => Ok(status),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::CallsAudio, |p| match p {
+            ServerPayload::CallAudio { status } => Some(status),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn remote_input(
@@ -462,16 +482,15 @@ impl Client {
     }
 
     pub async fn calls(&mut self) -> Result<Vec<CallState>, IpcError> {
-        self.send(Method::CallsList).await?;
-        match self.receive().await?.payload {
-            ServerPayload::Calls { calls } => Ok(calls),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::CallsList, |p| match p {
+            ServerPayload::Calls { calls } => Some(calls),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn notifications(&mut self) -> Result<Vec<Notification>, IpcError> {
-        self.send(Method::NotificationsList).await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::NotificationsList, |p| match p {
             ServerPayload::Notifications { notifications } => Some((notifications, true)),
             ServerPayload::NotificationsChunk {
                 notifications,
@@ -483,8 +502,7 @@ impl Client {
     }
 
     pub async fn contacts(&mut self) -> Result<Vec<handover_core::Contact>, IpcError> {
-        self.send(Method::ContactsList).await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::ContactsList, |p| match p {
             ServerPayload::Contacts { contacts } => Some((contacts, true)),
             ServerPayload::ContactsChunk { contacts, done } => Some((contacts, done)),
             _ => None,
@@ -543,8 +561,7 @@ impl Client {
     }
 
     pub async fn media_sessions(&mut self) -> Result<Vec<MediaSession>, IpcError> {
-        self.send(Method::MediaList).await?;
-        self.collect_list(|payload| match payload {
+        self.request_list(Method::MediaList, |p| match p {
             ServerPayload::Media { media_sessions } => Some((media_sessions, true)),
             ServerPayload::MediaChunk {
                 media_sessions,
@@ -557,22 +574,24 @@ impl Client {
 
     pub async fn media_command(&mut self, command: MediaCommand) -> Result<(), IpcError> {
         let id = command.id().clone();
-        self.send(Method::MediaControl { command }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::MediaAccepted { id: accepted } if accepted == id => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::MediaControl { command }, |p| match p {
+            ServerPayload::MediaAccepted { id: accepted } if accepted == id => Some(()),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn dismiss_notification(
         &mut self,
         notification_id: NotificationId,
     ) -> Result<(), IpcError> {
-        self.send(Method::NotificationDismiss {
-            notification_id: notification_id.clone(),
-        })
-        .await?;
-        self.expect_command_completed(notification_id).await
+        self.request_command_completed(
+            Method::NotificationDismiss {
+                notification_id: notification_id.clone(),
+            },
+            notification_id,
+        )
+        .await
     }
 
     pub async fn invoke_notification_action(
@@ -580,12 +599,14 @@ impl Client {
         notification_id: NotificationId,
         action_id: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::NotificationInvokeAction {
-            notification_id: notification_id.clone(),
-            action_id,
-        })
-        .await?;
-        self.expect_command_completed(notification_id).await
+        self.request_command_completed(
+            Method::NotificationInvokeAction {
+                notification_id: notification_id.clone(),
+                action_id,
+            },
+            notification_id,
+        )
+        .await
     }
 
     pub async fn reply_to_notification(
@@ -593,12 +614,14 @@ impl Client {
         notification_id: NotificationId,
         text: String,
     ) -> Result<(), IpcError> {
-        self.send(Method::NotificationReply {
-            notification_id: notification_id.clone(),
-            text,
-        })
-        .await?;
-        self.expect_command_completed(notification_id).await
+        self.request_command_completed(
+            Method::NotificationReply {
+                notification_id: notification_id.clone(),
+                text,
+            },
+            notification_id,
+        )
+        .await
     }
 
     pub async fn send_url(&mut self, device_id: DeviceId, url: String) -> Result<(), IpcError> {
@@ -610,12 +633,14 @@ impl Client {
         device_id: DeviceId,
         url: String,
     ) -> Result<Option<String>, IpcError> {
-        self.send(Method::ShareUrl {
-            device_id: device_id.clone(),
-            url,
-        })
-        .await?;
-        self.expect_share_accepted(device_id).await
+        self.request_share_accepted(
+            Method::ShareUrl {
+                device_id: device_id.clone(),
+                url,
+            },
+            device_id,
+        )
+        .await
     }
 
     pub async fn send_file_url(
@@ -633,25 +658,14 @@ impl Client {
         device_id: DeviceId,
         file_url: String,
     ) -> Result<Option<String>, IpcError> {
-        self.send(Method::ShareFile {
-            device_id: device_id.clone(),
-            file_url,
-        })
-        .await?;
-        self.expect_share_accepted(device_id).await
-    }
-
-    async fn expect_share_accepted(
-        &mut self,
-        device_id: DeviceId,
-    ) -> Result<Option<String>, IpcError> {
-        match self.receive().await?.payload {
-            ServerPayload::ShareAccepted {
-                device_id: accepted,
-                transfer_id,
-            } if accepted == device_id => Ok(transfer_id),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_share_accepted(
+            Method::ShareFile {
+                device_id: device_id.clone(),
+                file_url,
+            },
+            device_id,
+        )
+        .await
     }
 
     /// Cancel a queued native share. Returns true when the daemon removed a
@@ -661,48 +675,38 @@ impl Client {
         device_id: DeviceId,
         transfer_id: String,
     ) -> Result<bool, IpcError> {
-        self.send(Method::ShareCancel {
-            device_id,
-            transfer_id,
-        })
-        .await?;
-        match self.receive().await?.payload {
-            ServerPayload::ShareCancelled { cancelled } => Ok(cancelled),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(
+            Method::ShareCancel {
+                device_id,
+                transfer_id,
+            },
+            |p| match p {
+                ServerPayload::ShareCancelled { cancelled } => Some(cancelled),
+                _ => None,
+            },
+        )
+        .await
     }
 
     pub async fn custom_commands(
         &mut self,
     ) -> Result<Vec<handover_core::CustomCommandEntry>, IpcError> {
-        self.send(Method::CustomCommands).await?;
-        match self.receive().await?.payload {
-            ServerPayload::CustomCommands { commands } => Ok(commands),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::CustomCommands, |p| match p {
+            ServerPayload::CustomCommands { commands } => Some(commands),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn run_custom(
         &mut self,
         name: String,
     ) -> Result<handover_core::CustomCommandResult, IpcError> {
-        self.send(Method::CustomRun { name }).await?;
-        match self.receive().await?.payload {
-            ServerPayload::CustomResult { result } => Ok(result),
-            payload => Err(unexpected(payload)),
-        }
-    }
-
-    async fn expect_command_completed(
-        &mut self,
-        notification_id: NotificationId,
-    ) -> Result<(), IpcError> {
-        match self.receive().await?.payload {
-            ServerPayload::CommandCompleted {
-                notification_id: completed,
-            } if completed == notification_id => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        self.request_map(Method::CustomRun { name }, |p| match p {
+            ServerPayload::CustomResult { result } => Some(result),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn subscribe_with_audio(self) -> Result<Subscription, IpcError> {
@@ -737,16 +741,9 @@ impl Client {
     /// Add receiver and laptop-audio events to a control-center subscription.
     pub async fn subscribe_control_center_with_audio(self) -> Result<Subscription, IpcError> {
         let mut subscription = self.subscribe_control_center().await?;
-        write_json_line(
-            &mut subscription._writer,
-            &Request::new(Method::AudioSubscribe),
-        )
-        .await?;
-        write_json_line(
-            &mut subscription._writer,
-            &Request::new(Method::PhoneAudioSubscribe),
-        )
-        .await?;
+        for method in [Method::AudioSubscribe, Method::PhoneAudioSubscribe] {
+            write_json_line(&mut subscription._writer, &Request::new(method)).await?;
+        }
         Ok(subscription)
     }
 
@@ -763,94 +760,74 @@ impl Client {
         })
         .await?;
         let mut budget = SnapshotBudget::default();
-        let message = self.receive().await?;
-        budget.record(&message)?;
-        match message.payload {
-            ServerPayload::Subscribed {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-            } => Ok(Subscription {
-                devices,
-                notifications,
-                media_sessions,
-                calls,
-                messaging_accounts,
-                conversations,
-                typing_states,
-                read_states,
-                reader: self.reader,
-                _writer: self.writer,
-                pending: None,
-            }),
-            ServerPayload::SubscribedChunk {
-                mut devices,
-                mut notifications,
-                mut media_sessions,
-                mut calls,
-                mut messaging_accounts,
-                mut conversations,
-                mut typing_states,
-                mut read_states,
-                mut done,
-            } => {
-                while !done {
-                    let message = self.receive().await?;
-                    budget.record(&message)?;
-                    match message.payload {
-                        ServerPayload::SubscribedChunk {
-                            devices: more_devices,
-                            notifications: more_notifications,
-                            media_sessions: more_media_sessions,
-                            calls: more_calls,
-                            messaging_accounts: more_accounts,
-                            conversations: more_conversations,
-                            typing_states: more_typing,
-                            read_states: more_read,
-                            done: chunk_done,
-                        } => {
-                            devices.extend(more_devices);
-                            notifications.extend(more_notifications);
-                            media_sessions.extend(more_media_sessions);
-                            calls.extend(more_calls);
-                            messaging_accounts.extend(more_accounts);
-                            conversations.extend(more_conversations);
-                            typing_states.extend(more_typing);
-                            read_states.extend(more_read);
-                            done = chunk_done;
-                        }
-                        payload => return Err(unexpected(payload)),
-                    }
-                }
-                Ok(Subscription {
-                    devices,
-                    notifications,
-                    media_sessions,
-                    calls,
-                    messaging_accounts,
-                    conversations,
-                    typing_states,
-                    read_states,
-                    reader: self.reader,
-                    _writer: self.writer,
-                    pending: None,
-                })
+        let first = self.receive().await?;
+        budget.record(&first)?;
+        let snapshot = match SnapshotFields::from_subscribed(first.payload)? {
+            (snapshot, true) => snapshot,
+            (mut snapshot, false) => {
+                collect_snapshot_chunks(&mut self.reader, &mut budget, &mut snapshot, true).await?;
+                snapshot
             }
-            payload => Err(unexpected(payload)),
-        }
+        };
+        Ok(snapshot.into_subscription(self.reader, self.writer))
+    }
+
+    async fn request_share_accepted(
+        &mut self,
+        method: Method,
+        device_id: DeviceId,
+    ) -> Result<Option<String>, IpcError> {
+        self.request_map(method, |p| match p {
+            ServerPayload::ShareAccepted {
+                device_id: accepted,
+                transfer_id,
+            } if accepted == device_id => Some(transfer_id),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn request_command_completed(
+        &mut self,
+        method: Method,
+        notification_id: NotificationId,
+    ) -> Result<(), IpcError> {
+        self.request_map(method, |p| match p {
+            ServerPayload::CommandCompleted {
+                notification_id: completed,
+            } if completed == notification_id => Some(()),
+            _ => None,
+        })
+        .await
     }
 
     async fn request_accepted(&mut self, method: Method) -> Result<(), IpcError> {
+        self.request_map(method, |p| match p {
+            ServerPayload::NativeAccepted => Some(()),
+            _ => None,
+        })
+        .await
+    }
+
+    pub(super) async fn request_map<T>(
+        &mut self,
+        method: Method,
+        extract: impl FnOnce(ServerPayload) -> Option<T>,
+    ) -> Result<T, IpcError> {
         self.send(method).await?;
-        match self.receive().await?.payload {
-            ServerPayload::NativeAccepted => Ok(()),
-            payload => Err(unexpected(payload)),
-        }
+        let payload = self.receive().await?.payload;
+        extract(payload).ok_or_else(|| {
+            IpcError::UnexpectedResponse("message type does not match the request".into())
+        })
+    }
+
+    pub(super) async fn request_list<T>(
+        &mut self,
+        method: Method,
+        decode: impl FnMut(ServerPayload) -> Option<(Vec<T>, bool)>,
+    ) -> Result<Vec<T>, IpcError> {
+        self.send(method).await?;
+        self.collect_list(decode).await
     }
 
     async fn send(&mut self, method: Method) -> Result<(), IpcError> {
@@ -880,17 +857,59 @@ impl Subscription {
     pub async fn next_message(&mut self) -> Result<ServerMessage, IpcError> {
         loop {
             let mut budget = SnapshotBudget::default();
-            let message = if let Some(message) = self.pending.take() {
-                message
-            } else {
-                receive_message(&mut self.reader).await?
+            let message = match self.pending.take() {
+                Some(message) => message,
+                None => receive_message(&mut self.reader).await?,
             };
             if matches!(&message.payload, ServerPayload::SnapshotChunk { .. }) {
                 budget.record(&message)?;
             }
             match message.payload {
                 ServerPayload::ConversationsChunk { .. } => continue,
-                ServerPayload::SnapshotChunk {
+                payload @ ServerPayload::SnapshotChunk { .. } => {
+                    let (mut snapshot, done) = SnapshotFields::from_snapshot_chunk(payload)?;
+                    if !done {
+                        collect_snapshot_chunks(
+                            &mut self.reader,
+                            &mut budget,
+                            &mut snapshot,
+                            false,
+                        )
+                        .await?;
+                    }
+                    return Ok(ServerMessage::new(snapshot.into_snapshot_payload()));
+                }
+                payload => return Ok(ServerMessage::new(payload)),
+            }
+        }
+    }
+}
+
+struct SnapshotFields {
+    devices: Vec<Device>,
+    notifications: Vec<Notification>,
+    media_sessions: Vec<MediaSession>,
+    calls: Vec<CallState>,
+    messaging_accounts: Vec<MessagingAccount>,
+    conversations: Vec<Conversation>,
+    typing_states: Vec<TypingState>,
+    read_states: Vec<ReadState>,
+}
+
+impl SnapshotFields {
+    fn from_subscribed(payload: ServerPayload) -> Result<(Self, bool), IpcError> {
+        match payload {
+            ServerPayload::Subscribed {
+                devices,
+                notifications,
+                media_sessions,
+                calls,
+                messaging_accounts,
+                conversations,
+                typing_states,
+                read_states,
+            } => Ok((
+                Self {
                     devices,
                     notifications,
                     media_sessions,
@@ -899,58 +918,132 @@ impl Subscription {
                     conversations,
                     typing_states,
                     read_states,
-                    done,
-                } => {
-                    let mut all_devices = devices;
-                    let mut all_notifications = notifications;
-                    let mut all_media_sessions = media_sessions;
-                    let mut all_calls = calls;
-                    let mut all_accounts = messaging_accounts;
-                    let mut all_conversations = conversations;
-                    let mut all_typing_states = typing_states;
-                    let mut all_read_states = read_states;
-                    let mut done = done;
-                    while !done {
-                        let message = receive_message(&mut self.reader).await?;
-                        budget.record(&message)?;
-                        match message.payload {
-                            ServerPayload::SnapshotChunk {
-                                devices,
-                                notifications,
-                                media_sessions,
-                                calls,
-                                messaging_accounts,
-                                conversations,
-                                typing_states,
-                                read_states,
-                                done: chunk_done,
-                            } => {
-                                all_devices.extend(devices);
-                                all_notifications.extend(notifications);
-                                all_media_sessions.extend(media_sessions);
-                                all_calls.extend(calls);
-                                all_accounts.extend(messaging_accounts);
-                                all_conversations.extend(conversations);
-                                all_typing_states.extend(typing_states);
-                                all_read_states.extend(read_states);
-                                done = chunk_done;
-                            }
-                            payload => return Err(unexpected(payload)),
-                        }
-                    }
-                    return Ok(ServerMessage::new(ServerPayload::Snapshot {
-                        devices: all_devices,
-                        notifications: all_notifications,
-                        media_sessions: all_media_sessions,
-                        calls: all_calls,
-                        messaging_accounts: all_accounts,
-                        conversations: all_conversations,
-                        typing_states: all_typing_states,
-                        read_states: all_read_states,
-                    }));
+                },
+                true,
+            )),
+            ServerPayload::SubscribedChunk {
+                devices,
+                notifications,
+                media_sessions,
+                calls,
+                messaging_accounts,
+                conversations,
+                typing_states,
+                read_states,
+                done,
+            } => Ok((
+                Self {
+                    devices,
+                    notifications,
+                    media_sessions,
+                    calls,
+                    messaging_accounts,
+                    conversations,
+                    typing_states,
+                    read_states,
+                },
+                done,
+            )),
+            payload => Err(unexpected(payload)),
+        }
+    }
+
+    fn from_snapshot_chunk(payload: ServerPayload) -> Result<(Self, bool), IpcError> {
+        match payload {
+            ServerPayload::SnapshotChunk {
+                devices,
+                notifications,
+                media_sessions,
+                calls,
+                messaging_accounts,
+                conversations,
+                typing_states,
+                read_states,
+                done,
+            } => Ok((
+                Self {
+                    devices,
+                    notifications,
+                    media_sessions,
+                    calls,
+                    messaging_accounts,
+                    conversations,
+                    typing_states,
+                    read_states,
+                },
+                done,
+            )),
+            payload => Err(unexpected(payload)),
+        }
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.devices.extend(other.devices);
+        self.notifications.extend(other.notifications);
+        self.media_sessions.extend(other.media_sessions);
+        self.calls.extend(other.calls);
+        self.messaging_accounts.extend(other.messaging_accounts);
+        self.conversations.extend(other.conversations);
+        self.typing_states.extend(other.typing_states);
+        self.read_states.extend(other.read_states);
+    }
+
+    fn into_subscription(
+        self,
+        reader: BufReader<OwnedReadHalf>,
+        writer: OwnedWriteHalf,
+    ) -> Subscription {
+        Subscription {
+            devices: self.devices,
+            notifications: self.notifications,
+            media_sessions: self.media_sessions,
+            calls: self.calls,
+            messaging_accounts: self.messaging_accounts,
+            conversations: self.conversations,
+            typing_states: self.typing_states,
+            read_states: self.read_states,
+            reader,
+            _writer: writer,
+            pending: None,
+        }
+    }
+
+    fn into_snapshot_payload(self) -> ServerPayload {
+        ServerPayload::Snapshot {
+            devices: self.devices,
+            notifications: self.notifications,
+            media_sessions: self.media_sessions,
+            calls: self.calls,
+            messaging_accounts: self.messaging_accounts,
+            conversations: self.conversations,
+            typing_states: self.typing_states,
+            read_states: self.read_states,
+        }
+    }
+}
+
+async fn collect_snapshot_chunks(
+    reader: &mut BufReader<OwnedReadHalf>,
+    budget: &mut SnapshotBudget,
+    snapshot: &mut SnapshotFields,
+    subscribed: bool,
+) -> Result<(), IpcError> {
+    loop {
+        let message = receive_message(reader).await?;
+        budget.record(&message)?;
+        let (more, done) = if subscribed {
+            match message.payload {
+                payload @ ServerPayload::SubscribedChunk { .. } => {
+                    SnapshotFields::from_subscribed(payload)?
                 }
-                payload => return Ok(ServerMessage::new(payload)),
+                payload => return Err(unexpected(payload)),
             }
+        } else {
+            SnapshotFields::from_snapshot_chunk(message.payload)?
+        };
+        snapshot.extend(more);
+        if done {
+            return Ok(());
         }
     }
 }
