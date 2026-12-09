@@ -113,11 +113,8 @@ outgoing messages.
 
 ## Desktop alerts
 
-Enable the optional bridge:
-
-```sh
-systemctl --user enable --now handover-desktop.service
-```
+`handoverd` runs the desktop notification bridge automatically when a D-Bus
+session bus is available (disable with `HANDOVER_DISABLE_DESKTOP=1`).
 
 New incoming messages can notify; startup and recovery snapshots remain silent.
 Open conversation and Reply open the native app without sending; Reply focuses

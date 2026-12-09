@@ -169,14 +169,11 @@ Launch `handover-control` or **Handover** for device tasks, pairing, and transfe
 Launch `handover-messages` or **Handover Messages** for conversations, saved-message
 search, drafts, and replies. See the [Messages guide](docs/messages-app.md).
 
-### Optional desktop interface
+### Desktop notifications and MPRIS
 
-Enable `handover-desktop` for desktop phone/message alerts and MPRIS media
-controls, without Quickshell. It is off by default:
-
-```sh
-systemctl --user enable --now handover-desktop.service
-```
+`handoverd` runs the desktop notification and MPRIS media bridge automatically
+when a D-Bus session bus is available. Set `HANDOVER_DISABLE_DESKTOP=1` to
+disable it (for headless setups).
 
 Startup and recovery snapshots stay silent. Notification actions come from the
 phone; Dismiss requires a clearable notification. Closing a desktop popup does

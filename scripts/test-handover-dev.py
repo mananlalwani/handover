@@ -87,7 +87,7 @@ class DevWorkflowTest(unittest.TestCase):
             with patch.dict(module['start'].__globals__, {'CONFIG':config,'DATA':root/'data','run':command}), \
                 patch('subprocess.run', return_value=SimpleNamespace(returncode=0)):
                 with self.assertRaises(RuntimeError): module['start']()
-            self.assertEqual(calls[-1], ['systemctl','--user','start','handoverd.service','handover-desktop.service'])
+            self.assertEqual(calls[-1], ['systemctl','--user','start','handoverd.service'])
 
     def test_failed_active_rebuild_restores_dev_snapshot_and_saved_stable_state(self):
         module = self.load()

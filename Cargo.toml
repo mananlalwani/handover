@@ -9,7 +9,6 @@ members = [
     "crates/handover-ipc",
     "handoverd",
     "handoverctl",
-    "handover-desktop",
     "handover-messages",
     "handover-control",
 ]

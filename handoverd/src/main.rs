@@ -5,6 +5,7 @@ mod clipboard;
 mod clipboard_history;
 mod clipboard_mirror;
 mod custom_commands;
+mod desktop;
 mod ipc_server;
 mod local_cmd;
 mod messaging;
@@ -241,6 +242,10 @@ async fn main() {
     let messaging_hub = MessagingHub::new();
     spawn_supervisor(Arc::clone(&state), events.clone(), messaging_hub.clone());
     let server = server.with_messaging(messaging_hub.clone());
+    let (desktop_shutdown, desktop_shutdown_rx) = tokio::sync::watch::channel(false);
+    let desktop_task = handover_ipc::socket_path()
+        .ok()
+        .map(|path| desktop::spawn(path, desktop_shutdown_rx));
     tokio::select! {
         result = server.run() => {
             if let Err(error) = result {
@@ -252,6 +257,10 @@ async fn main() {
                 warn!(%error, "failed to listen for shutdown signal");
             }
         }
+    }
+    let _ = desktop_shutdown.send(true);
+    if let Some(task) = desktop_task {
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
     }
     // Graceful shutdown also stops the messaging helper so it does not
     // outlive the daemon. An unclean kill can still orphan the helper; the
