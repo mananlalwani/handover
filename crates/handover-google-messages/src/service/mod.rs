@@ -26,8 +26,10 @@ use wire::*;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(test)]
+use crate::contract::MAX_HELPER_LINE_BYTES;
 use crate::contract::{
-    HELPER_PROTOCOL, HelperCommand, HelperEvent, MAX_BUNDLE_BYTES, MAX_HELPER_LINE_BYTES,
+    HELPER_PROTOCOL, HelperCommand, HelperEvent, MAX_BUNDLE_BYTES,
     NATIVE_GOOGLE_MESSAGES_HELPER_NAME,
 };
 use crate::session_store::SessionStore;
@@ -38,6 +40,7 @@ use crate::{
 #[cfg(test)]
 use base64::Engine as _;
 use handover_core::messaging::check_account_id;
+#[cfg(test)]
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::{sync::mpsc, task::JoinSet};
 use zeroize::{Zeroize, Zeroizing};
@@ -54,56 +57,14 @@ const ACCOUNT_LABEL: &str = "Google Messages (not paired)";
 /// the daemon's error path.
 const UNAVAILABLE: &str = "capability not available in the native helper";
 
-/// Run the native Google Messages service in-process.
+/// Run the native Google Messages service in-process over typed channels.
 ///
 /// The service emits `HelperEvent::Hello` after receiving `HelperCommand::Hello`,
 /// then streams account, conversation, message, and pairing events until
 /// `commands` closes or `HelperCommand::Shutdown` is received.
 pub async fn run(mut commands: mpsc::Receiver<HelperCommand>, events: mpsc::Sender<HelperEvent>) {
-    let (mut cmd_write, cmd_read) = tokio::io::duplex(256 * 1024);
-    let (evt_write, evt_read) = tokio::io::duplex(256 * 1024);
-
-    let writer_task = tokio::spawn(async move {
-        while let Some(command) = commands.recv().await {
-            let Ok(mut line) = serde_json::to_vec(&command) else {
-                continue;
-            };
-            line.push(b'\n');
-            if cmd_write.write_all(&line).await.is_err() || cmd_write.flush().await.is_err() {
-                line.zeroize();
-                break;
-            }
-            line.zeroize();
-        }
-        let _ = cmd_write.shutdown().await;
-    });
-
-    let reader_task = tokio::spawn(async move {
-        let mut reader = tokio::io::BufReader::new(evt_read);
-        let mut buf = Vec::new();
-        loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    if let Ok(event) = serde_json::from_slice::<HelperEvent>(&buf)
-                        && events.send(event).await.is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-        }
-    });
-
     let mut helper = NativeHelper::new();
-    let mut reader = tokio::io::BufReader::new(cmd_read);
-    let mut writer = evt_write;
-    let _ = serve_async(&mut helper, &mut reader, &mut writer).await;
-    drop(writer);
-    writer_task.abort();
-    let _ = writer_task.await;
-    let _ = reader_task.await;
+    let _ = serve_channel(&mut helper, &mut commands, &events, start_live_worker).await;
 }
 
 enum WorkOutcome {
@@ -297,11 +258,11 @@ fn queue_mark_read(
         })
 }
 
-async fn queue_send<W: AsyncWrite + Unpin>(
+async fn queue_send(
     helper: &NativeHelper,
     workers: &BTreeMap<String, LiveWorker>,
     sends: &mut BTreeMap<String, (String, String)>,
-    writer: &mut W,
+    events: &mpsc::Sender<HelperEvent>,
     send: TextSend,
 ) -> std::io::Result<()> {
     use handover_core::messaging::{MAX_ID_LEN, MAX_TEXT_CHARS, MessagingCapability};
@@ -349,7 +310,7 @@ async fn queue_send<W: AsyncWrite + Unpin>(
         sends.insert(account.clone(), (request_id.clone(), conversation));
     }
     publish(
-        writer,
+        events,
         HelperEvent::CommandResult {
             request_id,
             ok: queued,
@@ -357,18 +318,18 @@ async fn queue_send<W: AsyncWrite + Unpin>(
         },
     )
     .await?;
-    // Never submit before the normalized acceptance has reached the daemon pipe.
+    // Never submit before the normalized acceptance has reached the daemon channel.
     if queued {
         let _ = accepted.send(());
     }
     Ok(())
 }
 
-async fn queue_media<W: AsyncWrite + Unpin>(
+async fn queue_media(
     helper: &NativeHelper,
     workers: &BTreeMap<String, LiveWorker>,
     sends: &mut BTreeMap<String, (String, String)>,
-    writer: &mut W,
+    events: &mpsc::Sender<HelperEvent>,
     send: MediaSend,
 ) -> std::io::Result<()> {
     use handover_core::messaging::{MAX_ID_LEN, MAX_TEXT_CHARS, MessagingCapability};
@@ -414,7 +375,7 @@ async fn queue_media<W: AsyncWrite + Unpin>(
         sends.insert(account.clone(), (request_id.clone(), conversation));
     }
     publish(
-        writer,
+        events,
         HelperEvent::CommandResult {
             request_id,
             ok: queued,
@@ -427,14 +388,14 @@ async fn queue_media<W: AsyncWrite + Unpin>(
     }
     Ok(())
 }
-async fn abandon_send<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+async fn abandon_send(
+    events: &mpsc::Sender<HelperEvent>,
     sends: &mut BTreeMap<String, (String, String)>,
     account: &str,
 ) -> std::io::Result<()> {
     if let Some((request_id, conversation)) = sends.remove(account) {
         publish(
-            writer,
+            events,
             HelperEvent::SendStatus {
                 request_id,
                 account: account.into(),
@@ -447,8 +408,8 @@ async fn abandon_send<W: AsyncWrite + Unpin>(
     }
     Ok(())
 }
-/// The command reader stays responsive throughout pairing. One ceremony and
-/// eight progress events are allowed; pipe closure and logout cancel its I/O.
+
+#[cfg(test)]
 async fn serve_async<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
     helper: &mut NativeHelper,
     reader: &mut R,
@@ -457,15 +418,107 @@ async fn serve_async<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
     serve_with_worker(helper, reader, writer, start_live_worker).await
 }
 
+#[cfg(test)]
 async fn serve_with_worker<R, W, F>(
     helper: &mut NativeHelper,
     reader: &mut R,
     writer: &mut W,
-    mut start_worker: F,
+    start_worker: F,
 ) -> std::io::Result<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
+    F: FnMut(String, u64, SessionStore, mpsc::Sender<(u64, String, LiveSignal)>) -> LiveWorker,
+{
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<HelperCommand>(64);
+    let (evt_tx, mut evt_rx) = mpsc::channel::<HelperEvent>(64);
+    let mut line = Zeroizing::new(Vec::new());
+    let service = serve_channel(helper, &mut cmd_rx, &evt_tx, start_worker);
+    tokio::pin!(service);
+    let mut service_done = false;
+
+    loop {
+        if service_done {
+            while let Ok(event) = evt_rx.try_recv() {
+                writer.write_all(encode(&event).as_bytes()).await?;
+                writer.write_all(b"\n").await?;
+            }
+            writer.flush().await?;
+            return Ok(());
+        }
+        let mut bounded = AsyncReadExt::take(
+            &mut *reader,
+            MAX_LINE_READ.saturating_sub(line.len() as u64),
+        );
+        tokio::select! {
+            result = &mut service => {
+                result?;
+                service_done = true;
+            }
+            Some(event) = evt_rx.recv() => {
+                writer.write_all(encode(&event).as_bytes()).await?;
+                writer.write_all(b"\n").await?;
+                writer.flush().await?;
+            }
+            read = bounded.read_until(b'\n', &mut line) => {
+                if read? == 0 {
+                    drop(cmd_tx);
+                    // Wait for service to finish draining.
+                    let result = (&mut service).await;
+                    while let Ok(event) = evt_rx.try_recv() {
+                        writer.write_all(encode(&event).as_bytes()).await?;
+                        writer.write_all(b"\n").await?;
+                    }
+                    writer.flush().await?;
+                    return result;
+                }
+                let terminated = line.last() == Some(&b'\n');
+                if terminated { line.pop(); }
+                if !line.is_empty() && !line.iter().all(u8::is_ascii_whitespace) {
+                    if line.len() > MAX_HELPER_LINE_BYTES {
+                        let _ = evt_tx.send(HelperEvent::Error {
+                            message: "helper line too large".into(),
+                            fetch_id: None,
+                        }).await;
+                    } else {
+                        match serde_json::from_slice::<HelperCommand>(&line) {
+                            Ok(command) => {
+                                if cmd_tx.send(command).await.is_err() {
+                                    service_done = true;
+                                }
+                            }
+                            Err(_) => {
+                                let _ = evt_tx.send(HelperEvent::Error {
+                                    message: "malformed command".into(),
+                                    fetch_id: None,
+                                }).await;
+                            }
+                        }
+                    }
+                }
+                line.zeroize();
+                if !terminated {
+                    drop(cmd_tx);
+                    let result = (&mut service).await;
+                    while let Ok(event) = evt_rx.try_recv() {
+                        writer.write_all(encode(&event).as_bytes()).await?;
+                        writer.write_all(b"\n").await?;
+                    }
+                    writer.flush().await?;
+                    return result;
+                }
+            }
+        }
+    }
+}
+
+async fn serve_channel<F>(
+    helper: &mut NativeHelper,
+    commands: &mut mpsc::Receiver<HelperCommand>,
+    events: &mpsc::Sender<HelperEvent>,
+    mut start_worker: F,
+) -> std::io::Result<()>
+where
     F: FnMut(String, u64, SessionStore, mpsc::Sender<(u64, String, LiveSignal)>) -> LiveWorker,
 {
     let (progress_tx, mut progress_rx) = mpsc::channel(8);
@@ -487,7 +540,6 @@ where
     let mut sends = BTreeMap::<String, (String, String)>::new();
     let mut mutations = JoinSet::<(String, Option<String>, bool)>::new();
     let mut mutating = std::collections::BTreeSet::<String>::new();
-    let mut line = Zeroizing::new(Vec::new());
     loop {
         // Let accepted sends and mutations finish before replacing their worker.
         // Reads are disposable; neither sends nor mutations are replayed.
@@ -503,7 +555,7 @@ where
                 let interrupted = helper.end_live_session(&account);
                 for request in interrupted {
                     publish(
-                        writer,
+                        events,
                         HelperEvent::Error {
                             message: "native history interrupted".into(),
                             fetch_id: request.fetch_id,
@@ -511,7 +563,7 @@ where
                     )
                     .await?;
                 }
-                publish(writer, disconnected(&account)).await?;
+                publish(events, disconnected(&account)).await?;
                 retries.insert(account, tokio::time::Instant::now());
             }
         }
@@ -531,7 +583,7 @@ where
                     let request = helper.pending_history.take();
                     helper.pending_sync = None;
                     publish(
-                        writer,
+                        events,
                         HelperEvent::Error {
                             message: "native live account limit reached".into(),
                             fetch_id: request.and_then(|request| request.fetch_id),
@@ -573,7 +625,7 @@ where
                             }
                             Err(mpsc::error::TrySendError::Closed(_)) => {
                                 publish(
-                                    writer,
+                                    events,
                                     HelperEvent::Error {
                                         message: "native receive session unavailable".into(),
                                         fetch_id: request.fetch_id,
@@ -584,7 +636,7 @@ where
                         }
                     } else if worker.ready {
                         publish(
-                            writer,
+                            events,
                             HelperEvent::Error {
                                 message: "native history conversation unavailable".into(),
                                 fetch_id: request.fetch_id,
@@ -596,7 +648,7 @@ where
                     }
                 } else {
                     publish(
-                        writer,
+                        events,
                         HelperEvent::Error {
                             message: "native receive session unavailable".into(),
                             fetch_id: request.fetch_id,
@@ -613,7 +665,7 @@ where
                     Err(mpsc::error::TrySendError::Full(_)) => helper.pending_sync = Some(account),
                     Err(mpsc::error::TrySendError::Closed(_)) => {
                         publish(
-                            writer,
+                            events,
                             HelperEvent::Error {
                                 message: "native receive session unavailable".into(),
                                 fetch_id: None,
@@ -627,10 +679,6 @@ where
         let retry_deadline = retries.values().copied().min().unwrap_or_else(|| {
             tokio::time::Instant::now() + std::time::Duration::from_secs(86_400)
         });
-        let mut bounded = AsyncReadExt::take(
-            &mut *reader,
-            MAX_LINE_READ.saturating_sub(line.len() as u64),
-        );
         tokio::select! {
             _ = &mut unlock_watch => {},
             _ = &mut resume_watch => {},
@@ -644,151 +692,144 @@ where
                 credential_waiters.retain(|account| retries.contains_key(account));
                 expedite_credential_retries(&mut retries, &credential_waiters);
             }
-            read = bounded.read_until(b'\n', &mut line) => {
-                if read? == 0 {
+            command = commands.recv() => {
+                let Some(command) = command else {
                     jobs.abort_all();
                     while jobs.join_next().await.is_some() {}
                     return Ok(());
-                }
-                let terminated = line.last() == Some(&b'\n');
-                if terminated { line.pop(); }
-                if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(control) = serde_json::from_slice::<Control>(&line) {
-                    // Route by metadata without allocating a second copy of
-                    // login credentials, text, or media paths.
-                    if matches!(control.kind.as_str(), "send_text" | "send_media" | "send_media_batch") && control.account.as_ref().is_some_and(|account| mutating.contains(account)) {
-                        if let Some(request_id) = control.request_id {
-                            publish(writer, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
-                        }
-                        line.zeroize();
-                        continue;
-                    }
-                    if matches!(control.kind.as_str(), "react" | "logout") && let Ok(command) = serde_json::from_slice::<HelperCommand>(&line) {
-                        let mutation = match command {
-                            HelperCommand::React { request_id, account, conversation, message, emoji, add } => {
-                                let allowed = helper.online.contains(&account) && !sends.contains_key(&account)
-                                    && !mutating.contains(&account) && helper.conversations.get(&(account.clone(), conversation.clone())).is_some_and(|model| model.capabilities.contains(&handover_core::messaging::MessagingCapability::Reactions));
-                                let (result, completion) = tokio::sync::oneshot::channel();
-                                let command = LiveCommand::React { conversation, message, emoji: Zeroizing::new(emoji), add, result };
-                                Some((account, Some(request_id), allowed, command, completion))
-                            }
-                            HelperCommand::Logout { account } if helper.confirmed.contains_key(&account) => {
-                                let allowed = helper.online.contains(&account) && !sends.contains_key(&account) && !mutating.contains(&account);
-                                let (result, completion) = tokio::sync::oneshot::channel();
-                                Some((account, None, allowed, LiveCommand::Unpair { result }, completion))
-                            }
-                            _ => None,
-                        };
-                        if let Some((account, request_id, allowed, command, completion)) = mutation {
-                            let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
-                            if queued {
-                                mutating.insert(account.clone());
-                                mutations.spawn(async move {
-                                    let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
-                                    (account, request_id, ok)
-                                });
-                            } else if let Some(request_id) = request_id {
-                                publish(writer, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
-                            } else {
-                                publish(writer, HelperEvent::Error { message: "Unpair unavailable. Saved credentials were retained.".into(), fetch_id: None}).await?;
-                            }
-                            line.zeroize();
-                            continue;
+                };
+                match command {
+                    HelperCommand::SendText { request_id, account, conversation, text, reply_to } => {
+                        if mutating.contains(&account) {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        } else {
+                            queue_send(helper, &workers, &mut sends, events, TextSend { request_id, account, conversation, text: Zeroizing::new(text), reply_to }).await?;
                         }
                     }
-                }
-                if line.len() <= MAX_HELPER_LINE_BYTES
-                    && let Ok(control) = serde_json::from_slice::<Control>(&line) {
-                        if control.kind == "logout"
-                            && let Some(account) = control.account.as_deref() {
-                                abandon_send(writer, &mut sends, account).await?;
-                                retries.remove(account);
-                                attempts.remove(account);
-                                if let Some(worker) = workers.remove(account) {
-                                    worker.stop().await;
-                                    helper.online.remove(account);
-                                    publish(writer, disconnected(account)).await?;
-                                }
-                            }
-                        if control.kind == "logout" && active_account.is_some()
-                            && control.account.as_deref() == active_account.as_deref() {
-                            // Wait for cancellation before deleting credentials.
-                            // A concurrently finishing task may be writing them.
-                            jobs.abort_all();
-                            while jobs.join_next().await.is_some() {}
-                            generation = generation.wrapping_add(1);
-                            active_account = None;
-                            helper.login_active = None;
-                            helper.pending_login = None;
-                            helper.pending_sync = None;
-                            let account = control.account.clone().unwrap_or_default();
-                            for request in helper.take_history_for(&account) {
-                                publish(
-                                    writer,
-                                    HelperEvent::Error {
-                                        message: "native history interrupted".into(),
-                                        fetch_id: request.fetch_id,
-                                    },
-                                )
-                                .await?;
-                            }
+                    HelperCommand::SendMedia { request_id, account, conversation, path, caption } => {
+                        if mutating.contains(&account) {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        } else {
+                            queue_media(helper, &workers, &mut sends, events, MediaSend { request_id, account, conversation, paths: vec![Zeroizing::new(path)], caption: caption.map(Zeroizing::new) }).await?;
                         }
-                        // Session records are removed by logout. Secret Service
-                        // deletion follows a successful removal so a failed
-                        // session cleanup does not drop the browser credential
-                        // while the registration remains.
                     }
-                if !line.is_empty() && !line.iter().all(u8::is_ascii_whitespace) {
-                    if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(HelperCommand::SendText { request_id, account, conversation, text, reply_to }) = serde_json::from_slice::<HelperCommand>(&line) {
-                        queue_send(helper, &workers, &mut sends, writer, TextSend { request_id, account, conversation, text: Zeroizing::new(text), reply_to }).await?;
-                    } else if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(HelperCommand::FetchMessage { account, conversation, message, fetch_id }) = serde_json::from_slice::<HelperCommand>(&line) {
+                    HelperCommand::SendMediaBatch { request_id, account, conversation, paths, caption } => {
+                        if mutating.contains(&account) {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        } else {
+                            queue_media(helper, &workers, &mut sends, events, MediaSend { request_id, account, conversation, paths: paths.into_iter().map(Zeroizing::new).collect(), caption: caption.map(Zeroizing::new) }).await?;
+                        }
+                    }
+                    HelperCommand::React { request_id, account, conversation, message, emoji, add } => {
+                        let allowed = helper.online.contains(&account) && !sends.contains_key(&account)
+                            && !mutating.contains(&account) && helper.conversations.get(&(account.clone(), conversation.clone())).is_some_and(|model| model.capabilities.contains(&handover_core::messaging::MessagingCapability::Reactions));
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let command = LiveCommand::React { conversation, message, emoji: Zeroizing::new(emoji), add, result };
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, Some(request_id), ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        }
+                    }
+                    HelperCommand::Logout { account } if helper.confirmed.contains_key(&account) => {
+                        let allowed = helper.online.contains(&account) && !sends.contains_key(&account) && !mutating.contains(&account);
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(LiveCommand::Unpair { result }).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, None, ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::Error { message: "Unpair unavailable. Saved credentials were retained.".into(), fetch_id: None }).await?;
+                        }
+                    }
+                    HelperCommand::FetchMessage { account, conversation, message, fetch_id } => {
                         let model = helper.conversations.get(&(account.clone(), conversation)).cloned();
                         let queued = helper.online.contains(&account) && model.is_some_and(|conversation| workers.get(&account).is_some_and(|worker| worker.commands.try_send(LiveCommand::FetchMessage { conversation: Box::new(conversation), message, fetch_id }).is_ok()));
-                        if !queued { publish(writer, HelperEvent::Error { message: "native original-message lookup unavailable".into(), fetch_id: Some(fetch_id) }).await?; }
-                    } else if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(HelperCommand::MarkRead { account, conversation, message }) = serde_json::from_slice::<HelperCommand>(&line) {
+                        if !queued { publish(events, HelperEvent::Error { message: "native original-message lookup unavailable".into(), fetch_id: Some(fetch_id) }).await?; }
+                    }
+                    HelperCommand::MarkRead { account, conversation, message } => {
                         let queued = !mutating.contains(&account) && queue_mark_read(helper, &workers, &account, conversation, message);
-                        if !queued { publish(writer, HelperEvent::Error { message: "native mark-read unavailable".into(), fetch_id: None }).await?; }
-                    } else if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(HelperCommand::SendMedia { request_id, account, conversation, path, caption }) = serde_json::from_slice::<HelperCommand>(&line) {
-                        queue_media(helper, &workers, &mut sends, writer, MediaSend { request_id, account, conversation, paths: vec![Zeroizing::new(path)], caption: caption.map(Zeroizing::new) }).await?;
-                    } else if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(HelperCommand::SendMediaBatch { request_id, account, conversation, paths, caption }) = serde_json::from_slice::<HelperCommand>(&line) {
-                        queue_media(helper, &workers, &mut sends, writer, MediaSend { request_id, account, conversation, paths: paths.into_iter().map(Zeroizing::new).collect(), caption: caption.map(Zeroizing::new) }).await?;
-                    } else {
-                    let logout_account = (line.len() <= MAX_HELPER_LINE_BYTES)
-                        .then(|| serde_json::from_slice::<HelperCommand>(&line).ok())
-                        .flatten()
-                        .and_then(|command| match command {
-                            HelperCommand::Logout { account } => Some(account),
+                        if !queued { publish(events, HelperEvent::Error { message: "native mark-read unavailable".into(), fetch_id: None }).await?; }
+                    }
+                    other => {
+                        let logout_account = match &other {
+                            HelperCommand::Logout { account } => Some(account.clone()),
                             _ => None,
-                        });
-                    for response in helper.handle_line(&line) {
-                        writer.write_all(response.as_bytes()).await?;
-                        writer.write_all(b"\n").await?;
-                    }
-                    writer.flush().await?;
-                    if let Some(account) = logout_account.filter(|account| !helper.accounts.contains(account))
-                        && helper.desktop_credentials
-                        && crate::credential_store::DesktopCredentialStore::delete(&account).await.is_err()
-                    {
-                        publish(writer, HelperEvent::Error { message: "desktop credentials could not be forgotten".into(), fetch_id: None }).await?;
-                    }
+                        };
+                        if let Some(account) = logout_account.as_deref() {
+                            abandon_send(events, &mut sends, account).await?;
+                            retries.remove(account);
+                            attempts.remove(account);
+                            if let Some(worker) = workers.remove(account) {
+                                worker.stop().await;
+                                helper.online.remove(account);
+                                publish(events, disconnected(account)).await?;
+                            }
+                            if active_account.as_deref() == Some(account) {
+                                jobs.abort_all();
+                                while jobs.join_next().await.is_some() {}
+                                generation = generation.wrapping_add(1);
+                                active_account = None;
+                                helper.login_active = None;
+                                helper.pending_login = None;
+                                helper.pending_sync = None;
+                                for request in helper.take_history_for(account) {
+                                    publish(
+                                        events,
+                                        HelperEvent::Error {
+                                            message: "native history interrupted".into(),
+                                            fetch_id: request.fetch_id,
+                                        },
+                                    )
+                                    .await?;
+                                }
+                            }
+                        }
+                        let responses = if let HelperCommand::Login { bundle_b64, .. } = &other
+                            && bundle_b64.len() > MAX_BUNDLE_BYTES
+                        {
+                            vec![HelperEvent::Error {
+                                message: "credential bundle too large".into(),
+                                fetch_id: None,
+                            }]
+                        } else {
+                            helper.dispatch(other)
+                        };
+                        for response in responses {
+                            publish(events, response).await?;
+                        }
+                        if let Some(account) = logout_account.filter(|account| !helper.accounts.contains(account))
+                            && helper.desktop_credentials
+                            && crate::credential_store::DesktopCredentialStore::delete(&account).await.is_err()
+                        {
+                            publish(events, HelperEvent::Error { message: "desktop credentials could not be forgotten".into(), fetch_id: None }).await?;
+                        }
                     }
                 }
-                line.zeroize();
-                if helper.shutdown_requested() || !terminated {
+                if helper.shutdown_requested() {
                     jobs.abort_all();
                     while jobs.join_next().await.is_some() {}
                     return Ok(());
                 }
                 if let Some((account, bootstrap)) = helper.pending_login.take() {
-                    abandon_send(writer, &mut sends, &account).await?;
+                    abandon_send(events, &mut sends, &account).await?;
                     retries.remove(&account);
                     attempts.remove(&account);
                     if let Some(worker) = workers.remove(&account) {
                         worker.stop().await;
                         let interrupted = helper.end_live_session(&account);
                         for request in interrupted {
-                            publish(writer, HelperEvent::Error { message: "native history interrupted".into(), fetch_id: request.fetch_id }).await?;
+                            publish(events, HelperEvent::Error { message: "native history interrupted".into(), fetch_id: request.fetch_id }).await?;
                         }
-                        publish(writer, disconnected(&account)).await?;
+                        publish(events, disconnected(&account)).await?;
                     }
                     generation = generation.wrapping_add(1);
                     let expected = generation;
@@ -818,7 +859,7 @@ where
                 let (account, request_id, ok) = result.map_err(std::io::Error::other)?;
                 mutating.remove(&account);
                 if let Some(request_id) = request_id {
-                    publish(writer, HelperEvent::CommandResult { request_id, ok, error: (!ok).then(|| "Reaction was not confirmed. Check the message before retrying.".into()) }).await?;
+                    publish(events, HelperEvent::CommandResult { request_id, ok, error: (!ok).then(|| "Reaction was not confirmed. Check the message before retrying.".into()) }).await?;
                     if !workers.contains_key(&account) && helper.confirmed.contains_key(&account) {
                         // Restore receive ownership without replaying the mutation.
                         helper.pending_sync = Some(account);
@@ -829,15 +870,15 @@ where
                     attempts.remove(&account);
                     if let Some(worker) = workers.remove(&account) { worker.stop().await; }
                     helper.online.remove(&account);
-                    publish(writer, disconnected(&account)).await?;
-                    let events = helper.logout(&account);
-                    let removed = events.iter().any(|event| matches!(event, HelperEvent::AccountRemoved { .. }));
-                    for event in events { publish(writer, event).await?; }
+                    publish(events, disconnected(&account)).await?;
+                    let logout_events = helper.logout(&account);
+                    let removed = logout_events.iter().any(|event| matches!(event, HelperEvent::AccountRemoved { .. }));
+                    for event in logout_events { publish(events, event).await?; }
                     if removed && helper.desktop_credentials && crate::credential_store::DesktopCredentialStore::delete(&account).await.is_err() {
-                        publish(writer, HelperEvent::Error { message: "Phone unpaired, but desktop credential cleanup failed.".into(), fetch_id: None }).await?;
+                        publish(events, HelperEvent::Error { message: "Phone unpaired, but desktop credential cleanup failed.".into(), fetch_id: None }).await?;
                     }
                 } else {
-                    publish(writer, HelperEvent::Error { message: "Phone unpairing was not confirmed. Saved credentials were retained; check linked devices before retrying.".into(), fetch_id: None}).await?;
+                    publish(events, HelperEvent::Error { message: "Phone unpairing was not confirmed. Saved credentials were retained; check linked devices before retrying.".into(), fetch_id: None}).await?;
                     if !workers.contains_key(&account) && helper.confirmed.contains_key(&account) {
                         // Recover receive only; never replay an uncertain unpair.
                         helper.pending_sync = Some(account);
@@ -850,14 +891,14 @@ where
                     LiveSignal::Output(output) => {
                         match output.event {
                             LiveEvent::Diagnostic(code) => {
-                                publish(writer, HelperEvent::Diagnostic { code }).await?;
+                                publish(events, HelperEvent::Diagnostic { code }).await?;
                             }
                             LiveEvent::Typing { conversation, participants } => {
-                                publish(writer, HelperEvent::Typing { account: account.clone(), conversation, participants }).await?;
+                                publish(events, HelperEvent::Typing { account: account.clone(), conversation, participants }).await?;
                             }
                             LiveEvent::SendResult { request_id, conversation, message, status } => {
                                 if sends.get(&account).is_some_and(|pending| pending.0 == request_id && pending.1 == conversation) {
-                                    publish(writer, HelperEvent::SendStatus { request_id, account: account.clone(), conversation, message, status: status.into() }).await?;
+                                    publish(events, HelperEvent::SendStatus { request_id, account: account.clone(), conversation, message, status: status.into() }).await?;
                                     sends.remove(&account);
                                 } else { continue; }
                             }
@@ -865,30 +906,30 @@ where
                                 if helper.inflight_history.as_ref().is_some_and(|request| request.account == account) {
                                     helper.inflight_history = None;
                                 }
-                                publish(writer, HelperEvent::Error { message: "native history content unavailable".into(), fetch_id }).await?;
+                                publish(events, HelperEvent::Error { message: "native history content unavailable".into(), fetch_id }).await?;
                             }
                             LiveEvent::MessageLookup { conversation, message, fetch_id } => {
-                                publish(writer, HelperEvent::MessageLookup { account: account.clone(), conversation, message: message.map(|message| wire_message(*message)), fetch_id }).await?;
+                                publish(events, HelperEvent::MessageLookup { account: account.clone(), conversation, message: message.map(|message| wire_message(*message)), fetch_id }).await?;
                             }
                             LiveEvent::Read { conversation, last_read_message, unread } => {
-                                publish(writer, HelperEvent::Read { account: account.clone(), conversation, last_read_message, unread }).await?;
+                                publish(events, HelperEvent::Read { account: account.clone(), conversation, last_read_message, unread }).await?;
                             }
                             LiveEvent::Online => {
                                 credential_waiters.remove(&account);
                                 helper.online.insert(account.clone());
                                 attempts.remove(&account);
-                                publish(writer, HelperEvent::Account { account: account.clone(), label: "Google Messages".into(), connected: true, authenticated: true }).await?;
+                                publish(events, HelperEvent::Account { account: account.clone(), label: "Google Messages".into(), connected: true, authenticated: true }).await?;
                             }
                             LiveEvent::Conversations(records) => {
                                 helper.conversations.retain(|(owner, _), _| owner != &account);
                                 if let Some(worker) = workers.get_mut(&account) { worker.ready = true; }
                                 for record in &records { helper.conversations.insert((account.clone(), record.id.local_id.clone()), record.clone()); }
                                 let generation = helper.next_conversation_generation();
-                                publish_page(writer, account.clone(), records, Some(generation)).await?;
+                                publish_page(events, account.clone(), records, Some(generation)).await?;
                             }
                             LiveEvent::ConversationUpdates(records) => {
                                 for record in &records { helper.conversations.insert((account.clone(), record.id.local_id.clone()), record.clone()); }
-                                publish_page(writer, account.clone(), records, None).await?;
+                                publish_page(events, account.clone(), records, None).await?;
                             }
                             LiveEvent::History { conversation, fetch_id, page } => {
                                 if helper.inflight_history.as_ref().is_some_and(|request| request.account == account) {
@@ -896,25 +937,25 @@ where
                                 }
                                 helper.remember_cursor(&account, &conversation, &page);
                                 if helper.save_cursor_links().is_err() {
-                                    publish(writer, HelperEvent::Error { message: "native history cursor storage failed".into(), fetch_id }).await?;
+                                    publish(events, HelperEvent::Error { message: "native history cursor storage failed".into(), fetch_id }).await?;
                                 } else {
-                                    publish_history(writer, account.clone(), conversation, fetch_id, page).await?;
+                                    publish_history(events, account.clone(), conversation, fetch_id, page).await?;
                                 }
                             }
                             LiveEvent::Messages { records, statuses, correlations } => {
-                                publish_message_updates(writer, account.clone(), records, statuses, correlations).await?;
+                                publish_message_updates(events, account.clone(), records, statuses, correlations).await?;
                             },
                         }
                         let _ = output.accepted.send(());
                     }
                     LiveSignal::Ended(result) => {
-                        abandon_send(writer, &mut sends, &account).await?;
+                        abandon_send(events, &mut sends, &account).await?;
                         if let Some(worker) = workers.remove(&account) { worker.stop().await; }
                         let interrupted = helper.end_live_session(&account);
                         for request in interrupted {
-                            publish(writer, HelperEvent::Error { message: "native history interrupted".into(), fetch_id: request.fetch_id }).await?;
+                            publish(events, HelperEvent::Error { message: "native history interrupted".into(), fetch_id: request.fetch_id }).await?;
                         }
-                        publish(writer, disconnected(&account)).await?;
+                        publish(events, disconnected(&account)).await?;
                         if mutating.contains(&account) { continue; }
                         if matches!(result, Err(crate::ProbeError::RegistrationRenewalDue)) {
                             // The old receive owner has stopped. Restore from
@@ -941,7 +982,7 @@ where
                                 crate::ProbeError::RpcErrorWithReason(_, reason) => format!("rpc_reason, {reason:?}"),
                                 _ => error.code().to_owned(),
                             };
-                            publish(writer, HelperEvent::Error { message: format!("native receive ended ({category})"), fetch_id: None}).await?;
+                            publish(events, HelperEvent::Error { message: format!("native receive ended ({category})"), fetch_id: None}).await?;
                         }
                     }
                 }
@@ -956,7 +997,7 @@ where
                     LoginProgress::FinalSendAccepted => "Final pairing request received HTTP acceptance. Waiting for phone confirmation.".to_owned(),
                     LoginProgress::Verification(symbol) => format!("Confirm {symbol} on your phone."),
                 };
-                publish(writer, HelperEvent::Pairing { account, prompt }).await?;
+                publish(events, HelperEvent::Pairing { account, prompt }).await?;
             }
             Some(completed) = jobs.join_next(), if !jobs.is_empty() => {
                 let (expected, account, result) = match completed {
@@ -964,7 +1005,7 @@ where
                     Err(_) => {
                         helper.login_active = None;
                         active_account = None;
-                        publish(writer, HelperEvent::Error { message: "native operation interrupted".into(), fetch_id: None}).await?;
+                        publish(events, HelperEvent::Error { message: "native operation interrupted".into(), fetch_id: None}).await?;
                         continue;
                     }
                 };
@@ -981,7 +1022,7 @@ where
                     LoginProgress::FinalSendAccepted => "Final pairing request received HTTP acceptance. Waiting for phone confirmation.".to_owned(),
                     LoginProgress::Verification(symbol) => format!("Confirm {symbol} on your phone."),
                     };
-                    publish(writer, HelperEvent::Pairing { account: account.clone(), prompt }).await?;
+                    publish(events, HelperEvent::Pairing { account: account.clone(), prompt }).await?;
                 }
                 helper.login_active = None;
                 active_account = None;
@@ -989,12 +1030,12 @@ where
                     Ok(WorkOutcome::Login(LoginOutcome::Ready)) => {}
                     Ok(WorkOutcome::Login(LoginOutcome::CredentialsSaved)) => {
                         helper.pending_sync = Some(account.clone());
-                        publish(writer, HelperEvent::Pairing { account, prompt: "Native account verified. Google authentication saved in the desktop credential store. Messaging startup is pending.".into() }).await?;
+                        publish(events, HelperEvent::Pairing { account, prompt: "Native account verified. Google authentication saved in the desktop credential store. Messaging startup is pending.".into() }).await?;
                     }
                     Ok(WorkOutcome::Login(LoginOutcome::PhoneConfirmed { pairing, acknowledgement_accepted, credential_error })) => {
                         helper.confirmed.insert(account.clone(), *pairing);
                         if credential_error.is_none() { helper.pending_sync = Some(account.clone()); }
-                        publish(writer, HelperEvent::Account {
+                        publish(events, HelperEvent::Account {
                             account: account.clone(), label: "Google Messages (offline)".into(),
                             connected: false, authenticated: false,
                         }).await?;
@@ -1006,10 +1047,10 @@ where
                         let prompt = if let Some(error) = credential_error {
                             format!("{prompt} Google authentication was not saved ({error:?}); sign in again, do not pair again.")
                         } else { prompt.into() };
-                        publish(writer, HelperEvent::Pairing { account, prompt }).await?;
+                        publish(events, HelperEvent::Pairing { account, prompt }).await?;
                     }
                     Err(error) => {
-                        publish(writer, HelperEvent::Pairing {
+                        publish(events, HelperEvent::Pairing {
                             account,
                             prompt: login_failure_prompt(&error),
                         }).await?;

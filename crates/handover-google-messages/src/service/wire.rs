@@ -95,14 +95,14 @@ pub(super) struct HistoryRequest {
     pub(super) fetch_id: Option<u64>,
 }
 
-pub(super) async fn publish_history<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish_history(
+    events: &mpsc::Sender<HelperEvent>,
     account: String,
     conversation: String,
     fetch_id: Option<u64>,
     page: crate::history::HistoryPage,
 ) -> std::io::Result<()> {
-    publish_messages(writer, account, conversation, fetch_id, page, true).await
+    publish_messages(events, account, conversation, fetch_id, page, true).await
 }
 
 pub(super) fn wire_message(message: handover_core::Message) -> crate::contract::WireMessage {
@@ -138,82 +138,45 @@ pub(super) fn wire_message(message: handover_core::Message) -> crate::contract::
     }
 }
 
-pub(super) async fn publish_messages<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish_messages(
+    events: &mpsc::Sender<HelperEvent>,
     account: String,
     conversation: String,
     fetch_id: Option<u64>,
     page: crate::history::HistoryPage,
     history: bool,
 ) -> std::io::Result<()> {
-    let mut event = HelperEvent::Messages {
-        account,
-        conversation,
-        messages: Vec::new(),
-        cursor_next: None,
-        page_complete: false,
-        full: false,
-        generation: None,
-        fetch_id,
-    };
-    for message in page.messages {
-        let wire = wire_message(message);
-        let HelperEvent::Messages { messages, .. } = &mut event else {
-            unreachable!()
-        };
-        messages.push(wire);
-        if encode(&event).len() > MAX_HELPER_LINE_BYTES {
-            let HelperEvent::Messages { messages, .. } = &mut event else {
-                unreachable!()
-            };
-            let last = messages.pop().expect("just added");
-            if messages.is_empty() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "native message exceeds helper contract bound",
-                ));
-            }
-            publish(writer, event.clone()).await?;
-            let HelperEvent::Messages { messages, .. } = &mut event else {
-                unreachable!()
-            };
-            messages.clear();
-            messages.push(last);
-        }
-    }
-    let HelperEvent::Messages {
-        page_complete,
-        cursor_next,
-        ..
-    } = &mut event
-    else {
-        unreachable!()
-    };
-    *page_complete = history;
-    *cursor_next = page.cursor_next;
-    if encode(&event).len() > MAX_HELPER_LINE_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "native message page exceeds helper contract bound",
-        ));
-    }
-    publish(writer, event).await
+    let messages = page.messages.into_iter().map(wire_message).collect();
+    publish(
+        events,
+        HelperEvent::Messages {
+            account,
+            conversation,
+            messages,
+            cursor_next: page.cursor_next,
+            page_complete: history,
+            full: false,
+            generation: None,
+            fetch_id,
+        },
+    )
+    .await
 }
 
-pub(super) async fn publish_message_updates<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish_message_updates(
+    events: &mpsc::Sender<HelperEvent>,
     account: String,
     records: Vec<handover_core::messaging::Message>,
     statuses: Vec<(handover_core::messaging::MessageId, &'static str)>,
     correlations: Vec<(String, handover_core::messaging::MessageId)>,
 ) -> std::io::Result<()> {
-    publish_push_messages(writer, account.clone(), records).await?;
+    publish_push_messages(events, account.clone(), records).await?;
     for (request_id, id) in correlations {
         let Some((_, status)) = statuses.iter().find(|(message, _)| *message == id) else {
             continue;
         };
         publish(
-            writer,
+            events,
             HelperEvent::SendStatus {
                 request_id,
                 account: account.clone(),
@@ -226,7 +189,7 @@ pub(super) async fn publish_message_updates<W: AsyncWrite + Unpin>(
     }
     for (id, status) in statuses {
         publish(
-            writer,
+            events,
             HelperEvent::Status {
                 account: account.clone(),
                 conversation: id.conversation_id.local_id,
@@ -239,8 +202,8 @@ pub(super) async fn publish_message_updates<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-pub(super) async fn publish_push_messages<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish_push_messages(
+    events: &mpsc::Sender<HelperEvent>,
     account: String,
     records: Vec<handover_core::messaging::Message>,
 ) -> std::io::Result<()> {
@@ -253,7 +216,7 @@ pub(super) async fn publish_push_messages<W: AsyncWrite + Unpin>(
     }
     for (conversation, messages) in threads {
         publish_messages(
-            writer,
+            events,
             account.clone(),
             conversation,
             None,
@@ -271,95 +234,34 @@ pub(super) async fn publish_push_messages<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-pub(super) async fn publish_page<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish_page(
+    events: &mpsc::Sender<HelperEvent>,
     account: String,
     page: Vec<handover_core::messaging::Conversation>,
     generation: Option<u64>,
 ) -> std::io::Result<()> {
-    let mut chunks: Vec<Vec<crate::contract::WireConversation>> = Vec::new();
-    let mut current = Vec::new();
-    for conversation in page {
-        current.push(wire_conversation(conversation));
-        let event = HelperEvent::Conversations {
-            account: account.clone(),
-            conversations: current.clone(),
-            full: false,
-            generation,
-        };
-        if encode(&event).len() > MAX_HELPER_LINE_BYTES {
-            let overflow = current.pop().expect("just added");
-            if current.is_empty() {
-                publish(
-                    writer,
-                    HelperEvent::Error {
-                        message: "native conversation exceeds helper contract bound".into(),
-                        fetch_id: None,
-                    },
-                )
-                .await?;
-                continue;
-            }
-            chunks.push(std::mem::take(&mut current));
-            current.push(overflow);
-            let event = HelperEvent::Conversations {
-                account: account.clone(),
-                conversations: current.clone(),
-                full: false,
-                generation,
-            };
-            if encode(&event).len() > MAX_HELPER_LINE_BYTES {
-                current.clear();
-                publish(
-                    writer,
-                    HelperEvent::Error {
-                        message: "native conversation exceeds helper contract bound".into(),
-                        fetch_id: None,
-                    },
-                )
-                .await?;
-            }
-        }
-    }
-    if !current.is_empty() {
-        chunks.push(current);
-    }
-    if chunks.is_empty() {
-        if generation.is_some() {
-            publish(
-                writer,
-                HelperEvent::Conversations {
-                    account,
-                    conversations: Vec::new(),
-                    full: true,
-                    generation,
-                },
-            )
-            .await?;
-        }
+    let conversations: Vec<_> = page.into_iter().map(wire_conversation).collect();
+    if conversations.is_empty() && generation.is_none() {
         return Ok(());
     }
-    let last = chunks.len() - 1;
-    for (index, conversations) in chunks.into_iter().enumerate() {
-        publish(
-            writer,
-            HelperEvent::Conversations {
-                account: account.clone(),
-                conversations,
-                full: generation.is_some() && index == last,
-                generation,
-            },
-        )
-        .await?;
-    }
-    Ok(())
+    publish(
+        events,
+        HelperEvent::Conversations {
+            account,
+            conversations,
+            full: generation.is_some(),
+            generation,
+        },
+    )
+    .await
 }
 
-pub(super) async fn publish<W: AsyncWrite + Unpin>(
-    writer: &mut W,
+pub(super) async fn publish(
+    events: &mpsc::Sender<HelperEvent>,
     event: HelperEvent,
 ) -> std::io::Result<()> {
-    writer.write_all(encode(&event).as_bytes()).await?;
-    writer.write_all(b"\n").await?;
-    writer.flush().await
+    events
+        .send(event)
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "event receiver closed"))
 }
