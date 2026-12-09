@@ -759,6 +759,48 @@ where
                             publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
                         }
                     }
+                    HelperCommand::DeleteMessage { request_id, account, conversation, message } => {
+                        let allowed = helper.online.contains(&account) && !sends.contains_key(&account)
+                            && !mutating.contains(&account) && helper.conversations.get(&(account.clone(), conversation.clone())).is_some_and(|model| model.capabilities.contains(&handover_core::messaging::MessagingCapability::MessageDeleteOwn));
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let command = LiveCommand::DeleteMessage { conversation, message, result };
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, Some(request_id), ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        }
+                    }
+                    HelperCommand::Typing { account, conversation } => {
+                        let allowed = helper.online.contains(&account)
+                            && !mutating.contains(&account)
+                            && helper.conversations.get(&(account.clone(), conversation.clone())).is_some_and(|model| model.capabilities.contains(&handover_core::messaging::MessagingCapability::TypingSend));
+                        if allowed && let Some(worker) = workers.get(&account) {
+                            let _ = worker.commands.try_send(LiveCommand::Typing { conversation });
+                        }
+                    }
+                    HelperCommand::OpenConversation { request_id, account, addresses } => {
+                        let allowed = helper.online.contains(&account)
+                            && !sends.contains_key(&account)
+                            && !mutating.contains(&account)
+                            && !addresses.is_empty();
+                        let (result, completion) = tokio::sync::oneshot::channel();
+                        let command = LiveCommand::OpenConversation { addresses, result };
+                        let queued = allowed && mutations.len() < 8 && workers.get(&account).is_some_and(|worker| worker.commands.try_send(command).is_ok());
+                        if queued {
+                            mutating.insert(account.clone());
+                            mutations.spawn(async move {
+                                let ok = tokio::time::timeout(std::time::Duration::from_secs(25), completion).await.ok().and_then(Result::ok).unwrap_or(false);
+                                (account, Some(request_id), ok)
+                            });
+                        } else {
+                            publish(events, HelperEvent::CommandResult { request_id, ok: false, error: Some(UNAVAILABLE.into()) }).await?;
+                        }
+                    }
                     HelperCommand::Logout { account } if helper.confirmed.contains_key(&account) => {
                         let allowed = helper.online.contains(&account) && !sends.contains_key(&account) && !mutating.contains(&account);
                         let (result, completion) = tokio::sync::oneshot::channel();

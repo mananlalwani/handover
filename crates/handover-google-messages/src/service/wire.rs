@@ -55,6 +55,12 @@ pub(super) fn wire_conversation(
                 handover_core::messaging::MessagingCapability::ReadReceipts => {
                     Some("read_receipts".to_owned())
                 }
+                handover_core::messaging::MessagingCapability::TypingSend => {
+                    Some("typing_send".to_owned())
+                }
+                handover_core::messaging::MessagingCapability::MessageDeleteOwn => {
+                    Some("message_delete_own".to_owned())
+                }
                 _ => None,
             })
             .collect(),
