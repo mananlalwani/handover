@@ -376,14 +376,23 @@ fn apply_backend_event(
         StateEvent::Call(CallEvent::Updated(call))
             if call.phase == handover_core::CallPhase::OffHook =>
         {
-            ACTIVE_CALLS.lock().unwrap().insert(call.device_id.clone())
+            ACTIVE_CALLS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(call.device_id.clone())
         }
         StateEvent::Call(CallEvent::Updated(call)) => {
-            ACTIVE_CALLS.lock().unwrap().remove(&call.device_id);
+            ACTIVE_CALLS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&call.device_id);
             false
         }
         StateEvent::Call(CallEvent::Removed(id)) => {
-            ACTIVE_CALLS.lock().unwrap().remove(id);
+            ACTIVE_CALLS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(id);
             false
         }
         _ => false,

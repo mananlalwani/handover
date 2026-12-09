@@ -130,7 +130,10 @@ impl Drop for Export {
     fn drop(&mut self) {
         // In-flight object-server handlers may retain a connection clone. Deny
         // commands immediately, before async connection closure finishes.
-        self.state.write().unwrap().active = false;
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active = false;
     }
 }
 

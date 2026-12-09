@@ -78,7 +78,11 @@ impl NativeBackend {
         else {
             return Err(NativeError::InvalidFrame);
         };
-        if id != peer_fp || name.is_empty() || name.len() > 128 {
+        if id != peer_fp
+            || name.is_empty()
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+        {
             return Err(NativeError::InvalidFrame);
         }
         // Every ceremony gets a fresh nonce. The hello carries only its
@@ -895,13 +899,33 @@ impl NativeBackend {
                         return Err(NativeError::InvalidFrame);
                     }
                     let response = match list_local_directory(&id, &path) {
-                        Ok(entries) => Message::FilesystemEntries {
-                            protocol: WIRE_VERSION,
-                            request_id,
-                            path,
-                            entries,
-                            cursor_next: None,
-                        },
+                        Ok(mut entries) => {
+                            let mut response = Message::FilesystemEntries {
+                                protocol: WIRE_VERSION,
+                                request_id: request_id.clone(),
+                                path: path.clone(),
+                                entries: Vec::new(),
+                                cursor_next: None,
+                            };
+                            while !entries.is_empty() {
+                                let candidate = Message::FilesystemEntries {
+                                    protocol: WIRE_VERSION,
+                                    request_id: request_id.clone(),
+                                    path: path.clone(),
+                                    entries: entries.clone(),
+                                    cursor_next: None,
+                                };
+                                if serde_json::to_vec(&candidate)
+                                    .is_ok_and(|encoded| encoded.len() <= MAX_FRAME)
+                                {
+                                    response = candidate;
+                                    break;
+                                }
+                                let next_len = (entries.len() / 2).max(entries.len() - 1);
+                                entries.truncate(next_len);
+                            }
+                            response
+                        }
                         Err(_) => Message::FilesystemFailure {
                             protocol: WIRE_VERSION,
                             request_id,

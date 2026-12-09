@@ -330,7 +330,10 @@ fn action_target(
 
 async fn launch_with(exe: &std::path::Path, account: &str, thread: &str, reply: bool) {
     let mut command = Command::new(exe);
-    command.args(["--account", account, "--conversation", thread]);
+    command.args([
+        format!("--account={account}"),
+        format!("--conversation={thread}"),
+    ]);
     if reply {
         command.arg("--reply");
     }
@@ -933,7 +936,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tokio::fs::read_to_string(&capture).await.unwrap(),
-            "--account\nfixture\n--conversation\nthread\n"
+            "--account=fixture\n--conversation=thread\n"
         );
         NotifyService::action_invoked(emitter.signal_emitter(), id, "reply")
             .await

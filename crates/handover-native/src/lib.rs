@@ -1411,12 +1411,28 @@ impl NativeBackend {
             let backend = self.clone();
             let event = event.clone();
             std::thread::spawn(move || {
+                struct SessionSlotGuard {
+                    backend: NativeBackend,
+                    source: IpAddr,
+                }
+                impl Drop for SessionSlotGuard {
+                    fn drop(&mut self) {
+                        let mut inner = self
+                            .backend
+                            .inner
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        inner.sessions = inner.sessions.saturating_sub(1);
+                        release_source(&mut inner, self.source);
+                    }
+                }
+                let _guard = SessionSlotGuard {
+                    backend: backend.clone(),
+                    source,
+                };
                 if let Err(error) = backend.handle(stream, &event) {
                     tracing::debug!(%error, "native connection ended");
                 }
-                let mut inner = backend.inner.lock().unwrap();
-                inner.sessions -= 1;
-                release_source(&mut inner, source);
             });
         }
         Ok(())

@@ -1349,14 +1349,16 @@ async fn audio_controls_response(
             conversation_id: None,
         };
     }
-    match result.await {
-        Ok(Ok(snapshot)) => ServerPayload::AudioControls { snapshot },
-        Ok(Err(handover_core::AudioControlFailure::Unavailable)) | Err(_) => ServerPayload::Error {
-            code: ErrorCode::BackendUnavailable,
-            message: "desktop audio controls are unavailable".into(),
-            conversation_id: None,
-        },
-        Ok(Err(_)) => ServerPayload::Error {
+    match tokio::time::timeout(Duration::from_secs(10), result).await {
+        Ok(Ok(Ok(snapshot))) => ServerPayload::AudioControls { snapshot },
+        Ok(Ok(Err(handover_core::AudioControlFailure::Unavailable))) | Ok(Err(_)) | Err(_) => {
+            ServerPayload::Error {
+                code: ErrorCode::BackendUnavailable,
+                message: "desktop audio controls are unavailable".into(),
+                conversation_id: None,
+            }
+        }
+        Ok(Ok(Err(_))) => ServerPayload::Error {
             code: ErrorCode::BackendRejected,
             message: "desktop audio routing change was rejected".into(),
             conversation_id: None,

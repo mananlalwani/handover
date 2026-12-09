@@ -29,7 +29,8 @@ pub(crate) fn generate_identity() -> Result<(PKey<Private>, X509), NativeError> 
     cert.set_subject_name(&subject)?;
     cert.set_issuer_name(&subject)?;
     cert.set_pubkey(&key)?;
-    let not_before = Asn1Time::days_from_now(0)?;
+    let now_unix = jiff::Timestamp::now().as_second();
+    let not_before = Asn1Time::from_unix(now_unix.saturating_sub(24 * 60 * 60))?;
     let not_after = Asn1Time::days_from_now(3650)?;
     cert.set_not_before(not_before.as_ref())?;
     cert.set_not_after(not_after.as_ref())?;

@@ -231,10 +231,13 @@ impl Browser {
         let path = self.path.clone();
         let id = self.id.clone();
         std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .unwrap();
+            else {
+                let _ = sender.send_blocking(None);
+                return;
+            };
             let result = runtime.block_on(async {
                 tokio::time::timeout(std::time::Duration::from_secs(10), async {
                     let mut client = handover_ipc::Client::connect_to(path).await?;
