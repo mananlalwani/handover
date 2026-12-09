@@ -405,8 +405,13 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                .map_err(|_| ())?;
+            if tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                .await
+                .is_err()
+            {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(());
+            }
         }
         return Ok(WaylandClipboard::File {
             path,
@@ -439,45 +444,63 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
                 .and_then(|url| url.to_file_path().ok())
         })
     {
-        let metadata = fs::metadata(&path).map_err(|_| ())?;
-        if metadata.is_file() && metadata.len() <= 10 * 1024 * 1024 {
-            let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
-            let extension = Path::new(name)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .unwrap_or("octet-stream");
-            let mime = match extension.to_ascii_lowercase().as_str() {
-                "png" => "image/png",
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "webp" => "image/webp",
-                "pdf" => "application/pdf",
-                _ => "application/octet-stream",
-            };
-            let copy = runtime_directory().map_err(|_| ())?.join(format!(
-                "handover-clipboard-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| ())?
-                    .as_nanos(),
-                name
-            ));
-            // Private runtime temp, created exclusively as 0600:
-            // clipboard-selected files must never pass through
-            // the shared temp directory.
-            {
+        let staged =
+            tokio::task::spawn_blocking(move || -> Result<Option<(PathBuf, String)>, ()> {
+                use std::io::Read;
                 use std::os::unix::fs::OpenOptionsExt;
-                let mut staged = std::fs::OpenOptions::new();
-                staged.write(true).create_new(true).mode(0o600);
-                let mut staged = staged.open(&copy).map_err(|_| ())?;
-                let mut source = std::fs::File::open(&path).map_err(|_| ())?;
-                std::io::copy(&mut source, &mut staged).map_err(|_| ())?;
-            }
-            return Ok(WaylandClipboard::File {
-                path: copy,
-                mime: mime.to_owned(),
-            });
+                const MAX_CLIPBOARD_FILE: u64 = 10 * 1024 * 1024;
+                let metadata = fs::metadata(&path).map_err(|_| ())?;
+                if !metadata.is_file() || metadata.len() > MAX_CLIPBOARD_FILE {
+                    return Ok(None);
+                }
+                let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("octet-stream");
+                let mime = match extension.to_ascii_lowercase().as_str() {
+                    "png" => "image/png",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "gif" => "image/gif",
+                    "webp" => "image/webp",
+                    "pdf" => "application/pdf",
+                    _ => "application/octet-stream",
+                };
+                let copy = runtime_directory().map_err(|_| ())?.join(format!(
+                    "handover-clipboard-{}-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| ())?
+                        .as_nanos(),
+                    name
+                ));
+                // Private runtime temp, created exclusively as 0600:
+                // clipboard-selected files must never pass through
+                // the shared temp directory.
+                let result = (|| -> Result<(), ()> {
+                    let mut staged = std::fs::OpenOptions::new();
+                    staged.write(true).create_new(true).mode(0o600);
+                    let mut staged = staged.open(&copy).map_err(|_| ())?;
+                    let source = std::fs::File::open(&path).map_err(|_| ())?;
+                    let copied =
+                        std::io::copy(&mut source.take(MAX_CLIPBOARD_FILE + 1), &mut staged)
+                            .map_err(|_| ())?;
+                    if copied > MAX_CLIPBOARD_FILE {
+                        return Err(());
+                    }
+                    Ok(())
+                })();
+                if result.is_err() {
+                    let _ = fs::remove_file(&copy);
+                    return Err(());
+                }
+                Ok(Some((copy, mime.to_owned())))
+            })
+            .await
+            .map_err(|_| ())??;
+        if let Some((copy, mime)) = staged {
+            return Ok(WaylandClipboard::File { path: copy, mime });
         }
     }
     let plain_mime = offered

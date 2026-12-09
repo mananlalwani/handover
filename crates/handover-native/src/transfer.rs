@@ -101,6 +101,7 @@ pub(crate) fn list_directory_under(
     let mut entries = Vec::new();
     for entry in fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
         .map_err(|_| unavailable())?
+        .take(4096)
     {
         let entry = entry.map_err(|_| unavailable())?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -118,11 +119,9 @@ pub(crate) fn list_directory_under(
             directory: metadata.is_dir(),
             size: metadata.is_file().then_some(metadata.len()),
         });
-        if entries.len() >= 512 {
-            break;
-        }
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
+    entries.truncate(512);
     Ok(entries)
 }
 

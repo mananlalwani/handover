@@ -119,20 +119,27 @@ where
         .await?;
         return Ok(true);
     };
-    let result = native_backend()
-        .ok_or(handover_native::NativeCommandError::Offline)
-        .and_then(|native| {
+    let result = match native_backend() {
+        None => Err(handover_native::NativeCommandError::Offline),
+        Some(native) => {
             if is_file {
-                let path = Url::parse(&url)
+                let staged = match Url::parse(&url)
                     .ok()
                     .and_then(|url| url.to_file_path().ok())
-                    .ok_or(handover_native::NativeCommandError::QueueFull)?;
-                // Copy into private staging before queueing: the
-                // backend opens the path later, and the source may
-                // live in a directory writable by another local user.
-                let staged = crate::send_staging::stage_send_file(&path)
-                    .map_err(|_| handover_native::NativeCommandError::QueueFull)?;
-                match native.share_file(peer_id, staged.clone()) {
+                {
+                    Some(path) => tokio::task::spawn_blocking(move || {
+                        // Copy into private staging before queueing: the
+                        // backend opens the path later, and the source may
+                        // live in a directory writable by another local user.
+                        crate::send_staging::stage_send_file(&path)
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or(handover_native::NativeCommandError::QueueFull),
+                    None => Err(handover_native::NativeCommandError::QueueFull),
+                };
+                staged.and_then(|staged| match native.share_file(peer_id, staged.clone()) {
                     Ok(transfer_id) => {
                         crate::send_staging::note_accepted(&transfer_id, &staged);
                         Ok(transfer_id)
@@ -144,11 +151,12 @@ where
                         }
                         Err(error)
                     }
-                }
+                })
             } else {
                 native.share_url(peer_id, url)
             }
-        });
+        }
+    };
     let response = native_execution_response(
         Some(result.map(|transfer_id| ServerPayload::ShareAccepted {
             device_id,

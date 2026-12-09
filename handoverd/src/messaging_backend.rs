@@ -476,6 +476,43 @@ impl MessagingHub {
                 (fetch_id, receiver, true)
             }
         };
+        let mut lookup_guard = if start {
+            struct MessageLookupGuard {
+                hub: MessagingHub,
+                id: handover_core::MessageId,
+                fetch_id: u64,
+                disarmed: bool,
+            }
+            impl Drop for MessageLookupGuard {
+                fn drop(&mut self) {
+                    if self.disarmed {
+                        return;
+                    }
+                    let hub = self.hub.clone();
+                    let id = self.id.clone();
+                    let fetch_id = self.fetch_id;
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            let mut lookups = hub.inner.message_lookups.lock().await;
+                            if lookups
+                                .get(&id)
+                                .is_some_and(|lookup| lookup.fetch_id == fetch_id)
+                            {
+                                lookups.remove(&id);
+                            }
+                        });
+                    }
+                }
+            }
+            Some(MessageLookupGuard {
+                hub: self.clone(),
+                id: id.clone(),
+                fetch_id,
+                disarmed: false,
+            })
+        } else {
+            None
+        };
         if start
             && let Err(error) = self
                 .fire(HelperCommand::FetchMessage {
@@ -486,6 +523,9 @@ impl MessagingHub {
                 })
                 .await
         {
+            if let Some(guard) = lookup_guard.as_mut() {
+                guard.disarmed = true;
+            }
             let mut lookups = self.inner.message_lookups.lock().await;
             if lookups
                 .get(&id)
@@ -508,6 +548,9 @@ impl MessagingHub {
         })
         .await
         .unwrap_or(Err(HelperCallError::Timeout));
+        if let Some(guard) = lookup_guard.as_mut() {
+            guard.disarmed = true;
+        }
         let mut lookups = self.inner.message_lookups.lock().await;
         if lookups
             .get(&id)
@@ -527,16 +570,20 @@ impl MessagingHub {
         limit: u32,
         cursor: Option<String>,
     ) -> Result<(), HelperCallError> {
+        struct FetchWaiterGuard(MessagingHub);
+        impl Drop for FetchWaiterGuard {
+            fn drop(&mut self) {
+                self.0.inner.fetch_waiters.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
         let key = (account.to_string(), conversation.to_string());
         if self.inner.fetch_waiters.fetch_add(1, Ordering::Relaxed) >= MAX_IN_FLIGHT {
             self.inner.fetch_waiters.fetch_sub(1, Ordering::Relaxed);
             return Err(HelperCallError::Busy);
         }
-        let result = self
-            .fetch_serialized(&key, account, conversation, limit, cursor)
-            .await;
-        self.inner.fetch_waiters.fetch_sub(1, Ordering::Relaxed);
-        result
+        let _waiter_guard = FetchWaiterGuard(self.clone());
+        self.fetch_serialized(&key, account, conversation, limit, cursor)
+            .await
     }
 
     async fn fetch_serialized(
@@ -547,6 +594,46 @@ impl MessagingHub {
         limit: u32,
         cursor: Option<String>,
     ) -> Result<(), HelperCallError> {
+        struct SerializerGuard {
+            hub: MessagingHub,
+            key: (String, String),
+            disarmed: bool,
+        }
+        impl Drop for SerializerGuard {
+            fn drop(&mut self) {
+                if self.disarmed {
+                    return;
+                }
+                let hub = self.hub.clone();
+                let key = self.key.clone();
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        hub.release_serializer(&key).await;
+                    });
+                }
+            }
+        }
+        struct ActiveFetchGuard {
+            hub: MessagingHub,
+            key: (String, String),
+            fetch_id: u64,
+            disarmed: bool,
+        }
+        impl Drop for ActiveFetchGuard {
+            fn drop(&mut self) {
+                if self.disarmed {
+                    return;
+                }
+                let hub = self.hub.clone();
+                let key = self.key.clone();
+                let fetch_id = self.fetch_id;
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        hub.take_fetch(&key, fetch_id).await;
+                    });
+                }
+            }
+        }
         let serial_key = (account.to_string(), String::new());
         let serializer = {
             let mut locks = self.inner.fetch_locks.lock().await;
@@ -559,6 +646,11 @@ impl MessagingHub {
             serializer.waiters += 1;
             serializer.lock.clone()
         };
+        let mut serializer_guard = SerializerGuard {
+            hub: self.clone(),
+            key: serial_key.clone(),
+            disarmed: false,
+        };
         let _guard = serializer.lock().await;
         let fetch_id = self.inner.counter.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
@@ -569,6 +661,12 @@ impl MessagingHub {
                 .await
                 .insert(key.clone(), (fetch_id, limit, cursor.clone(), tx));
         }
+        let mut fetch_guard = ActiveFetchGuard {
+            hub: self.clone(),
+            key: key.clone(),
+            fetch_id,
+            disarmed: false,
+        };
         if let Err(error) = self
             .submit(HelperCommand::FetchHistory {
                 account: account.into(),
@@ -579,21 +677,31 @@ impl MessagingHub {
             })
             .await
         {
+            fetch_guard.disarmed = true;
             self.take_fetch(key, fetch_id).await;
+            serializer_guard.disarmed = true;
             self.release_serializer(&serial_key).await;
             return Err(error);
         }
         let outcome = match tokio::time::timeout(COMMAND_TIMEOUT, rx).await {
-            Ok(Ok(Ok(()))) => Ok(()),
-            Ok(Ok(Err(()))) | Ok(Err(_)) => Err(HelperCallError::Unavailable),
+            Ok(Ok(Ok(()))) => {
+                fetch_guard.disarmed = true;
+                Ok(())
+            }
+            Ok(Ok(Err(()))) | Ok(Err(_)) => {
+                fetch_guard.disarmed = true;
+                Err(HelperCallError::Unavailable)
+            }
             Err(_) => {
                 // Drop only our own waiter. Without this, the next
                 // page_complete would consume a completion that
                 // belongs to a later fetch.
+                fetch_guard.disarmed = true;
                 self.take_fetch(key, fetch_id).await;
                 Err(HelperCallError::Timeout)
             }
         };
+        serializer_guard.disarmed = true;
         self.release_serializer(&serial_key).await;
         outcome
     }

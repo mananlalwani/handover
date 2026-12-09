@@ -148,13 +148,19 @@ where
         .await?;
         return Ok(true);
     };
-    // Bound outbound attachments before the helper ever reads them.
-    let oversized = std::fs::metadata(&path)
-        .map(|metadata| {
-            !metadata.is_file() || metadata.len() > handover_gmessages::staging::MAX_STAGED_BYTES
-        })
-        .unwrap_or(true);
-    if oversized {
+    // Bound and copy outbound attachments into daemon-owned staging off the
+    // async worker thread before the helper opens them.
+    let staged = tokio::task::spawn_blocking(move || {
+        let metadata = std::fs::metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.len() > handover_gmessages::staging::MAX_STAGED_BYTES {
+            return None;
+        }
+        handover_gmessages::staging::stage_send_copy(&path).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(staged) = staged else {
         write_json_line(
             writer,
             &ServerMessage::protocol_error(
@@ -164,24 +170,6 @@ where
         )
         .await?;
         return Ok(true);
-    }
-    // Copy into daemon-owned staging before the helper opens it: the
-    // source may live in a directory writable by another local user.
-    // The adapter accepts this root and opens the private copy;
-    // retention sweeps it later (see operations docs).
-    let staged = match handover_gmessages::staging::stage_send_copy(&path) {
-        Ok(staged) => staged,
-        Err(_) => {
-            write_json_line(
-                writer,
-                &ServerMessage::protocol_error(
-                    ErrorCode::InvalidMessagingCommand,
-                    "file is not usable",
-                ),
-            )
-            .await?;
-            return Ok(true);
-        }
     };
     let path = staged.to_str().map(str::to_string);
     let Some(path) = path else {
@@ -239,6 +227,7 @@ where
         .await?;
         return Ok(true);
     }
+    let mut staged_files: Vec<PathBuf> = Vec::new();
     let mut paths = Vec::new();
     for file_url in &file_urls {
         let path = match validate_file_url(file_url)
@@ -249,6 +238,11 @@ where
         {
             Some(path) => path,
             None => {
+                for staged in &staged_files {
+                    if let Some(dir) = staged.parent() {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                }
                 write_json_line(
                     writer,
                     &ServerMessage::protocol_error(
@@ -260,10 +254,19 @@ where
                 return Ok(true);
             }
         };
-        let staged = path
-            .to_str()
-            .and_then(|path| handover_gmessages::staging::stage_send_copy(path).ok());
-        let Some(staged) = staged.and_then(|path| path.to_str().map(str::to_owned)) else {
+        let staged = tokio::task::spawn_blocking(move || {
+            path.to_str()
+                .and_then(|path| handover_gmessages::staging::stage_send_copy(path).ok())
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(staged_path) = staged else {
+            for staged in &staged_files {
+                if let Some(dir) = staged.parent() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
             write_json_line(
                 writer,
                 &ServerMessage::protocol_error(
@@ -274,7 +277,27 @@ where
             .await?;
             return Ok(true);
         };
-        paths.push(staged);
+        let Some(staged_str) = staged_path.to_str().map(str::to_owned) else {
+            if let Some(dir) = staged_path.parent() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            for staged in &staged_files {
+                if let Some(dir) = staged.parent() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+            write_json_line(
+                writer,
+                &ServerMessage::protocol_error(
+                    ErrorCode::InvalidMessagingCommand,
+                    "attachment is not usable",
+                ),
+            )
+            .await?;
+            return Ok(true);
+        };
+        staged_files.push(staged_path);
+        paths.push(staged_str);
     }
     let account = conversation_id.account_id.as_str().to_owned();
     let conversation = conversation_id.local_id.clone();
