@@ -1,20 +1,20 @@
-//! Disposable Linux desktop integration client. The daemon remains the source of truth.
+//! In-process Linux desktop integration (notifications and MPRIS).
+mod host;
 mod media;
 mod media_player;
 mod messaging_notifications;
 mod model;
-pub use media::run as run_media;
-pub use messaging_notifications::run_messages;
+pub(crate) use host::DesktopHost;
+pub(crate) use media::run as run_media;
+pub(crate) use messaging_notifications::run_messages;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use handover_core::{Notification, NotificationCommand, NotificationId};
-use handover_ipc::{Client, ServerPayload};
+use handover_core::{Notification, NotificationEvent, StateEvent};
 use model::{Entry, MAX_NOTIFICATIONS, Model};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, watch};
 use tokio::time::timeout;
 use tracing::warn;
 use zbus::{Connection, Proxy, fdo::DBusProxy, zvariant::Value};
@@ -28,7 +28,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 /// via `HANDOVER_DISABLE_DESKTOP=1`. If no D-Bus session bus is reachable, the
 /// task retries quietly until shutdown without affecting the daemon.
 pub(crate) fn spawn(
-    path: PathBuf,
+    host: DesktopHost,
     mut shutdown: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -84,18 +84,18 @@ pub(crate) fn spawn(
             bus_unavailable_logged = false;
             let (session_stop, session_rx) = watch::channel(false);
             let mut bus_messages = zbus::MessageStream::from(&connection);
-            let run_path = path.clone();
+            let run_host = host.clone();
             let run_conn = connection.clone();
             let run_rx = session_rx.clone();
-            let media_path = path.clone();
+            let media_host = host.clone();
             let media_rx = session_rx.clone();
-            let msg_path = path.clone();
+            let msg_host = host.clone();
             let msg_conn = connection.clone();
             let workers = async {
                 tokio::join!(
-                    run(run_path, run_conn, run_rx),
-                    run_media(media_path, address, media_rx),
-                    run_messages(msg_path, msg_conn, session_rx),
+                    run(run_host, run_conn, run_rx),
+                    run_media(media_host, address, media_rx),
+                    run_messages(msg_host, msg_conn, session_rx),
                 );
             };
             tokio::select! {
@@ -131,9 +131,13 @@ fn disabled_from_env(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// Runs until shutdown. Reconnects from current state, never replaying commands.
-pub async fn run(path: PathBuf, connection: Connection, mut shutdown: watch::Receiver<bool>) {
+pub(crate) async fn run(
+    host: DesktopHost,
+    connection: Connection,
+    mut shutdown: watch::Receiver<bool>,
+) {
     while !*shutdown.borrow() {
-        if session(&path, &connection, &mut shutdown).await.is_err() {
+        if session(&host, &connection, &mut shutdown).await.is_err() {
             // Transport errors can contain private notification fields. Keep diagnostics fixed.
             warn!("desktop notification session ended; reconnecting");
         }
@@ -147,23 +151,31 @@ pub async fn run(path: PathBuf, connection: Connection, mut shutdown: watch::Rec
     }
 }
 
-enum Update {
-    Snapshot(Vec<Notification>),
-    Post(Notification),
-    Remove(NotificationId),
-}
-
-// Keep framing futures alive independently of D-Bus select branches. IPC reads
-// consume partial lines and must not be cancelled while the socket stays open.
-struct Reader(tokio::task::JoinHandle<()>);
-impl Drop for Reader {
-    fn drop(&mut self) {
-        self.0.abort();
+async fn apply_notification_snapshot(
+    proxy: &Proxy<'_>,
+    model: &mut Model,
+    notifications: Vec<Notification>,
+    markup: bool,
+) -> Result<(), Error> {
+    // Refresh existing visible entries quietly. New baseline entries
+    // are remembered without generating a backlog of old alerts.
+    for notification in &notifications {
+        if model
+            .entries
+            .get(&notification.id)
+            .is_some_and(|entry| entry.desktop_id.is_some() && entry.notification != *notification)
+        {
+            post(proxy, model, notification.clone(), markup, true).await?;
+        }
     }
+    for id in model.snapshot(notifications) {
+        close(proxy, id).await;
+    }
+    Ok(())
 }
 
 async fn session(
-    path: &Path,
+    host: &DesktopHost,
     connection: &Connection,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<(), Error> {
@@ -194,60 +206,36 @@ async fn session(
     let capabilities: Vec<String> =
         timeout(CALL_TIMEOUT, proxy.call("GetCapabilities", &())).await??;
     let markup = capabilities.iter().any(|item| item == "body-markup");
-    let subscription = timeout(CALL_TIMEOUT, async {
-        Client::connect_to(path.to_path_buf())
-            .await?
-            .subscribe_notifications()
-            .await
-    })
-    .await??;
-    let (sender, mut receiver) = mpsc::channel(8);
-    let _reader = Reader(tokio::spawn(async move {
-        let mut subscription = subscription;
-        if sender
-            .send(Update::Snapshot(std::mem::take(
-                &mut subscription.notifications,
-            )))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        while let Ok(message) = subscription.next_message().await {
-            let update = match message.payload {
-                ServerPayload::Snapshot { notifications, .. } => Update::Snapshot(notifications),
-                ServerPayload::NotificationAdded { notification }
-                | ServerPayload::NotificationUpdated { notification } => Update::Post(notification),
-                ServerPayload::NotificationRemoved { notification_id } => {
-                    Update::Remove(notification_id)
-                }
-                _ => continue,
-            };
-            if sender.send(update).await.is_err() {
-                return;
-            }
-        }
-    }));
+    // Subscribe before taking the initial snapshot so no live event is missed.
+    let mut events = host.subscribe();
     let mut model = Model::default();
     let outcome = async {
+        apply_notification_snapshot(&proxy, &mut model, host.snapshot().notifications, markup)
+            .await?;
         loop {
             tokio::select! {
-                update = receiver.recv() => match update {
-                    Some(Update::Snapshot(notifications)) => {
-                        // Refresh existing visible entries quietly. New baseline entries
-                        // are remembered without generating a backlog of old alerts.
-                        for notification in &notifications {
-                            if model.entries.get(&notification.id).is_some_and(|entry| entry.desktop_id.is_some() && entry.notification != *notification) {
-                                post(&proxy, &mut model, notification.clone(), markup, true).await?;
-                            }
-                        }
-                        for id in model.snapshot(notifications) { close(&proxy, id).await; }
-                    }
-                    Some(Update::Post(notification)) => post(&proxy, &mut model, notification, markup, false).await?,
-                    Some(Update::Remove(id)) => {
+                event = events.recv() => match event {
+                    Ok(StateEvent::Notification(
+                        NotificationEvent::Added(notification)
+                        | NotificationEvent::Updated(notification),
+                    )) => post(&proxy, &mut model, notification, markup, false).await?,
+                    Ok(StateEvent::Notification(NotificationEvent::Removed(id))) => {
                         if let Some(desktop_id) = model.remove(&id) { close(&proxy, desktop_id).await; }
                     }
-                    None => return Err::<(), Error>("daemon disconnected".into()),
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        events = host.subscribe();
+                        apply_notification_snapshot(
+                            &proxy,
+                            &mut model,
+                            host.snapshot().notifications,
+                            markup,
+                        )
+                        .await?;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => {
+                        return Err::<(), Error>("daemon event bus closed".into());
+                    }
                 },
                 signal = signals.next() => {
                     let signal = signal.ok_or("notification service disconnected")?;
@@ -260,7 +248,7 @@ async fn session(
                             let (id, key): (u32, String) = signal.body().deserialize()?;
                             if let Some(command) = model.action(id, &key) {
                                 // A timeout is ambiguous. Do not retry a remote action.
-                                if !matches!(timeout(CALL_TIMEOUT, execute(path.to_path_buf(), command)).await, Ok(Ok(()))) {
+                                if !matches!(timeout(CALL_TIMEOUT, host.execute_notification(command)).await, Ok(Ok(()))) {
                                     warn!("desktop notification action was not confirmed by the daemon");
                                 }
                             }
@@ -287,25 +275,6 @@ async fn session(
     )
     .await;
     outcome
-}
-
-async fn execute(path: PathBuf, command: NotificationCommand) -> Result<(), Error> {
-    let mut client = Client::connect_to(path).await?;
-    match command {
-        NotificationCommand::Dismiss { notification_id } => {
-            client.dismiss_notification(notification_id).await?
-        }
-        NotificationCommand::InvokeAction {
-            notification_id,
-            action_id,
-        } => {
-            client
-                .invoke_notification_action(notification_id, action_id)
-                .await?
-        }
-        NotificationCommand::Reply { .. } => return Err("inline reply is unsupported".into()),
-    }
-    Ok(())
 }
 
 async fn post(

@@ -7,16 +7,18 @@ use std::{
 
 use futures_util::StreamExt;
 use handover_core::{
-    Conversation, ConversationId, ConversationSettings, MessageId, MessagingAccount, ReadState,
+    Conversation, ConversationEvent, ConversationId, ConversationSettings, MessageEvent, MessageId,
+    MessagingAccount, MessagingAccountEvent, MessagingEvent, ReadState, StateEvent,
 };
-use handover_ipc::{Client, ServerPayload};
 use tokio::{
     process::Command,
-    sync::{mpsc, watch},
+    sync::{broadcast, watch},
     time::timeout,
 };
 use tracing::warn;
 use zbus::{Connection, Proxy, fdo::DBusProxy, zvariant::Value};
+
+use super::host::DesktopHost;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -26,14 +28,14 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 const SEEN: usize = 512;
 const VISIBLE: usize = 128;
 
-pub async fn run_messages(
-    path: PathBuf,
+pub(crate) async fn run_messages(
+    host: DesktopHost,
     connection: Connection,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let launcher = launcher_path();
     while !*shutdown.borrow() {
-        if session(&path, &launcher, &connection, &mut shutdown)
+        if session(&host, &launcher, &connection, &mut shutdown)
             .await
             .is_err()
         {
@@ -46,19 +48,6 @@ pub async fn run_messages(
     }
 }
 
-struct Reader(tokio::task::JoinHandle<()>);
-impl Drop for Reader {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-enum Update {
-    Snapshot(Vec<MessagingAccount>, Vec<Conversation>, Vec<ReadState>),
-    Payload(Box<ServerPayload>),
-    Settings(Vec<ConversationSettings>),
-}
-
 fn launcher_path() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -68,7 +57,7 @@ fn launcher_path() -> PathBuf {
 }
 
 async fn session(
-    path: &Path,
+    host: &DesktopHost,
     launcher: &Path,
     connection: &Connection,
     shutdown: &mut watch::Receiver<bool>,
@@ -90,55 +79,51 @@ async fn session(
     let mut signals = proxy.receive_all_signals().await?;
     let capabilities: Vec<String> = timeout(TIMEOUT, proxy.call("GetCapabilities", &())).await??;
     let markup = capabilities.iter().any(|c| c == "body-markup");
-    let client = Client::connect_to(path.to_path_buf()).await?;
     let connected_at = now_ms();
-    let mut sub = timeout(TIMEOUT, client.subscribe()).await??;
-    let mut preference_client = Client::connect_to(path.to_path_buf()).await?;
-    let initial_settings = timeout(TIMEOUT, preference_client.conversation_settings()).await??;
-    let initial_accounts = std::mem::take(&mut sub.messaging_accounts);
-    let initial_conversations = std::mem::take(&mut sub.conversations);
-    let initial_read_states = std::mem::take(&mut sub.read_states);
-    let (tx, mut rx) = mpsc::channel(32);
-    let reader = Reader(tokio::spawn(async move {
-        let _ = tx
-            .send(Update::Snapshot(
-                initial_accounts,
-                initial_conversations,
-                initial_read_states,
-            ))
-            .await;
-        let _ = tx.send(Update::Settings(initial_settings)).await;
-        while let Ok(message) = sub.next_message().await {
-            if tx
-                .send(Update::Payload(Box::new(message.payload)))
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
-    }));
+    // Subscribe before taking the initial snapshot so no live event is missed.
+    let mut events = host.subscribe();
+    let (initial_accounts, initial_conversations, initial_read) = host.messaging_snapshot();
+    let initial_settings = timeout(TIMEOUT, host.conversation_settings()).await??;
     let mut notifier = NotificationSession {
-        path,
+        host,
         launcher,
         connection,
         proxy: &proxy,
         markup,
         connected_at,
-        accounts: HashMap::new(),
-        conversations: HashMap::new(),
+        accounts: initial_accounts
+            .into_iter()
+            .map(|x| (x.id.clone(), x))
+            .collect(),
+        conversations: initial_conversations
+            .into_iter()
+            .map(|x| (x.id.clone(), x))
+            .collect(),
         settings: HashMap::new(),
-        read_states: HashMap::new(),
+        read_states: initial_read
+            .into_iter()
+            .map(|x| (x.conversation_id.clone(), x))
+            .collect(),
         seen: VecDeque::new(),
         visible: VecDeque::new(),
         ids: HashMap::new(),
     };
+    seed_latest(&notifier.conversations, &mut notifier.seen);
+    merge_settings(&mut notifier.settings, initial_settings);
+    notifier.refresh_badge().await;
     let outcome: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
         loop {
             tokio::select! {
-                update = rx.recv() => match update {
-                    Some(update) => notifier.handle_update(update).await?,
-                    None => return Err("daemon disconnected".into()),
+                event = events.recv() => match event {
+                    Ok(StateEvent::Messaging(event)) => notifier.handle_event(event).await?,
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        events = host.subscribe();
+                        notifier.resync_snapshot().await?;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => {
+                        return Err("daemon event bus closed".into());
+                    }
                 },
                 signal = signals.next() => {
                     let signal = signal.ok_or("notification service disconnected")?;
@@ -158,12 +143,11 @@ async fn session(
         let _ = timeout(TIMEOUT, proxy.call::<_, _, ()>("CloseNotification", &(id,))).await;
     }
     update_badge(connection, 0).await;
-    drop(reader);
     outcome
 }
 
 struct NotificationSession<'a> {
-    path: &'a Path,
+    host: &'a DesktopHost,
     launcher: &'a Path,
     connection: &'a Connection,
     proxy: &'a Proxy<'a>,
@@ -187,86 +171,57 @@ impl NotificationSession<'_> {
         .await;
     }
 
-    async fn handle_update(
-        &mut self,
-        update: Update,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        match update {
-            Update::Snapshot(a, c, r) => {
-                self.accounts = a.into_iter().map(|x| (x.id.clone(), x)).collect();
-                self.conversations = c.into_iter().map(|x| (x.id.clone(), x)).collect();
-                self.read_states = r
-                    .into_iter()
-                    .map(|x| (x.conversation_id.clone(), x))
-                    .collect();
-                seed_latest(&self.conversations, &mut self.seen);
-                self.refresh_badge().await;
-            }
-            Update::Settings(values) => {
-                merge_settings(&mut self.settings, values);
-                self.refresh_badge().await;
-            }
-            Update::Payload(payload) => self.handle_payload(*payload).await?,
+    async fn resync_snapshot(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let (accounts, conversations, read) = self.host.messaging_snapshot();
+        self.accounts = accounts.into_iter().map(|x| (x.id.clone(), x)).collect();
+        self.settings
+            .retain(|id, _| self.accounts.contains_key(&id.account_id));
+        self.conversations = conversations
+            .into_iter()
+            .map(|x| (x.id.clone(), x))
+            .collect();
+        self.read_states = read
+            .into_iter()
+            .map(|x| (x.conversation_id.clone(), x))
+            .collect();
+        seed_latest(&self.conversations, &mut self.seen);
+        let values = timeout(TIMEOUT, self.host.conversation_settings()).await??;
+        merge_settings(&mut self.settings, values);
+        let closing: Vec<_> = self
+            .ids
+            .iter()
+            .filter_map(|(id, (account, thread))| {
+                let cid = ConversationId::new(
+                    handover_core::MessagingAccountId::new(account.clone()),
+                    thread.clone(),
+                );
+                let stale = !self.conversations.contains_key(&cid)
+                    || self.settings.get(&cid).is_some_and(|s| s.muted)
+                    || self.read_states.get(&cid).is_some_and(|s| !s.unread);
+                stale.then_some(*id)
+            })
+            .collect();
+        for id in closing {
+            self.ids.remove(&id);
+            self.visible.retain(|v| *v != id);
+            let _ = timeout(
+                TIMEOUT,
+                self.proxy.call::<_, _, ()>("CloseNotification", &(id,)),
+            )
+            .await;
         }
+        self.refresh_badge().await;
         Ok(())
     }
 
-    async fn handle_payload(
+    async fn handle_event(
         &mut self,
-        payload: ServerPayload,
+        event: MessagingEvent,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        match payload {
-            ServerPayload::Snapshot {
-                messaging_accounts,
-                conversations: snapshot_conversations,
-                read_states: snapshot_read_states,
-                ..
-            } => {
-                self.accounts = messaging_accounts
-                    .into_iter()
-                    .map(|x| (x.id.clone(), x))
-                    .collect();
-                self.settings
-                    .retain(|id, _| self.accounts.contains_key(&id.account_id));
-                self.conversations = snapshot_conversations
-                    .into_iter()
-                    .map(|x| (x.id.clone(), x))
-                    .collect();
-                self.read_states = snapshot_read_states
-                    .into_iter()
-                    .map(|x| (x.conversation_id.clone(), x))
-                    .collect();
-                seed_latest(&self.conversations, &mut self.seen);
-                let values = fetch_settings(self.path).await?;
-                merge_settings(&mut self.settings, values);
-                let closing: Vec<_> = self
-                    .ids
-                    .iter()
-                    .filter_map(|(id, (account, thread))| {
-                        let cid = ConversationId::new(
-                            handover_core::MessagingAccountId::new(account.clone()),
-                            thread.clone(),
-                        );
-                        let stale = !self.conversations.contains_key(&cid)
-                            || self.settings.get(&cid).is_some_and(|s| s.muted)
-                            || self.read_states.get(&cid).is_some_and(|s| !s.unread);
-                        stale.then_some(*id)
-                    })
-                    .collect();
-                for id in closing {
-                    self.ids.remove(&id);
-                    self.visible.retain(|v| *v != id);
-                    let _ = timeout(
-                        TIMEOUT,
-                        self.proxy.call::<_, _, ()>("CloseNotification", &(id,)),
-                    )
-                    .await;
-                }
-                self.refresh_badge().await;
-            }
-            ServerPayload::AccountAdded { account } => {
+        match event {
+            MessagingEvent::Account(MessagingAccountEvent::Added(account)) => {
                 self.accounts.insert(account.id.clone(), account);
-                let values = fetch_settings(self.path).await?;
+                let values = timeout(TIMEOUT, self.host.conversation_settings()).await??;
                 merge_settings(&mut self.settings, values);
                 for (id, value) in &self.settings {
                     if value.muted {
@@ -275,10 +230,10 @@ impl NotificationSession<'_> {
                 }
                 self.refresh_badge().await;
             }
-            ServerPayload::AccountUpdated { account } => {
+            MessagingEvent::Account(MessagingAccountEvent::Updated(account)) => {
                 self.accounts.insert(account.id.clone(), account);
             }
-            ServerPayload::AccountRemoved { account_id } => {
+            MessagingEvent::Account(MessagingAccountEvent::Removed(account_id)) => {
                 self.accounts.remove(&account_id);
                 let account_text = account_id.to_string();
                 self.conversations
@@ -294,8 +249,9 @@ impl NotificationSession<'_> {
                 .await;
                 self.refresh_badge().await;
             }
-            ServerPayload::ConversationAdded { conversation }
-            | ServerPayload::ConversationUpdated { conversation } => {
+            MessagingEvent::Conversation(
+                ConversationEvent::Added(conversation) | ConversationEvent::Updated(conversation),
+            ) => {
                 // A later explicit count supersedes earlier read evidence, as in the native app.
                 if let Some(count) = conversation.unread_count {
                     self.read_states.remove(&conversation.id);
@@ -313,7 +269,7 @@ impl NotificationSession<'_> {
                     .insert(conversation.id.clone(), conversation);
                 self.refresh_badge().await;
             }
-            ServerPayload::ConversationSettingsUpdated { settings: value } => {
+            MessagingEvent::ConversationSettings(value) => {
                 let id = value.conversation_id.clone();
                 let muted = value.muted;
                 merge_settings(&mut self.settings, vec![value]);
@@ -322,7 +278,7 @@ impl NotificationSession<'_> {
                 }
                 self.refresh_badge().await;
             }
-            ServerPayload::ReadState { state } => {
+            MessagingEvent::Read(state) => {
                 let id = state.conversation_id.clone();
                 let unread = state.unread;
                 self.read_states.insert(id.clone(), state);
@@ -331,7 +287,7 @@ impl NotificationSession<'_> {
                 }
                 self.refresh_badge().await;
             }
-            ServerPayload::ConversationRemoved { conversation_id } => {
+            MessagingEvent::Conversation(ConversationEvent::Removed(conversation_id)) => {
                 self.conversations.remove(&conversation_id);
                 self.read_states.remove(&conversation_id);
                 let account_text = conversation_id.account_id.to_string();
@@ -346,7 +302,9 @@ impl NotificationSession<'_> {
                 .await;
                 self.refresh_badge().await;
             }
-            ServerPayload::MessageAdded { message } => self.notify_message(message).await?,
+            MessagingEvent::Message(MessageEvent::Added(message)) => {
+                self.notify_message(message).await?
+            }
             _ => {}
         }
         Ok(())
@@ -507,13 +465,6 @@ async fn close_conversation(
     .await;
 }
 
-async fn fetch_settings(
-    path: &Path,
-) -> Result<Vec<ConversationSettings>, Box<dyn std::error::Error + Send + Sync>> {
-    let mut client = Client::connect_to(path.to_path_buf()).await?;
-    Ok(timeout(TIMEOUT, client.conversation_settings()).await??)
-}
-
 fn merge_settings(
     target: &mut HashMap<ConversationId, ConversationSettings>,
     incoming: Vec<ConversationSettings>,
@@ -630,15 +581,19 @@ async fn launch_with(exe: &std::path::Path, account: &str, thread: &str, reply: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::host::TestHooks;
+    use crate::state::StateStore;
     use handover_core::{
         ConversationId, ConversationKind, Message, MessagingAccountId, Participant, TransportKind,
     };
-    use handover_ipc::{Method, Request, ServerMessage, read_json_line, write_json_line};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{
+        Arc, RwLock,
+        atomic::{AtomicU32, Ordering},
+    };
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
-        net::{UnixListener, UnixStream},
         process::{Child, Command as TokioCommand},
+        sync::mpsc,
     };
     use zbus::{interface, object_server::SignalEmitter, zvariant::OwnedValue};
 
@@ -718,52 +673,56 @@ mod tests {
             .unwrap();
         (PrivateBus(child), addr.trim().to_owned())
     }
-    async fn daemon(
-        listener: &UnixListener,
+    fn test_host(
         accounts: Vec<MessagingAccount>,
         conversations: Vec<Conversation>,
-    ) -> UnixStream {
-        let (mut socket, _) = timeout(LIMIT, listener.accept()).await.unwrap().unwrap();
-        let request: Request = read_json_line(&mut BufReader::new(&mut socket))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            request.method,
-            Method::Subscribe {
-                shares: true,
-                media: true,
-                messages: true
-            }
+    ) -> (
+        DesktopHost,
+        Arc<RwLock<StateStore>>,
+        broadcast::Sender<StateEvent>,
+    ) {
+        let mut store = StateStore::default();
+        for account in accounts {
+            store.apply(StateEvent::Messaging(MessagingEvent::Account(
+                MessagingAccountEvent::Added(account),
+            )));
+        }
+        for conversation in conversations {
+            store.apply(StateEvent::Messaging(MessagingEvent::Conversation(
+                ConversationEvent::Added(conversation),
+            )));
+        }
+        let state = Arc::new(RwLock::new(store));
+        let (events, _) = broadcast::channel(64);
+        let host = DesktopHost::with_hooks(
+            Arc::clone(&state),
+            events.clone(),
+            TestHooks {
+                settings: Some(Arc::new(|| Box::pin(async { Ok(vec![]) }))),
+                ..Default::default()
+            },
         );
-        write_json_line(
-            &mut socket,
-            &ServerMessage::new(ServerPayload::Subscribed {
-                devices: vec![],
-                notifications: vec![],
-                media_sessions: vec![],
-                calls: vec![],
-                messaging_accounts: accounts,
-                conversations,
-                typing_states: vec![],
-                read_states: vec![],
-            }),
-        )
+        (host, state, events)
+    }
+
+    fn emit(
+        state: &Arc<RwLock<StateStore>>,
+        events: &broadcast::Sender<StateEvent>,
+        event: MessagingEvent,
+    ) {
+        let wrapped = StateEvent::Messaging(event);
+        state.write().unwrap().apply(wrapped.clone());
+        let _ = events.send(wrapped);
+    }
+
+    async fn wait_for_subscriber(events: &broadcast::Sender<StateEvent>) {
+        timeout(LIMIT, async {
+            while events.receiver_count() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
         .await
         .unwrap();
-        let (mut preference_socket, _) = timeout(LIMIT, listener.accept()).await.unwrap().unwrap();
-        let request: Request = read_json_line(&mut BufReader::new(&mut preference_socket))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(request.method, Method::MessagesConversationSettings);
-        write_json_line(
-            &mut preference_socket,
-            &ServerMessage::new(ServerPayload::ConversationSettings { settings: vec![] }),
-        )
-        .await
-        .unwrap();
-        socket
     }
     fn account() -> MessagingAccount {
         MessagingAccount {
@@ -779,7 +738,12 @@ mod tests {
             kind: ConversationKind::Direct,
             transport: TransportKind::Sms,
             title: Some("Known thread".into()),
-            participants: vec![],
+            participants: vec![Participant {
+                local_id: "sender".into(),
+                display_name: Some("Sender".into()),
+                address: None,
+                is_self: false,
+            }],
             latest_message_id: None,
             last_activity_at: None,
             unread_count: None,
@@ -917,8 +881,6 @@ mod tests {
             .await
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let socket_path = dir.path().join("daemon.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
         let script = dir.path().join("fake-handover-messages");
         tokio::fs::write(&script, "#!/bin/sh\nexit 0\n")
             .await
@@ -949,65 +911,53 @@ mod tests {
             .await
             .unwrap();
         let mut badges = badge_proxy.receive_signal("Update").await.unwrap();
-        let (_stop, mut shutdown) = watch::channel(false);
+        let (host, state, bus_events) = test_host(vec![account()], vec![baseline.clone()]);
+        let (stop, mut shutdown) = watch::channel(false);
         let worker = tokio::spawn({
             let connection = connection.clone();
-            let socket_path = socket_path.clone();
             let launcher = script.clone();
-            async move { session(&socket_path, &launcher, &connection, &mut shutdown).await }
+            async move { session(&host, &launcher, &connection, &mut shutdown).await }
         });
-        let mut peer = daemon(&listener, vec![account()], vec![baseline.clone()]).await;
         let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
         let (_, values): (String, HashMap<String, OwnedValue>) =
             signal.body().deserialize().unwrap();
         assert_eq!(i64::try_from(&values["count"]).unwrap(), 1);
-        // Drain the initial settings update before checking ordered live changes.
-        timeout(LIMIT, badges.next()).await.unwrap().unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ReadState {
-                state: ReadState {
-                    conversation_id: baseline.id.clone(),
-                    last_read_message_id: None,
-                    unread: false,
-                },
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Read(ReadState {
+                conversation_id: baseline.id.clone(),
+                last_read_message_id: None,
+                unread: false,
             }),
-        )
-        .await
-        .unwrap();
+        );
         let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
         let (_, values): (String, HashMap<String, OwnedValue>) =
             signal.body().deserialize().unwrap();
         assert_eq!(i64::try_from(&values["count"]).unwrap(), 0);
         let mut updated = baseline.clone();
         updated.unread_count = None;
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationUpdated {
-                conversation: updated.clone(),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Conversation(ConversationEvent::Updated(updated.clone())),
+        );
         let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
         let (_, values): (String, HashMap<String, OwnedValue>) =
             signal.body().deserialize().unwrap();
         assert_eq!(i64::try_from(&values["count"]).unwrap(), 0);
         updated.unread_count = Some(2);
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationUpdated {
-                conversation: updated,
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Conversation(ConversationEvent::Updated(updated)),
+        );
         let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
         let (_, values): (String, HashMap<String, OwnedValue>) =
             signal.body().deserialize().unwrap();
         assert_eq!(i64::try_from(&values["count"]).unwrap(), 1);
-        drop(peer);
-        assert!(timeout(LIMIT, worker).await.unwrap().unwrap().is_err());
+        stop.send(true).unwrap();
+        timeout(LIMIT, worker).await.unwrap().unwrap().unwrap();
         loop {
             let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
             let (_, values): (String, HashMap<String, OwnedValue>) =
@@ -1023,33 +973,33 @@ mod tests {
             .await
             .unwrap();
         let mut badges = badge_proxy.receive_signal("Update").await.unwrap();
-        let (_stop, mut shutdown) = watch::channel(false);
+        let (host, state, bus_events) = test_host(vec![account()], vec![baseline]);
+        let (stop, mut shutdown) = watch::channel(false);
         let worker = tokio::spawn({
             let connection = connection.clone();
-            let socket_path = socket_path.clone();
             let launcher = script.clone();
-            async move { session(&socket_path, &launcher, &connection, &mut shutdown).await }
+            async move { session(&host, &launcher, &connection, &mut shutdown).await }
         });
-        let mut peer = daemon(&listener, vec![account()], vec![baseline]).await;
         let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
         let (_, values): (String, HashMap<String, OwnedValue>) =
             signal.body().deserialize().unwrap();
         assert_eq!(i64::try_from(&values["count"]).unwrap(), 1);
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::MessageAdded {
-                message: message("history", now_ms() * 1_000, false),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Message(MessageEvent::Added(message(
+                "history",
+                now_ms() * 1_000,
+                false,
+            ))),
+        );
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(150), events.recv())
                 .await
                 .is_err()
         );
-        drop(peer);
-        assert!(timeout(LIMIT, worker).await.unwrap().unwrap().is_err());
+        stop.send(true).unwrap();
+        timeout(LIMIT, worker).await.unwrap().unwrap().unwrap();
         loop {
             let signal = timeout(LIMIT, badges.next()).await.unwrap().unwrap();
             let (_, values): (String, HashMap<String, OwnedValue>) =
@@ -1086,8 +1036,6 @@ mod tests {
             .await
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let socket_path = dir.path().join("daemon.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
         let (stop, mut shutdown) = watch::channel(false);
         let bin = dir.path().join("bin");
         tokio::fs::create_dir(&bin).await.unwrap();
@@ -1106,13 +1054,13 @@ mod tests {
         tokio::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
             .await
             .unwrap();
+        let (host, state, bus_events) = test_host(vec![account()], vec![conversation()]);
         let worker = tokio::spawn({
             let connection = connection.clone();
-            let socket_path = socket_path.clone();
             let launcher = script.clone();
-            async move { session(&socket_path, &launcher, &connection, &mut shutdown).await }
+            async move { session(&host, &launcher, &connection, &mut shutdown).await }
         });
-        let mut peer = daemon(&listener, vec![account()], vec![conversation()]).await;
+        wait_for_subscriber(&bus_events).await;
         let emitter = service
             .object_server()
             .interface::<_, NotifyService>(PATH)
@@ -1124,67 +1072,48 @@ mod tests {
             message("unknown-time", -1, false),
             message("history", (recent / 1_000 - 120_000) * 1_000, false),
         ] {
-            write_json_line(
-                &mut peer,
-                &ServerMessage::new(ServerPayload::MessageAdded { message: rejected }),
-            )
-            .await
-            .unwrap();
+            emit(
+                &state,
+                &bus_events,
+                MessagingEvent::Message(MessageEvent::Added(rejected)),
+            );
         }
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationSettingsUpdated {
-                settings: settings(true),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::ConversationSettings(settings(true)),
+        );
         // Workspace organization remains attached to a temporarily removed chat.
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationRemoved {
-                conversation_id: conversation().id,
-            }),
-        )
-        .await
-        .unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationAdded {
-                conversation: conversation(),
-            }),
-        )
-        .await
-        .unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::MessageAdded {
-                message: message("muted", recent, false),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Conversation(ConversationEvent::Removed(conversation().id)),
+        );
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Conversation(ConversationEvent::Added(conversation())),
+        );
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Message(MessageEvent::Added(message("muted", recent, false))),
+        );
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
                 .await
                 .is_err()
         );
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationSettingsUpdated {
-                settings: settings(false),
-            }),
-        )
-        .await
-        .unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::MessageAdded {
-                message: message("incoming", recent, false),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::ConversationSettings(settings(false)),
+        );
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Message(MessageEvent::Added(message("incoming", recent, false))),
+        );
         let (id, title, body) = match next(&mut rx).await {
             Event::Posted(id, title, body) => (id, title, body),
             other => panic!("{other:?}"),
@@ -1238,47 +1167,35 @@ mod tests {
         })
         .await
         .unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationSettingsUpdated {
-                settings: settings(true),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::ConversationSettings(settings(true)),
+        );
         assert!(matches!(next(&mut rx).await, Event::Closed(closed) if closed==id));
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ConversationSettingsUpdated {
-                settings: settings(false),
-            }),
-        )
-        .await
-        .unwrap();
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::MessageAdded {
-                message: message("incoming2", recent, false),
-            }),
-        )
-        .await
-        .unwrap();
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::ConversationSettings(settings(false)),
+        );
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Message(MessageEvent::Added(message("incoming2", recent, false))),
+        );
         let second_id = match next(&mut rx).await {
             Event::Posted(id, _, _) => id,
             other => panic!("{other:?}"),
         };
-        write_json_line(
-            &mut peer,
-            &ServerMessage::new(ServerPayload::ReadState {
-                state: ReadState {
-                    conversation_id: conversation().id,
-                    last_read_message_id: None,
-                    unread: false,
-                },
+        emit(
+            &state,
+            &bus_events,
+            MessagingEvent::Read(ReadState {
+                conversation_id: conversation().id,
+                last_read_message_id: None,
+                unread: false,
             }),
-        )
-        .await
-        .unwrap();
+        );
         assert!(matches!(next(&mut rx).await, Event::Closed(closed) if closed==second_id));
         stop.send(true).unwrap();
         timeout(LIMIT, worker).await.unwrap().unwrap().unwrap();

@@ -243,9 +243,10 @@ async fn main() {
     spawn_supervisor(Arc::clone(&state), events.clone(), messaging_hub.clone());
     let server = server.with_messaging(messaging_hub.clone());
     let (desktop_shutdown, desktop_shutdown_rx) = tokio::sync::watch::channel(false);
-    let desktop_task = handover_ipc::socket_path()
-        .ok()
-        .map(|path| desktop::spawn(path, desktop_shutdown_rx));
+    let desktop_task = Some(desktop::spawn(
+        desktop::DesktopHost::new(Arc::clone(&state), events.clone()),
+        desktop_shutdown_rx,
+    ));
     tokio::select! {
         result = server.run() => {
             if let Err(error) = result {

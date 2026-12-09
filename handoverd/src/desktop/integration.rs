@@ -1,10 +1,12 @@
+use super::host::TestHooks;
 use super::*;
-use handover_core::{DeviceId, NotificationAction};
-use handover_ipc::{Method, Request, ServerMessage, read_json_line, write_json_line};
+use crate::state::StateStore;
+use handover_core::{DeviceId, NotificationAction, NotificationCommand, NotificationId};
 use std::sync::atomic::{AtomicU32, Ordering};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use std::sync::{Arc, RwLock};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
 use zbus::{interface, object_server::SignalEmitter, zvariant::OwnedValue};
 
 #[derive(Debug)]
@@ -120,45 +122,55 @@ fn notification(id: &str, text: &str) -> Notification {
     }
 }
 
-async fn subscribe(listener: &UnixListener, notifications: Vec<Notification>) -> UnixStream {
-    let (mut socket, _) = timeout(CALL_TIMEOUT, listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let request: Request = read_json_line(&mut BufReader::new(&mut socket))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        request.method,
-        Method::Subscribe {
-            shares: false,
-            media: false,
-            messages: false
-        }
+fn test_host(
+    initial: Vec<Notification>,
+) -> (
+    DesktopHost,
+    Arc<RwLock<StateStore>>,
+    broadcast::Sender<StateEvent>,
+    mpsc::Receiver<NotificationCommand>,
+) {
+    let mut store = StateStore::default();
+    for item in initial {
+        store.apply(StateEvent::Notification(NotificationEvent::Added(item)));
+    }
+    let state = Arc::new(RwLock::new(store));
+    let (events, _) = broadcast::channel(64);
+    let (cmd_tx, cmd_rx) = mpsc::channel(16);
+    let host = DesktopHost::with_hooks(
+        Arc::clone(&state),
+        events.clone(),
+        TestHooks {
+            on_notification: Some(Arc::new(move |command| {
+                let cmd_tx = cmd_tx.clone();
+                Box::pin(async move {
+                    let _ = cmd_tx.send(command).await;
+                    Ok(())
+                })
+            })),
+            ..Default::default()
+        },
     );
-    write_json_line(
-        &mut socket,
-        &ServerMessage::new(ServerPayload::Subscribed {
-            devices: vec![],
-            notifications,
-            media_sessions: vec![],
-            calls: vec![],
-            messaging_accounts: vec![],
-            conversations: vec![],
-            typing_states: vec![],
-            read_states: vec![],
-        }),
-    )
-    .await
-    .unwrap();
-    socket
+    (host, state, events, cmd_rx)
 }
 
-async fn send(socket: &mut UnixStream, payload: ServerPayload) {
-    write_json_line(socket, &ServerMessage::new(payload))
-        .await
-        .unwrap();
+async fn wait_for_subscriber(events: &broadcast::Sender<StateEvent>) {
+    timeout(Duration::from_secs(6), async {
+        while events.receiver_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("desktop worker should subscribe to daemon events");
+}
+
+fn emit(
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    event: StateEvent,
+) {
+    state.write().unwrap().apply(event.clone());
+    let _ = events.send(event);
 }
 
 async fn next(events: &mut mpsc::Receiver<DesktopEvent>) -> DesktopEvent {
@@ -166,9 +178,9 @@ async fn next(events: &mut mpsc::Receiver<DesktopEvent>) -> DesktopEvent {
 }
 
 #[tokio::test]
-async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_ipc() {
+async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_host() {
     let (_bus, address) = private_bus().await;
-    let (events, mut received) = mpsc::channel(32);
+    let (events_tx, mut received) = mpsc::channel(32);
     let server = zbus::connection::Builder::address(address.as_str())
         .unwrap()
         .name(SERVICE)
@@ -177,7 +189,7 @@ async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_ipc()
             PATH,
             Notifications {
                 next_id: AtomicU32::new(1),
-                events,
+                events: events_tx,
             },
         )
         .unwrap()
@@ -189,27 +201,24 @@ async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_ipc()
         .build()
         .await
         .unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("daemon.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    let (shutdown, receiver) = watch::channel(false);
-    let client = tokio::spawn(run(path, connection, receiver));
     let old = notification("old", "historical");
-    let mut socket = subscribe(&listener, vec![old.clone()]).await;
+    let (host, state, bus_events, mut commands) = test_host(vec![old.clone()]);
+    let (shutdown, receiver) = watch::channel(false);
+    let client = tokio::spawn(run(host, connection, receiver));
+    wait_for_subscriber(&bus_events).await;
+
     // A duplicate added event queued during subscribe must not replay history.
-    send(
-        &mut socket,
-        ServerPayload::NotificationAdded { notification: old },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Notification(NotificationEvent::Added(old)),
+    );
     let note = notification("new", "<b>hello & goodbye</b>");
-    send(
-        &mut socket,
-        ServerPayload::NotificationAdded {
-            notification: note.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Notification(NotificationEvent::Added(note.clone())),
+    );
     let id = match next(&mut received).await {
         DesktopEvent::Posted {
             id,
@@ -235,66 +244,38 @@ async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_ipc()
     Notifications::action_invoked(emitter.signal_emitter(), id, "action:open")
         .await
         .unwrap();
-    let (mut action, _) = timeout(CALL_TIMEOUT, listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let request: Request = read_json_line(&mut BufReader::new(&mut action))
-        .await
-        .unwrap()
-        .unwrap();
     assert_eq!(
-        request.method,
-        Method::NotificationInvokeAction {
+        timeout(CALL_TIMEOUT, commands.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        NotificationCommand::InvokeAction {
             notification_id: note.id.clone(),
-            action_id: "open".into()
+            action_id: "open".into(),
         }
     );
-    write_json_line(
-        &mut action,
-        &ServerMessage::new(ServerPayload::CommandCompleted {
-            notification_id: note.id.clone(),
-        }),
-    )
-    .await
-    .unwrap();
-    // D-Bus actions must not cancel a partially consumed IPC frame.
-    let changed = notification("new", "changed");
-    let mut frame = serde_json::to_vec(&ServerMessage::new(ServerPayload::NotificationUpdated {
-        notification: changed,
-    }))
-    .unwrap();
-    frame.push(b'\n');
-    let split = frame.len() / 2;
-    socket.write_all(&frame[..split]).await.unwrap();
+
     // Explicit phone dismissal is distinct from dismissing the local popup.
     Notifications::action_invoked(emitter.signal_emitter(), id, "dismiss")
         .await
         .unwrap();
-    let (mut action, _) = timeout(CALL_TIMEOUT, listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let request: Request = read_json_line(&mut BufReader::new(&mut action))
-        .await
-        .unwrap()
-        .unwrap();
     assert_eq!(
-        request.method,
-        Method::NotificationDismiss {
-            notification_id: note.id.clone()
+        timeout(CALL_TIMEOUT, commands.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        NotificationCommand::Dismiss {
+            notification_id: note.id.clone(),
         }
     );
-    write_json_line(
-        &mut action,
-        &ServerMessage::new(ServerPayload::CommandCompleted {
-            notification_id: note.id.clone(),
-        }),
-    )
-    .await
-    .unwrap();
+
     // A new revision replaces the existing desktop item rather than duplicating it.
-    socket.write_all(&frame[split..]).await.unwrap();
+    let changed = notification("new", "changed");
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Notification(NotificationEvent::Updated(changed)),
+    );
     match next(&mut received).await {
         DesktopEvent::Posted { replaces, .. } => assert_eq!(replaces, id),
         other => panic!("{other:?}"),
@@ -302,43 +283,25 @@ async fn notifications_follow_daemon_state_and_only_explicit_actions_reach_ipc()
     Notifications::notification_closed(emitter.signal_emitter(), id, 2)
         .await
         .unwrap();
-    // No remote dismissal and no re-alert on an identical snapshot.
-    send(
-        &mut socket,
-        ServerPayload::Snapshot {
-            devices: vec![],
-            notifications: vec![notification("new", "changed")],
-            media_sessions: vec![],
-            calls: vec![],
-            messaging_accounts: vec![],
-            conversations: vec![],
-            typing_states: vec![],
-            read_states: vec![],
-        },
-    )
-    .await;
+
     let last = notification("last", "last");
-    send(
-        &mut socket,
-        ServerPayload::NotificationAdded {
-            notification: last.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Notification(NotificationEvent::Added(last.clone())),
+    );
     let last_id = match next(&mut received).await {
         DesktopEvent::Posted { id, .. } => id,
         other => panic!("{other:?}"),
     };
-    send(
-        &mut socket,
-        ServerPayload::NotificationRemoved {
-            notification_id: last.id,
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Notification(NotificationEvent::Removed(last.id)),
+    );
     assert!(matches!(next(&mut received).await, DesktopEvent::Closed(id) if id == last_id));
     assert!(
-        timeout(Duration::from_millis(80), listener.accept())
+        timeout(Duration::from_millis(80), commands.recv())
             .await
             .is_err(),
         "local close must not issue a phone command"
