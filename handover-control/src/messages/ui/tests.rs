@@ -76,7 +76,7 @@ fn make_media_fixtures(root: &std::path::Path) -> (PathBuf, String) {
     let staged_path = directory.join("inline-map.heic");
     std::fs::write(
         &staged_path,
-        include_bytes!("../../tests/fixtures/images/sample.heic"),
+        include_bytes!("../../../tests/fixtures/images/sample.heic"),
     )
     .expect("write fixture attachment HEIC");
     (staged_path, glib::base64_encode(&photo).to_string())
@@ -981,7 +981,7 @@ fn fake_server(
                                 "display_name":"Jordan Lee",
                                 "phones":[],
                                 "emails":["jordan@example.test"],
-                                "photo":glib::base64_encode(include_bytes!("../../tests/fixtures/images/sample.png")).to_string()
+                                "photo":glib::base64_encode(include_bytes!("../../../tests/fixtures/images/sample.png")).to_string()
                             }]}),
                         ),
                     ),
@@ -1205,7 +1205,7 @@ fn native_window_round_trips_real_frontend_actions() {
         || {
             find_widget(ui.window.upcast_ref(), &|widget| {
                 widget
-                    .downcast_ref::<crate::image_canvas::ImageCanvas>()
+                    .downcast_ref::<crate::messages::image_canvas::ImageCanvas>()
                     .is_some_and(|canvas| canvas.texture().is_some())
             })
             .is_some()
@@ -1751,7 +1751,7 @@ fn native_window_round_trips_real_frontend_actions() {
         || {
             find_widget(viewer.upcast_ref(), &|widget| {
                 widget
-                    .downcast_ref::<crate::image_canvas::ImageCanvas>()
+                    .downcast_ref::<crate::messages::image_canvas::ImageCanvas>()
                     .is_some_and(|canvas| canvas.texture().is_some())
             })
             .is_some()
@@ -1762,7 +1762,7 @@ fn native_window_round_trips_real_frontend_actions() {
         widget.has_css_class("image-canvas")
     })
     .unwrap()
-    .downcast::<crate::image_canvas::ImageCanvas>()
+    .downcast::<crate::messages::image_canvas::ImageCanvas>()
     .unwrap();
     let zoom = find_widget(viewer.upcast_ref(), &|widget| {
         widget.tooltip_text().as_deref() == Some("Zoom in")
@@ -2172,7 +2172,7 @@ fn native_window_round_trips_real_frontend_actions() {
         size_bytes: None,
         staged_path: Some(damaged_path.to_string_lossy().into_owned()),
     };
-    let damaged_widget = crate::playback::widget(&damaged_part);
+    let damaged_widget = crate::messages::playback::widget(&damaged_part);
     let damaged_window = gtk::Window::builder()
         .application(&app)
         .transient_for(&ui.window)
@@ -4406,7 +4406,7 @@ fn native_window_round_trips_real_frontend_actions() {
     .expect("reported failure reason in timeline");
     assert_eq!(
         failed_status.tooltip_text().as_deref(),
-        Some(crate::model::failure_detail(SendFailure::NoRoute))
+        Some(crate::messages::model::failure_detail(SendFailure::NoRoute))
     );
     let failed_row = ancestor_with_class(&failed_status, "message-row").unwrap();
     let failed_actions = find_widget(&failed_row, &|widget| {

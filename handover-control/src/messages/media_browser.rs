@@ -21,11 +21,11 @@ impl Filter {
         let kind = AttachmentKind::of_mime(attachment.mime.as_deref());
         match self {
             Self::All => true,
-            Self::Photos => crate::media::is_image(attachment),
+            Self::Photos => crate::messages::media::is_image(attachment),
             Self::Video => kind == AttachmentKind::Video,
             Self::Audio => kind == AttachmentKind::Audio,
             Self::Files => {
-                !crate::media::is_image(attachment)
+                !crate::messages::media::is_image(attachment)
                     && !matches!(kind, AttachmentKind::Audio | AttachmentKind::Video)
             }
         }
@@ -34,7 +34,7 @@ impl Filter {
 struct Browser {
     window: glib::WeakRef<gtk::Window>,
     parent: glib::WeakRef<adw::ApplicationWindow>,
-    media: crate::media::Media,
+    media: crate::messages::media::Media,
     id: ConversationId,
     path: PathBuf,
     content: gtk::Box,
@@ -54,7 +54,7 @@ struct Browser {
 
 pub fn open(
     parent: &adw::ApplicationWindow,
-    media: &crate::media::Media,
+    media: &crate::messages::media::Media,
     messages: &[Message],
     id: ConversationId,
     path: PathBuf,
@@ -212,7 +212,7 @@ pub fn open(
             window.close();
         }
     });
-    crate::ui::close_on_escape(&window);
+    crate::messages::ui::close_on_escape(&window);
     window.present();
     browser.load(0);
     window
@@ -325,7 +325,7 @@ impl Browser {
                 .take(16)
                 .filter(|attachment| self.filter.get().accepts(attachment))
             {
-                if crate::media::is_image(attachment) {
+                if crate::messages::media::is_image(attachment) {
                     photos.push((attachment, message));
                 } else {
                     files.push((attachment, message));
@@ -375,7 +375,7 @@ impl Browser {
                     AttachmentKind::of_mime(attachment.mime.as_deref()),
                     AttachmentKind::Audio | AttachmentKind::Video
                 ) {
-                    item.append(&crate::playback::widget(attachment));
+                    item.append(&crate::messages::playback::widget(attachment));
                 } else {
                     item.append(&file_row(attachment));
                 }
@@ -383,7 +383,9 @@ impl Browser {
                 let location = self.message_link(message);
                 location.set_hexpand(true);
                 actions.append(&location);
-                actions.append(&crate::file_actions::save_button(&parent, attachment));
+                actions.append(&crate::messages::file_actions::save_button(
+                    &parent, attachment,
+                ));
                 item.append(&actions);
                 self.content.append(&item);
             }
@@ -414,7 +416,7 @@ fn file_row(attachment: &Attachment) -> gtk::Widget {
     title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     let detail_text = attachment
         .size_bytes
-        .map(crate::attachments::format_size)
+        .map(crate::messages::attachments::format_size)
         .unwrap_or_else(|| attachment.mime.clone().unwrap_or_else(|| "File".into()));
     let detail = gtk::Label::new(Some(&detail_text));
     detail.set_xalign(0.0);

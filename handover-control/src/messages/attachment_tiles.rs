@@ -8,7 +8,7 @@ use handover_core::Attachment;
 /// Build a compact, wrapping preview grid for the current attachment selection.
 pub fn selection(
     files: &[Attachment],
-    media: &crate::media::Media,
+    media: &crate::messages::media::Media,
     parent: &adw::ApplicationWindow,
     editable: bool,
     remove: impl Fn(usize) + 'static,
@@ -36,7 +36,7 @@ pub fn selection(
         tile.set_halign(gtk::Align::Start);
         tile.set_hexpand(false);
 
-        if crate::media::is_image(file) {
+        if crate::messages::media::is_image(file) {
             let preview = media.composer_attachment(file, parent);
             preview.set_halign(gtk::Align::Start);
             tile.set_child(Some(&preview));
@@ -58,7 +58,7 @@ pub fn selection(
             let detail = gtk::Label::new(Some(
                 &file
                     .size_bytes
-                    .map(crate::attachments::format_size)
+                    .map(crate::messages::attachments::format_size)
                     .unwrap_or_else(|| "File".into()),
             ));
             detail.set_xalign(0.0);

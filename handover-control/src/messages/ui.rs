@@ -7,7 +7,7 @@ mod selection;
 mod send_activity;
 mod sidebar;
 mod thread;
-use crate::{
+use crate::messages::{
     connection::{self, Command, Event, Failure, Reply, Request},
     model::{Model, outcome_label},
 };
@@ -78,7 +78,7 @@ struct ContextReturn {
 }
 
 struct UnreadVisit {
-    boundary: crate::model::UnreadBoundary,
+    boundary: crate::messages::model::UnreadBoundary,
     first: Option<MessageId>,
     jump: bool,
     pages: u8,
@@ -89,7 +89,7 @@ pub struct Window {
     model: RefCell<Model>,
     recent_threads: RefCell<VecDeque<RecentThread>>,
     cached_messages: RefCell<BTreeSet<MessageId>>,
-    photos: RefCell<crate::contact_photos::ContactPhotos>,
+    photos: RefCell<crate::messages::contact_photos::ContactPhotos>,
     organization_box: gtk::Box,
     organization_buttons: [gtk::CheckButton; 4],
     organization_updating: Cell<bool>,
@@ -104,13 +104,13 @@ pub struct Window {
     selection_copy: gtk::Button,
     selection_save: gtk::Button,
     reply_focus: RefCell<Option<ConversationId>>,
-    media: crate::media::Media,
+    media: crate::messages::media::Media,
     commands: tokio::sync::mpsc::Sender<Command>,
     pending: RefCell<BTreeMap<u64, Request>>,
     sequence: Cell<u64>,
     draft_mutations: RefCell<BTreeMap<ConversationId, u64>>,
     search: gtk::SearchEntry,
-    find: Rc<crate::conversation_find::Find>,
+    find: Rc<crate::messages::conversation_find::Find>,
     accounts: gtk::DropDown,
     list: gtk::ListBox,
     rows: RefCell<Vec<SidebarItem>>,
@@ -127,7 +127,7 @@ pub struct Window {
     previewed: RefCell<BTreeSet<ConversationId>>,
     placeholder: gtk::Label,
     reply_row: gtk::Box,
-    attachments: RefCell<BTreeMap<ConversationId, crate::attachments::PendingAttachment>>,
+    attachments: RefCell<BTreeMap<ConversationId, crate::messages::attachments::PendingAttachment>>,
     clipboard_files: RefCell<BTreeMap<ConversationId, Vec<tempfile::NamedTempFile>>>,
     paste_pending: Cell<bool>,
     attachment_row: gtk::Box,
@@ -550,7 +550,7 @@ impl Window {
         paned.set_shrink_start_child(false);
         let sidebar = build_sidebar();
         paned.set_start_child(Some(&sidebar.sidebar));
-        let find = crate::conversation_find::Find::new(
+        let find = crate::messages::conversation_find::Find::new(
             handover_ipc::socket_path().expect("runtime directory"),
         );
         let content = adw::ToolbarView::new();
@@ -709,7 +709,7 @@ impl Window {
             model: RefCell::new(Model::default()),
             recent_threads: RefCell::new(VecDeque::new()),
             cached_messages: RefCell::new(BTreeSet::new()),
-            photos: RefCell::new(crate::contact_photos::ContactPhotos::default()),
+            photos: RefCell::new(crate::messages::contact_photos::ContactPhotos::default()),
             organization_box,
             organization_buttons,
             organization_updating: Cell::new(false),
@@ -724,7 +724,7 @@ impl Window {
             selection_copy,
             selection_save,
             reply_focus: RefCell::new(None),
-            media: crate::media::Media::new(),
+            media: crate::messages::media::Media::new(),
             commands,
             pending: RefCell::new(BTreeMap::new()),
             sequence: Cell::new(0),
@@ -1120,7 +1120,7 @@ impl Window {
                     if let (Some(id), Ok(path)) =
                         (model.selected.clone(), handover_ipc::socket_path())
                     {
-                        let browser = crate::media_browser::open(
+                        let browser = crate::messages::media_browser::open(
                             &this.window,
                             &this.media,
                             &model.messages,
@@ -1600,7 +1600,7 @@ fn update_status_slot(widget: &gtk::Widget, status: Option<&str>, failure: Optio
         } else {
             label.remove_css_class("error");
         }
-        label.set_tooltip_text(Some(if let Some(reason) = failure { crate::model::failure_detail(reason) } else { match status {
+        label.set_tooltip_text(Some(if let Some(reason) = failure { crate::messages::model::failure_detail(reason) } else { match status {
             Some("Accepted") => "The command was accepted. Delivery has not been confirmed.",
             Some("Outcome unknown") => {
                 "Check the conversation before sending again. Handover never resends automatically."

@@ -669,7 +669,7 @@ impl Window {
                 } else {
                     self.attachment_errors.borrow_mut().remove(&id);
                     if let Some(attachment) = saved.attachment.clone().and_then(|part| {
-                        crate::attachments::PendingAttachment::from_saved(
+                        crate::messages::attachments::PendingAttachment::from_saved(
                             part,
                             saved.queued_attachments.clone(),
                         )

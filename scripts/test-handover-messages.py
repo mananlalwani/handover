@@ -27,19 +27,19 @@ def main():
         if not shutil.which(tool):
             raise SystemExit(f"Required tool is missing: {tool}")
     test_binary = test_executable(
-        "handover-messages",
-        ["cargo", "test", "--locked", "-p", "handover-messages", "--bin",
-         "handover-messages", "--no-run", "--message-format=json"],
+        "handover-control",
+        ["cargo", "test", "--locked", "-p", "handover-control", "--bin",
+         "handover-control", "--no-run", "--message-format=json"],
         ROOT,
     )
     application_build = subprocess.run(
-        ["cargo", "build", "--locked", "-p", "handover-messages", "--bin",
-         "handover-messages", "--message-format=json"],
+        ["cargo", "build", "--locked", "-p", "handover-control", "--bin",
+         "handover-control", "--message-format=json"],
         cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE,
     )
     applications = [entry["executable"] for line in application_build.stdout.splitlines()
                     if (entry := json.loads(line)).get("reason") == "compiler-artifact"
-                    and entry.get("executable") and entry["target"].get("name") == "handover-messages"
+                    and entry.get("executable") and entry["target"].get("name") == "handover-control"
                     and "bin" in entry["target"].get("kind", [])]
     if len(applications) != 1:
         raise SystemExit("native Messages application executable not found")
@@ -53,9 +53,11 @@ def main():
         if args.screenshot:
             args.screenshot.parent.mkdir(parents=True, exist_ok=True)
             environment["HANDOVER_MESSAGES_TEST_SCREENSHOT"] = str(args.screenshot.resolve())
-        environment["HANDOVER_MESSAGES_TEST_BINARY"] = applications[0]
         fake_bin = root / "bin"
         fake_bin.mkdir(mode=0o700)
+        messages_link = fake_bin / "handover-messages"
+        messages_link.symlink_to(applications[0])
+        environment["HANDOVER_MESSAGES_TEST_BINARY"] = str(messages_link)
         fake_helper = fake_bin / "handover-google-messages-setup"
         fake_helper.write_text('''#!/bin/sh
 if [ "$1" = "--list-browsers" ]; then
@@ -70,7 +72,7 @@ fi
         environment["PATH"] = str(fake_bin) + os.pathsep + environment.get("PATH", "")
         with private_gui(root, environment):
             if run_test(test_binary,
-                        "ui::tests::native_window_round_trips_real_frontend_actions",
+                        "messages::ui::tests::native_window_round_trips_real_frontend_actions",
                         environment, timeout=120):
                 raise SystemExit("native Messages GUI integration failed")
 

@@ -29,8 +29,8 @@ dist:
 
 install-files:
 	install -Dm755 target/release/handoverd $(BIN_DIR)/handoverd
-	install -Dm755 target/release/handover-messages $(BIN_DIR)/handover-messages
 	install -Dm755 target/release/handover-control $(BIN_DIR)/handover-control
+	ln -sf handover-control $(BIN_DIR)/handover-messages
 	install -Dm755 target/release/handoverctl $(BIN_DIR)/handoverctl
 	install -Dm755 target/release/handover-google-messages-auth-probe $(BIN_DIR)/handover-google-messages-auth-probe
 	install -Dm755 scripts/handover-gui $(BIN_DIR)/handover-gui
@@ -50,7 +50,7 @@ install-files:
 	@if test "$(GOOGLE_MESSAGES_SETUP)" = 1; then $(MAKE) install-google-messages-setup; fi
 
 install-user:
-	cargo build --release --locked -p handoverd -p handover-messages -p handover-control -p handoverctl -p handover-google-messages
+	cargo build --release --locked -p handoverd -p handover-control -p handoverctl -p handover-google-messages
 	$(MAKE) install-files
 	systemctl --user daemon-reload
 	systemctl --user reenable handoverd.service

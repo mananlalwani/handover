@@ -7,7 +7,7 @@ use std::{
 };
 
 pub struct Navigation {
-    canvas: crate::image_canvas::ImageCanvas,
+    canvas: crate::messages::image_canvas::ImageCanvas,
     scroll: gtk::ScrolledWindow,
     level: gtk::Label,
     factor: Cell<f64>,
@@ -16,7 +16,7 @@ pub struct Navigation {
 
 impl Navigation {
     pub fn new(
-        canvas: &crate::image_canvas::ImageCanvas,
+        canvas: &crate::messages::image_canvas::ImageCanvas,
         scroll: &gtk::ScrolledWindow,
         level: &gtk::Label,
     ) -> Rc<Self> {

@@ -209,7 +209,7 @@ impl Window {
                 "Waiting for send confirmation…"
             }
             Some(OutgoingOutcome::Provider(MessageStatus::Failed(reason))) => {
-                crate::model::failure_label(*reason)
+                crate::messages::model::failure_label(*reason)
             }
             _ if failed => "Couldn't send. Your message is kept.",
             _ if sent => "Sent",
@@ -217,7 +217,7 @@ impl Window {
         }));
         label.add_css_class("send-state");
         if let Some(OutgoingOutcome::Provider(MessageStatus::Failed(reason))) = outcome {
-            label.set_tooltip_text(Some(crate::model::failure_detail(*reason)));
+            label.set_tooltip_text(Some(crate::messages::model::failure_detail(*reason)));
         }
         label.set_wrap(true);
         label.set_max_width_chars(42);

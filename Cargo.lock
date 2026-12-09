@@ -1647,8 +1647,10 @@ dependencies = [
  "handover-core",
  "handover-ipc",
  "libadwaita",
+ "libc",
  "qrcode",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -1701,21 +1703,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
- "tokio",
-]
-
-[[package]]
-name = "handover-messages"
-version = "0.4.5"
-dependencies = [
- "async-channel",
- "gtk4",
- "handover-core",
- "handover-ipc",
- "libadwaita",
- "libc",
- "serde_json",
- "tempfile",
  "tokio",
 ]
 

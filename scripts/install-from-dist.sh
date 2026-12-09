@@ -29,8 +29,8 @@ if test "$SETUP_INSTALL" = auto; then
 fi
 
 install -Dm755 "$ROOT/bin/handoverd" "$PREFIX/bin/handoverd"
-install -Dm755 "$ROOT/bin/handover-messages" "$PREFIX/bin/handover-messages"
 install -Dm755 "$ROOT/bin/handover-control" "$PREFIX/bin/handover-control"
+ln -sf handover-control "$PREFIX/bin/handover-messages"
 install -Dm755 "$ROOT/bin/handoverctl" "$PREFIX/bin/handoverctl"
 install -Dm755 "$ROOT/bin/handover-google-messages-auth-probe" \
 	"$PREFIX/bin/handover-google-messages-auth-probe"

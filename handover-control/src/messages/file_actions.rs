@@ -107,7 +107,7 @@ fn source_size(source: &Path) -> Option<(u64, std::fs::File)> {
         .open(source)
         .ok()?;
     let metadata = file.metadata().ok()?;
-    (metadata.is_file() && metadata.len() <= crate::attachments::MAX_ATTACHMENT_BYTES)
+    (metadata.is_file() && metadata.len() <= crate::messages::attachments::MAX_ATTACHMENT_BYTES)
         .then_some((metadata.len(), file))
 }
 
@@ -121,7 +121,7 @@ fn copy_unique(
     let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(|_| ())?;
     let count = std::io::copy(
         &mut (&mut input).take(
-            crate::attachments::MAX_ATTACHMENT_BYTES
+            crate::messages::attachments::MAX_ATTACHMENT_BYTES
                 .min(size)
                 .min(remaining_budget)
                 .saturating_add(1),
@@ -129,7 +129,7 @@ fn copy_unique(
         &mut staged,
     )
     .map_err(|_| ())?;
-    if count > crate::attachments::MAX_ATTACHMENT_BYTES || count != size {
+    if count > crate::messages::attachments::MAX_ATTACHMENT_BYTES || count != size {
         return Err(());
     }
     staged.as_file().sync_all().map_err(|_| ())?;
@@ -222,7 +222,7 @@ fn copy_file(source: &Path, destination: &Path) -> Result<(), ()> {
         .open(source)
         .map_err(|_| ())?;
     let metadata = input.metadata().map_err(|_| ())?;
-    let limit = crate::attachments::MAX_ATTACHMENT_BYTES;
+    let limit = crate::messages::attachments::MAX_ATTACHMENT_BYTES;
     if !metadata.is_file() || metadata.len() > limit {
         return Err(());
     }

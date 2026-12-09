@@ -55,7 +55,7 @@ impl Window {
                         .phones
                         .iter()
                         .chain(&contact.emails)
-                        .filter_map(|address| crate::contact_photos::key(address))
+                        .filter_map(|address| crate::messages::contact_photos::key(address))
                         .collect::<BTreeSet<_>>(),
                 );
                 matches(query, &fields) && seen.insert(identity)
@@ -113,7 +113,7 @@ impl Window {
             .phones
             .iter()
             .chain(&contact.emails)
-            .filter_map(|address| crate::contact_photos::key(address))
+            .filter_map(|address| crate::messages::contact_photos::key(address))
             .collect::<BTreeSet<_>>();
         let model = self.model.borrow();
         let chats = model
@@ -129,7 +129,7 @@ impl Window {
                         .iter()
                         .filter(|participant| !participant.is_self)
                         .filter_map(|participant| participant.address.as_deref())
-                        .filter_map(crate::contact_photos::key)
+                        .filter_map(crate::messages::contact_photos::key)
                         .any(|address| addresses.contains(&address))
             })
             .collect::<Vec<_>>();
@@ -172,7 +172,7 @@ impl Window {
             content.append(&open);
         }
         window.set_child(Some(&content));
-        crate::ui::close_on_escape(&window);
+        crate::messages::ui::close_on_escape(&window);
         window.present();
     }
 }

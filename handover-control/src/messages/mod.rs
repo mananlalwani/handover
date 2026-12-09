@@ -16,7 +16,7 @@ mod ui;
 
 use adw::prelude::*;
 
-fn main() -> gtk::glib::ExitCode {
+pub(crate) fn run(args: &[String]) -> gtk::glib::ExitCode {
     let application = adw::Application::builder()
         .application_id(handover_core::channel::application_id(
             "org.handover.Messages",
@@ -95,5 +95,5 @@ fn main() -> gtk::glib::ExitCode {
     application.set_accels_for_action("win.next", &["<Alt>Down"]);
     application.set_accels_for_action("win.back-context", &["<Alt>Left"]);
     application.set_accels_for_action("win.select-messages", &["<Control><Shift>m"]);
-    application.run()
+    application.run_with_args(args)
 }
