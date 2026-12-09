@@ -131,7 +131,8 @@ fn copy_upload_bounded(input: &mut impl Read, output: &mut impl Write) -> Result
 /// adapter can opt into an explicit private directory. The default is below
 /// the normal Handover state directory.
 pub fn default_staging_directory() -> Result<PathBuf, StageError> {
-    if let Some(path) = std::env::var_os("HANDOVER_GMESSAGES_STAGING_DIR") {
+    if let Some(path) = std::env::var_os("HANDOVER_GMESSAGES_STAGING_DIR").filter(|v| !v.is_empty())
+    {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
             return Err(StageError::OutsideRoot);
@@ -153,6 +154,7 @@ pub fn imported_staging_directory() -> Result<PathBuf, StageError> {
 
 fn staging_base() -> Result<PathBuf, StageError> {
     let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             std::env::var_os("HOME")
@@ -223,8 +225,7 @@ pub fn import_staged_path(
     if metadata.len() > MAX_STAGED_BYTES {
         return Err(StageError::TooLarge(metadata.len()));
     }
-    std::fs::create_dir_all(import_directory)?;
-    std::fs::set_permissions(import_directory, std::fs::Permissions::from_mode(0o700))?;
+    ensure_private_directory(import_directory)?;
     let mut output = tempfile::Builder::new()
         .prefix("attachment-")
         .tempfile_in(import_directory)?;
@@ -339,8 +340,7 @@ fn stage_send_copy_into(source: &Path, root: &Path) -> Result<PathBuf, StageErro
     if !metadata.is_file() || metadata.len() > MAX_STAGED_BYTES {
         return Err(StageError::NotAFile);
     }
-    std::fs::create_dir_all(root)?;
-    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    ensure_private_directory(root)?;
     sweep_directory(root, SEND_STAGING_MAX_AGE, u64::MAX, usize::MAX)?;
     let (file_count, byte_count) = staging_usage(root)?;
     let remaining = MAX_SEND_STAGING_BYTES.saturating_sub(byte_count);
@@ -503,16 +503,32 @@ pub fn sweep_directory(
     Ok(removed)
 }
 
+fn ensure_private_directory(directory: &Path) -> Result<(), StageError> {
+    match std::fs::symlink_metadata(directory) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(StageError::Symlink);
+            }
+            if !metadata.is_dir() {
+                return Err(StageError::NotAFile);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(directory)?;
+        }
+        Err(error) => return Err(StageError::Io(error)),
+    }
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
 fn open_nofollow(path: &Path) -> Result<std::fs::File, StageError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // Linux O_NOFOLLOW. On other Unix targets the initial symlink check
-        // remains in force; the project currently targets Linux.
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
-        #[cfg(target_os = "linux")]
-        options.custom_flags(0o400000);
+        options.custom_flags(libc::O_NOFOLLOW);
         Ok(options.open(path)?)
     }
     #[cfg(not(unix))]

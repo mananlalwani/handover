@@ -78,6 +78,7 @@ pub fn account_key_for_identity(identity: &[u8]) -> Result<String, SessionStoreE
 impl SessionStore {
     pub fn default_store() -> Result<Self, SessionStoreError> {
         let base = std::env::var_os("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
