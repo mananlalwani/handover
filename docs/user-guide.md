@@ -14,7 +14,7 @@ Google Messages runs inside `handoverd` and requires Google Messages on your pho
 
 ### Browser setup
 
-Install the optional browser setup tool with `./install.sh --with-google-messages-setup` or `make install-user GOOGLE_MESSAGES_SETUP=1` (requires Python 3 and an installed Chromium browser).
+Browser setup is included by default (requires Python 3 and an installed Chromium browser; pass `--without-google-messages-setup` or `GOOGLE_MESSAGES_SETUP=0` to omit it).
 
 1. In Messages, choose **Connect Google Messages** and pick a browser.
 2. Sign in, then choose **Exit** from the browser menu.

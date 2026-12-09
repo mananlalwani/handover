@@ -17,26 +17,17 @@ Handover is pre-1.0. Some features depend on Android permissions or phone hardwa
 
 ### Linux
 
-Download the Linux archive and `SHA256SUMS` from [Releases](https://github.com/mananlalwani/handover/releases), unpack the archive, and run:
+Install or upgrade with one command (downloads the latest release, verifies its SHA-256 checksum, and starts Handover):
 
 ```sh
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/mananlalwani/handover/main/scripts/install.sh | sh
 ```
 
-Or build from source:
+Or install using a package or from source:
 
-```sh
-git clone https://github.com/mananlalwani/handover.git
-cd handover
-make install-user
-```
-
-On Arch Linux, you can install a system package instead:
-
-```sh
-cd packaging/arch/handover-git
-makepkg -si
-```
+- **Ubuntu / Debian:** download the `.deb` from [Releases](https://github.com/mananlalwani/handover/releases) and run `sudo apt install ./handover_*_amd64.deb`.
+- **Arch Linux:** `cd packaging/arch/handover-git && makepkg -si`.
+- **From source:** `git clone https://github.com/mananlalwani/handover.git && cd handover && make install-user`.
 
 ### Android and pairing
 

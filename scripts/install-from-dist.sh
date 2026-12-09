@@ -7,26 +7,18 @@ PREFIX="${PREFIX:-$HOME/.local}"
 USER_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export XDG_RUNTIME_DIR
-SETUP_INSTALL=auto
+SETUP_INSTALL=yes
 for argument in "$@"; do
 	case "$argument" in
 		--with-google-messages-setup) SETUP_INSTALL=yes ;;
 		--without-google-messages-setup) SETUP_INSTALL=no ;;
 		--help)
 			echo 'Usage: install.sh [--with-google-messages-setup | --without-google-messages-setup]'
-			echo 'Optional setup uses Python 3 and an installed Chromium browser; no browser is downloaded.'
+			echo 'Google Messages setup is included by default (uses Python 3 and an installed Chromium browser).'
 			exit 0 ;;
 		*) echo "Unknown installation option: $argument" >&2; exit 2 ;;
 	esac
 done
-if test "$SETUP_INSTALL" = auto; then
-	SETUP_INSTALL=no
-	if test -t 0; then
-		printf '%s' 'Include Google Messages setup using an installed Chromium browser? [y/N] '
-		IFS= read -r answer || answer=
-		case "$answer" in y|Y|yes|YES) SETUP_INSTALL=yes ;; esac
-	fi
-fi
 
 install -Dm755 "$ROOT/bin/handoverd" "$PREFIX/bin/handoverd"
 install -Dm755 "$ROOT/bin/handover-control" "$PREFIX/bin/handover-control"

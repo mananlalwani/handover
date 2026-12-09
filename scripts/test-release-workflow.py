@@ -28,7 +28,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             (root / "handoverd/Cargo.toml").write_text('[package]\nversion = "0.4.5"\n')
             dist = root / "dist"
             dist.mkdir()
-            names = ["handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz", "handover-android-0.4.5.apk", "RELEASE_NOTES.md"]
+            names = ["handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz", "handover_0.4.5_amd64.deb", "handover-android-0.4.5.apk", "RELEASE_NOTES.md"]
             for name in names:
                 (dist / name).write_text("fictional candidate bytes")
             (dist / "SHA256SUMS").write_text("".join(
@@ -44,7 +44,7 @@ import json,os,sys
 with open(os.environ['CALLS'], 'a') as stream: stream.write(json.dumps(sys.argv[1:])+'\\n')
 if sys.argv[1:3] == ['release','view']:
     if 'isDraft' in sys.argv: print('true')
-    else: print('handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz\\nSHA256SUMS\\nhandover-android-0.4.5.apk')
+    else: print('handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz\\nhandover_0.4.5_amd64.deb\\nSHA256SUMS\\nhandover-android-0.4.5.apk')
 ''')
             gh.chmod(0o700)
             log = root / "calls"
@@ -57,7 +57,7 @@ if sys.argv[1:3] == ['release','view']:
     def test_candidate_verifies_every_asset_without_publishing(self):
         status, calls = self.verify("workflow_dispatch")
         self.assertEqual(status, 0)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertTrue(all(call[:2] == ["attestation", "verify"] for call in calls))
 
     def test_bad_checksum_stops_before_release_operations(self):

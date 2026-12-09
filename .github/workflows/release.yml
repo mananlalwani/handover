@@ -27,6 +27,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y build-essential cmake pkg-config libssl-dev libgtk-4-dev libadwaita-1-dev dbus-user-session iproute2
       - run: ./scripts/dist.sh
+      - name: Build Debian package
+        run: |
+          for archive in dist/*.tar.gz; do
+            ./scripts/build-deb.sh "$archive" dist
+          done
       - name: Fetch the fixed upgrade baseline
         run: |
           curl --fail --location --silent --show-error --retry 2 \
@@ -51,7 +56,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-release
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
           if-no-files-found: error
 
   android:
@@ -135,7 +142,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           python3 scripts/release-notes.py "v$version" --revision "$GITHUB_SHA" --output dist/RELEASE_NOTES.md
       - name: Create release checksums
-        run: (cd dist && sha256sum *.tar.gz *.apk RELEASE_NOTES.md > SHA256SUMS)
+        run: (cd dist && sha256sum *.tar.gz *.deb *.apk RELEASE_NOTES.md > SHA256SUMS)
       - name: Attest release assets
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
@@ -149,7 +156,8 @@ jobs:
           set -eu
           version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
           linux_archive="handover-${version}-x86_64-unknown-linux-gnu.tar.gz"
-          expected="$linux_archive SHA256SUMS handover-android-${version}.apk"
+          linux_deb="handover_${version}_amd64.deb"
+          expected="$linux_archive $linux_deb SHA256SUMS handover-android-${version}.apk"
           for asset in $expected; do
             test -s "dist/$asset"
           done
