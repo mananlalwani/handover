@@ -94,12 +94,12 @@ uninstall-user:
 	-systemctl --user disable --now handover-desktop.service
 	rm -f $(USER_UNIT_DIR)/handoverd.service
 	rm -f $(USER_UNIT_DIR)/handover-desktop.service
-	rm -f $(PREFIX)/bin/handoverd $(PREFIX)/bin/handoverctl
+	rm -f $(BIN_DIR)/handoverd $(BIN_DIR)/handoverctl
 	rm -f $(BIN_DIR)/handover-desktop
 	rm -f $(BIN_DIR)/handover-messages
 	rm -f $(BIN_DIR)/handover-control
-	rm -f $(PREFIX)/bin/handover-google-messages-helper
-	rm -f $(PREFIX)/bin/handover-google-messages-auth-probe
+	rm -f $(BIN_DIR)/handover-google-messages-helper
+	rm -f $(BIN_DIR)/handover-google-messages-auth-probe
 	rm -f $(BIN_DIR)/handover-google-messages-setup
 	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/setup_google_messages.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_login_probe.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_auth_capture.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_browsers.py
 	rm -f $(BIN_DIR)/handover-gui

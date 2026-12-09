@@ -17,7 +17,7 @@ esac
 # systemd quoting, specifiers, and environment expansion are separate from shell quoting.
 escaped=$(printf '%s\n' "$executable" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g; s/\$/$$/g')
 unit_tmp=$(mktemp "${TMPDIR:-/tmp}/handover-unit.XXXXXX")
-trap 'rm "$unit_tmp"' 0
+trap 'rm -f "$unit_tmp"' 0
 trap 'exit 1' 1 2 15
 found=0
 while IFS= read -r line || test -n "$line"; do
