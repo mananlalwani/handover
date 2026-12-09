@@ -50,7 +50,6 @@ impl SessionLoop<'_> {
             | Message::FileInfoV2 { .. }
             | Message::FileChunkV2 { .. }
             | Message::FileErrorV2 { .. }
-            | Message::FileRequestFailure { .. }
             | Message::FilesystemList { .. }
             | Message::FilesystemEntries { .. }
             | Message::FilesystemFailure { .. }) => {
@@ -161,20 +160,6 @@ impl SessionLoop<'_> {
                     None
                 };
                 if let Some(reason) = rejected {
-                    let download_reason = if reason == ShareFailure::SizeLimit {
-                        handover_core::FileDownloadFailure::SizeLimit
-                    } else {
-                        handover_core::FileDownloadFailure::InvalidResource
-                    };
-                    if let Some(download) = self.backend.finish_download(
-                        &self.id,
-                        &transfer_id,
-                        handover_core::FileDownloadState::Failed {
-                            reason: download_reason,
-                        },
-                    ) {
-                        (self.event)(StateEvent::FileDownload(download));
-                    }
                     let _ = write_frame(
                         self.tls,
                         &Message::ShareResult {
@@ -186,35 +171,7 @@ impl SessionLoop<'_> {
                     );
                     return Err(NativeError::InvalidFrame);
                 }
-                let requested = match self.backend.download_started(&self.id, &transfer_id, &name) {
-                    Ok(download) => download,
-                    Err(error) => {
-                        if let Some(download) = self.backend.finish_download(
-                            &self.id,
-                            &transfer_id,
-                            handover_core::FileDownloadState::Failed {
-                                reason: handover_core::FileDownloadFailure::InvalidResource,
-                            },
-                        ) {
-                            (self.event)(StateEvent::FileDownload(download));
-                        }
-                        return Err(error);
-                    }
-                };
-                if let Some(download) = &requested {
-                    (self.event)(StateEvent::FileDownload(download.clone()));
-                }
-                let deadline = self
-                    .backend
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .pending_downloads
-                    .get(&self.id)
-                    .and_then(|p| p.get(&transfer_id))
-                    .map_or(Instant::now() + INBOUND_TRANSFER_DEADLINE, |p| {
-                        p.started + SHARE_RESULT_TIMEOUT
-                    });
+                let deadline = Instant::now() + INBOUND_TRANSFER_DEADLINE;
                 let path = match self
                     .backend
                     .receive_share_file_until(self.tls, &name, size, deadline)
@@ -237,23 +194,6 @@ impl SessionLoop<'_> {
                             }
                             _ => ShareFailure::Storage,
                         };
-                        if let Some(download) = self.backend.finish_download(
-                            &self.id,
-                            &transfer_id,
-                            handover_core::FileDownloadState::Failed {
-                                reason: match reason {
-                                    ShareFailure::Interrupted => {
-                                        handover_core::FileDownloadFailure::Interrupted
-                                    }
-                                    ShareFailure::TimedOut => {
-                                        handover_core::FileDownloadFailure::TimedOut
-                                    }
-                                    _ => handover_core::FileDownloadFailure::Storage,
-                                },
-                            },
-                        ) {
-                            (self.event)(StateEvent::FileDownload(download));
-                        }
                         let _ = write_frame(
                             self.tls,
                             &Message::ShareResult {
@@ -266,15 +206,6 @@ impl SessionLoop<'_> {
                         return Err(error);
                     }
                 };
-                if let Some(download) = self.backend.finish_download(
-                    &self.id,
-                    &transfer_id,
-                    handover_core::FileDownloadState::Completed {
-                        path: path.to_string_lossy().into_owned(),
-                    },
-                ) {
-                    (self.event)(StateEvent::FileDownload(download));
-                }
                 (self.event)(StateEvent::ShareReceived(ReceivedShare {
                     device_id: DeviceId::new(format!("native:{}", self.id)),
                     resource: SharedResource::File {
@@ -328,22 +259,6 @@ impl SessionLoop<'_> {
             | Message::FileErrorV2 { .. }) => {
                 self.backend
                     .handle_download_v2(&self.id, message, self.event)?;
-            }
-            Message::FileRequestFailure {
-                protocol: WIRE_VERSION,
-                transfer_id,
-                reason,
-            } => {
-                if !valid_transfer_id(&transfer_id) {
-                    return Err(NativeError::InvalidFrame);
-                }
-                if let Some(download) = self.backend.finish_download(
-                    &self.id,
-                    &transfer_id,
-                    handover_core::FileDownloadState::Failed { reason },
-                ) {
-                    (self.event)(StateEvent::FileDownload(download));
-                }
             }
             Message::FilesystemList {
                 protocol: WIRE_VERSION,

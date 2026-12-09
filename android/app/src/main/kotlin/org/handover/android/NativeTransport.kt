@@ -187,8 +187,6 @@ class NativeTransport(internal val context: Context) {
     internal val fileRequestWorkers = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(8), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     internal val fileRequestAborts = java.util.concurrent.ConcurrentHashMap.newKeySet<java.io.Closeable>()
-    internal val fileRequestTemps = java.util.concurrent.ConcurrentHashMap.newKeySet<java.io.File>()
-    internal val fileRequestSlots = java.util.concurrent.Semaphore(8)
     internal val fileRequestTimeout = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "handover-file-timeout").apply { isDaemon = true } }
     private val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "handover-connection-timeout").apply { isDaemon = true }
@@ -307,12 +305,9 @@ class NativeTransport(internal val context: Context) {
         executor.shutdownNow()
         val aborts = fileRequestAborts.toList()
         fileRequestAborts.clear()
-        val temps = fileRequestTemps.toList()
-        fileRequestTemps.clear()
         Thread {
             fileTransfers.close()
             aborts.forEach { runCatching { it.close() } }
-            temps.forEach { it.delete() }
         }.apply { name = "handover-file-cleanup"; isDaemon = true; start() }
         fileRequestWorkers.shutdownNow()
         fileRequestTimeout.shutdownNow()

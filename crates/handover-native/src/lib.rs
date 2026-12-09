@@ -9,7 +9,6 @@ mod custom_commands;
 pub use custom_commands::parse_custom_commands;
 mod dev_updates;
 mod discovery;
-mod downloads;
 mod downloads_v2;
 mod errors;
 mod identity;
@@ -124,7 +123,6 @@ pub(crate) struct Runtime {
     pub(crate) outbox: BTreeMap<String, Vec<Message>>,
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
-    pub(crate) pending_downloads: BTreeMap<String, BTreeMap<String, downloads::PendingDownload>>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
     // Latest call-state generation reported by each peer. A queued call
     // command stamped with an older generation is stale: a new call may have
@@ -259,16 +257,6 @@ impl Session<'_> {
                     status: ShareStatus::Failed,
                     reason: Some(ShareFailure::Disconnected),
                 }));
-            }
-            for (_, mut pending) in inner
-                .pending_downloads
-                .remove(&self.peer.id)
-                .unwrap_or_default()
-            {
-                pending.download.state = handover_core::FileDownloadState::Failed {
-                    reason: handover_core::FileDownloadFailure::Disconnected,
-                };
-                pending_events.push(StateEvent::FileDownload(pending.download));
             }
             inner.volume_states.remove(&self.peer.id);
             for request_id in inner
@@ -445,7 +433,6 @@ impl NativeBackend {
                 outbox: BTreeMap::new(),
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
-                pending_downloads: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
                 call_generations: BTreeMap::new(),
                 pending_call_results: BTreeMap::new(),

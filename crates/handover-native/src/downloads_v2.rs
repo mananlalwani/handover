@@ -448,6 +448,14 @@ impl NativeBackend {
             .map(|j| j.saved.download.clone())
             .collect()
     }
+    pub fn request_file(
+        &self,
+        peer_id: &str,
+        path: String,
+    ) -> Result<FileDownload, NativeCommandError> {
+        self.request_download(peer_id, path, FileDownloadKind::File)
+    }
+
     pub fn request_download(
         &self,
         peer: &str,
@@ -731,15 +739,15 @@ impl NativeBackend {
         {
             return Err(NativeCommandError::InvalidResource);
         }
-        let paged = self
+        if !self
             .inner
             .lock()
             .unwrap()
             .peers
             .peers
             .get(peer)
-            .is_some_and(|p| p.files_v2);
-        if cursor.is_some() && !paged {
+            .is_some_and(|p| p.files_v2)
+        {
             return Err(NativeCommandError::Unsupported);
         }
         let id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
@@ -749,7 +757,7 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
                 request_id: id.clone(),
                 path,
-                paged,
+                paged: true,
                 cursor,
             },
         )?;
