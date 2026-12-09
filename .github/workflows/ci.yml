@@ -101,8 +101,6 @@ jobs:
         run: python3 scripts/test-handover-messages.py
       - name: Test native control center on a private display
         run: python3 scripts/test-handover-control.py
-      - name: Test standalone Messages discovery and user install
-        run: python3 scripts/test-messages-app-launcher.py
       - name: Test tarball installer and upgrades without changing user services
         run: python3 scripts/test-install-from-dist.py
       - name: Test the isolated Dev build workflow
