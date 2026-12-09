@@ -807,176 +807,89 @@ class MainActivity : android.app.Activity() {
         if (android.os.Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED) {
             HandoverForegroundService.startIfPaired(this)
         }
-        status = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        connectionDetails = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.rgb(92, 99, 116))
-            setTextIsSelectable(true)
-        }
-        notificationStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        mediaStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        awakeStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        transferStatus = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        capabilitiesStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        updateStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(70, 77, 94))
-        }
-        val start = Button(this).apply {
-            text = "Enable Handover connection"
-            setOnClickListener { startHandoverConnection() }
-        }
-        homeConnect = primary(Button(this).apply {
-            text = "Connect / Pair desktop"
-            setOnClickListener { startHandoverConnection() }
-        })
-        val revoke = Button(this).apply {
-            text = "Unpair this desktop"
-            setOnClickListener { startService(Intent(this@MainActivity, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE)) }
+        status = bodyText()
+        connectionDetails = bodyText(size = 13f, color = Color.rgb(92, 99, 116), selectable = true)
+        notificationStatus = bodyText()
+        mediaStatus = bodyText()
+        awakeStatus = bodyText()
+        transferStatus = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        capabilitiesStatus = bodyText()
+        updateStatus = bodyText()
+        val start = actionButton("Enable Handover connection", primary = true) { startHandoverConnection() }
+        homeConnect = actionButton("Connect / Pair desktop", primary = true) { startHandoverConnection() }
+        val revoke = actionButton("Unpair this desktop") {
+            startService(Intent(this, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE))
         }
         val address = EditText(this).apply {
             hint = "Laptop IP or MagicDNS name"
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
-        val manualConnect = Button(this).apply {
-            text = "Connect to address"
-            setOnClickListener {
-                val service = Intent(this@MainActivity, HandoverForegroundService::class.java)
-                    .setAction(HandoverForegroundService.ACTION_CONNECT)
-                    .putExtra(HandoverForegroundService.EXTRA_ADDRESS, address.text.toString().trim())
-                startForegroundService(service)
+        val manualConnect = actionButton("Connect to address") {
+            val service = Intent(this, HandoverForegroundService::class.java)
+                .setAction(HandoverForegroundService.ACTION_CONNECT)
+                .putExtra(HandoverForegroundService.EXTRA_ADDRESS, address.text.toString().trim())
+            startForegroundService(service)
+        }
+        val notificationAccess = actionButton("Enable notification access") {
+            val component = ComponentName(this, HandoverNotificationService::class.java)
+            val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
+            runCatching { startActivity(detail) }.getOrElse {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         }
-        val notificationAccess = Button(this).apply {
-            text = "Enable notification access"
-            setOnClickListener {
-                val component = ComponentName(
-                    this@MainActivity, HandoverNotificationService::class.java,
-                )
-                val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
-                runCatching { startActivity(detail) }.getOrElse {
-                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
+        val appNotificationAccess = actionButton("Enable app notifications") {
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), POST_NOTIFICATIONS_REQUEST)
+            } else {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             }
         }
-        val appNotificationAccess = Button(this).apply {
-            text = "Enable app notifications"
-            setOnClickListener {
-                if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    requestPermissions(
-                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                        POST_NOTIFICATIONS_REQUEST,
-                    )
-                } else {
-                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                }
+        val localNetworkAccess = actionButton("Enable local network") {
+            if (android.os.Build.VERSION.SDK_INT >= 37) {
+                requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), LOCAL_NETWORK_REQUEST)
             }
         }
-        val localNetworkAccess = Button(this).apply {
-            text = "Enable local network"
-            setOnClickListener {
-                if (android.os.Build.VERSION.SDK_INT >= 37) {
-                    requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), LOCAL_NETWORK_REQUEST)
-                }
-            }
+        val batteryAccess = actionButton("Review battery optimization") {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
-        val batteryAccess = Button(this).apply {
-            text = "Review battery optimization"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }
+        val backgroundAccess = actionButton("Review background data and app access") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:$packageName")))
         }
-        val backgroundAccess = Button(this).apply {
-            text = "Review background data and app access"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(Uri.parse("package:$packageName")))
-            }
-        }
-        val callAccess = Button(this).apply {
-            text = "Enable call controls"
-            setOnClickListener {
-                val missing = arrayOf(
-                    android.Manifest.permission.READ_PHONE_STATE,
-                    android.Manifest.permission.CALL_PHONE,
-                    android.Manifest.permission.ANSWER_PHONE_CALLS,
-                ).filterNot { CallController.hasPermission(this@MainActivity, it) }
-                if (missing.isEmpty()) {
-                    refreshStatus()
-                    android.widget.Toast.makeText(this@MainActivity,
-                        "All call permissions are already granted", android.widget.Toast.LENGTH_LONG).show()
-                    HandoverForegroundService.refreshCallsIfRunning()
-                } else {
-                    requestPermissions(missing.toTypedArray(), CALL_PERMISSIONS_REQUEST)
-                }
-            }
-        }
-        val deviceAdminAccess = Button(this).apply {
-            text = "Enable remote lock"
-            setOnClickListener {
-                if (deviceAdminEnabled()) {
-                    refreshStatus()
-                    return@setOnClickListener
-                }
-                startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, deviceAdminComponent())
-                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                        "Handover uses this permission only to lock the phone from a trusted paired desktop."))
-            }
-        }
-        val postTest = Button(this).apply {
-            text = "Post test notification"
-            setOnClickListener { postTestNotification(false) }
-        }
-        val updateTest = Button(this).apply {
-            text = "Update test notification"
-            setOnClickListener { postTestNotification(true) }
-        }
-        val removeTest = Button(this).apply {
-            text = "Remove test notification"
-            setOnClickListener { TestNotifications.remove(this@MainActivity) }
-        }
-        val startTestMedia = Button(this).apply {
-            text = "Start test media"
-            setOnClickListener {
-                TestMediaSession.start(this@MainActivity)
+        val callAccess = actionButton("Enable call controls") {
+            val missing = arrayOf(
+                android.Manifest.permission.READ_PHONE_STATE,
+                android.Manifest.permission.CALL_PHONE,
+                android.Manifest.permission.ANSWER_PHONE_CALLS,
+            ).filterNot { CallController.hasPermission(this, it) }
+            if (missing.isEmpty()) {
                 refreshStatus()
+                toast("All call permissions are already granted", long = true)
+                HandoverForegroundService.refreshCallsIfRunning()
+            } else {
+                requestPermissions(missing.toTypedArray(), CALL_PERMISSIONS_REQUEST)
             }
         }
-        val stopTestMedia = Button(this).apply {
-            text = "Stop test media"
-            setOnClickListener {
-                TestMediaSession.stop()
+        val deviceAdminAccess = actionButton("Enable remote lock") {
+            if (deviceAdminEnabled()) {
                 refreshStatus()
+                return@actionButton
             }
+            startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, deviceAdminComponent())
+                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "Handover uses this permission only to lock the phone from a trusted paired desktop."))
         }
-        primary(start)
-        secondary(manualConnect)
-        listOf(notificationAccess, appNotificationAccess, localNetworkAccess, batteryAccess,
-            backgroundAccess, callAccess, deviceAdminAccess, postTest, updateTest, removeTest, startTestMedia,
-            stopTestMedia, revoke).forEach(::secondary)
+        val postTest = actionButton("Post test notification") { postTestNotification(false) }
+        val updateTest = actionButton("Update test notification") { postTestNotification(true) }
+        val removeTest = actionButton("Remove test notification") { TestNotifications.remove(this) }
+        val startTestMedia = actionButton("Start test media") { TestMediaSession.start(this); refreshStatus() }
+        val stopTestMedia = actionButton("Stop test media") { TestMediaSession.stop(); refreshStatus() }
         permissionButtons += notificationAccess to {
             HandoverNotificationService.isEnabled(this@MainActivity)
         }
@@ -1019,10 +932,7 @@ class MainActivity : android.app.Activity() {
         val permissionsPage = featurePage(
             "Permissions", "Enable only the capabilities you want Handover to provide.",
             panel(sectionTitle("Notifications"), notificationAccess, appNotificationAccess,
-                secondary(Button(this).apply {
-                    text = "Choose apps to forward"
-                    setOnClickListener { openNotificationForwarding() }
-                })),
+                actionButton("Choose apps to forward") { openNotificationForwarding() }),
             panel(sectionTitle("Calls"), callAccess),
             panel(sectionTitle("Device actions"), deviceAdminAccess),
             panel(sectionTitle("Connectivity & background"), localNetworkAccess,
@@ -1030,45 +940,31 @@ class MainActivity : android.app.Activity() {
             panel(sectionTitle("Clipboard"), Switch(this).apply {
                 text = "Send clipboard changes while Handover is visible"
                 isChecked = HandoverForegroundService.clipboardSyncEnabled()
-                setOnCheckedChangeListener { _, enabled ->
-                    HandoverForegroundService.setClipboardSync(enabled)
-                }
-            }, TextView(this).apply {
-                text = "For manual background sends, add the Handover 'Send clipboard' tile from the Quick Settings tile editor."
-                textSize = 14f
-                setTextColor(Color.rgb(92, 99, 116))
-            }),
-            panel(sectionTitle("Advanced automatic clipboard sync"), TextView(this).apply {
-                text = "Android blocks background clipboard access. This optional workaround reads only ClipboardService log events for Handover, then opens a transient 1x1 activity for one clipboard read. It requires an ADB READ_LOGS grant."
-                textSize = 14f
-                setTextColor(Color.rgb(92, 99, 116))
-            }, Switch(this).apply {
-                text = "Background reads via transient activity (needs display permission and ADB READ_LOGS grant)"
-                isChecked = HandoverForegroundService.overlayAssistEnabled()
-                setOnCheckedChangeListener { _, enabled ->
-                    if (enabled && !HandoverForegroundService.overlayPermissionGranted()) {
-                        android.widget.Toast.makeText(this@MainActivity,
-                            "Allow display over other apps first", android.widget.Toast.LENGTH_LONG).show()
-                        isChecked = false
-                        return@setOnCheckedChangeListener
+                setOnCheckedChangeListener { _, enabled -> HandoverForegroundService.setClipboardSync(enabled) }
+            }, bodyText("For manual background sends, add the Handover 'Send clipboard' tile from the Quick Settings tile editor.", color = Color.rgb(92, 99, 116))),
+            panel(sectionTitle("Advanced automatic clipboard sync"),
+                bodyText("Android blocks background clipboard access. This optional workaround reads only ClipboardService log events for Handover, then opens a transient 1x1 activity for one clipboard read. It requires an ADB READ_LOGS grant.", color = Color.rgb(92, 99, 116)),
+                Switch(this).apply {
+                    text = "Background reads via transient activity (needs display permission and ADB READ_LOGS grant)"
+                    isChecked = HandoverForegroundService.overlayAssistEnabled()
+                    setOnCheckedChangeListener { _, enabled ->
+                        if (enabled && !HandoverForegroundService.overlayPermissionGranted()) {
+                            toast("Allow display over other apps first", long = true)
+                            isChecked = false
+                            return@setOnCheckedChangeListener
+                        }
+                        HandoverForegroundService.setOverlayAssist(enabled)
                     }
-                    HandoverForegroundService.setOverlayAssist(enabled)
-                }
-            }, secondary(Button(this).apply {
-                text = "Allow display over other apps"
-                setOnClickListener {
+                },
+                actionButton("Allow display over other apps") {
                     startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:$packageName")))
-                }
-            })),
-            secondary(Button(this).apply {
-                text = "Show permission details"
-                setOnClickListener {
-                    val show = permissionDetails.visibility != View.VISIBLE
-                    permissionDetails.visibility = if (show) View.VISIBLE else View.GONE
-                    text = if (show) "Hide permission details" else "Show permission details"
-                }
-            }),
+                }),
+            actionButton("Show permission details") { button ->
+                val show = permissionDetails.visibility != View.VISIBLE
+                permissionDetails.visibility = if (show) View.VISIBLE else View.GONE
+                button.text = if (show) "Hide permission details" else "Show permission details"
+            },
             permissionDetails,
         )
         val activityPage = featurePage(
@@ -1083,10 +979,7 @@ class MainActivity : android.app.Activity() {
                 }
             }.also { awakeSwitch = it }),
             panel(sectionTitle("Recent transfers"), transferStatus,
-                secondary(Button(this).apply {
-                    text = "Clear all"
-                    setOnClickListener { TransferHistory.clear(this@MainActivity); refreshStatus() }
-                })),
+                actionButton("Clear all") { TransferHistory.clear(this); refreshStatus() }),
         )
         val presentationPage = buildPresentationPage()
         val diagnosticsPage = featurePage(
@@ -1094,163 +987,95 @@ class MainActivity : android.app.Activity() {
             panel(sectionTitle("Notification test"), postTest, updateTest, removeTest),
             panel(sectionTitle("Media test"), mediaStatus, startTestMedia, stopTestMedia),
         )
-        val installUpdate = primary(Button(this).apply {
-            text = "Install downloaded update"
-            setOnClickListener {
-                val update = AppUpdater.pending(this@MainActivity)
-                if (update == null) {
-                    android.widget.Toast.makeText(this@MainActivity,
-                        "No verified update is ready", android.widget.Toast.LENGTH_LONG).show()
-                } else {
-                    AppUpdater.requestInstall(this@MainActivity, update)
-                }
-            }
-        })
-        val scanUpdates = secondary(Button(this).apply {
-            text = "Scan received APKs"
-            setOnClickListener { scanForUpdates() }
-        })
-        val checkGitHub = secondary(Button(this).apply {
-            text = if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases"
-            setOnClickListener { checkGitHubUpdates(this) }
-        })
+        val installUpdate = actionButton("Install downloaded update", primary = true) {
+            val update = AppUpdater.pending(this)
+            if (update == null) toast("No verified update is ready", long = true)
+            else AppUpdater.requestInstall(this, update)
+        }
+        val scanUpdates = actionButton("Scan received APKs") { scanForUpdates() }
+        val checkGitHub = actionButton(
+            if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases",
+        ) { button -> checkGitHubUpdates(button) }
         val updatesPage = featurePage(
             "Updates", if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
                 else "Download a signed GitHub release or install an APK received from your desktop.",
             panel(sectionTitle("App version"), updateStatus, checkGitHub, scanUpdates, installUpdate),
-            panel(sectionTitle("Security"), TextView(this).apply {
-                text = "Only a newer Handover APK signed by the same certificate is accepted. Android always asks before installing it."
-                textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
-            }),
+            panel(sectionTitle("Security"), bodyText("Only a newer Handover APK signed by the same certificate is accepted. Android always asks before installing it.")),
         )
         val remoteInputPage = buildRemoteInputPage()
         val remotePage = buildRemoteDesktopPage()
         val laptopAudioPage = featurePage(
             "Laptop audio", "Control the audio stream and the laptop player separately.",
-            panel(sectionTitle("Laptop status"), TextView(this).apply {
-                laptopAudioStatus = this
-                textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
-                text = "Reading laptop audio status…"
-            }),
+            panel(sectionTitle("Laptop status"), bodyText("Reading laptop audio status…").also { laptopAudioStatus = it }),
             panel(sectionTitle("Audio routing"), LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 laptopAudioControls = this
             }),
-            panel(sectionTitle("Stream to this phone"), TextView(this).apply {
-                text = "Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."
-                textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
-            }, LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
-                    addView(secondary(Button(this@MainActivity).apply {
-                        text = label
-                        setOnClickListener {
+            panel(sectionTitle("Stream to this phone"),
+                bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
+                        addView(actionButton(label) {
                             val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
-                            android.widget.Toast.makeText(this@MainActivity,
-                                if (queued) "Stream request queued for laptop"
-                                else "Connect to your laptop first",
-                                android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }), LinearLayout.LayoutParams(0, -2, 1f))
-                }
-            }),
-            panel(sectionTitle("During a phone call"), TextView(this).apply {
-                text = "Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."
-                textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
-            }, secondary(Button(this).apply {
-                text = "Try listening during this call"
-                setOnClickListener {
+                            toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                }),
+            panel(sectionTitle("During a phone call"),
+                bodyText("Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."),
+                actionButton("Try listening during this call") {
                     val queued = HandoverForegroundService.listenDuringCall(true)
-                    android.widget.Toast.makeText(this@MainActivity,
-                        if (queued) "Listening requested. Android may still mute audio."
-                        else "Start a stream during a phone call first. Check Phone permission.",
-                        android.widget.Toast.LENGTH_LONG).show()
-                }
-            }), secondary(Button(this).apply {
-                text = "Use normal call audio handling"
-                setOnClickListener {
+                    toast(if (queued) "Listening requested. Android may still mute audio."
+                        else "Start a stream during a phone call first. Check Phone permission.", long = true)
+                },
+                actionButton("Use normal call audio handling") {
                     val queued = HandoverForegroundService.listenDuringCall(false)
-                    android.widget.Toast.makeText(this@MainActivity,
-                        if (queued) "Normal audio focus handling restored"
-                        else "No active audio stream",
-                        android.widget.Toast.LENGTH_SHORT).show()
-                }
-            })),
-            panel(sectionTitle("Streaming preset"), TextView(this).apply {
-                text = "Choose a preset. The confirmed preset changes after the laptop reports it."
-                textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
-            }, LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
-                    val button = secondary(Button(this@MainActivity).apply {
-                        text = label
-                        setOnClickListener {
+                    toast(if (queued) "Normal audio focus handling restored" else "No active audio stream")
+                }),
+            panel(sectionTitle("Streaming preset"),
+                bodyText("Choose a preset. The confirmed preset changes after the laptop reports it."),
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
+                        val button = actionButton(label) {
                             val queued = HandoverForegroundService.setLaptopAudioProfile(value)
-                            android.widget.Toast.makeText(this@MainActivity,
-                                if (queued) "Preset request queued for laptop" else "Connect to your laptop first",
-                                android.widget.Toast.LENGTH_SHORT).show()
+                            toast(if (queued) "Preset request queued for laptop" else "Connect to your laptop first")
                         }
-                    })
-                    laptopAudioProfileButtons[value] = button
-                    addView(button, LinearLayout.LayoutParams(0, -2, 1f))
-                }
+                        laptopAudioProfileButtons[value] = button
+                        addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                }),
+            panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
+                val queued = HandoverForegroundService.toggleLaptopPlayback()
+                toast(if (queued) "Playback request queued for laptop"
+                    else "Connect to your laptop and start audio streaming first")
             }),
-            panel(sectionTitle("Playback"), primary(Button(this).apply {
-                text = "Pause / resume"
-                setOnClickListener {
-                    val queued = HandoverForegroundService.toggleLaptopPlayback()
-                    android.widget.Toast.makeText(this@MainActivity,
-                        if (queued) "Playback request queued for laptop"
-                        else "Connect to your laptop and start audio streaming first",
-                        android.widget.Toast.LENGTH_SHORT).show()
-                }
-            })),
         )
         val volumePage = featurePage(
             "System volume", "Control the default Linux audio output.",
             panel(sectionTitle("Volume"), LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(secondary(Button(this@MainActivity).apply {
-                    text = "− 5%"
-                    setOnClickListener { HandoverForegroundService.volume("down") }
-                }), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(secondary(Button(this@MainActivity).apply {
-                    text = "+ 5%"
-                    setOnClickListener { HandoverForegroundService.volume("up") }
-                }), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(secondary(Button(this@MainActivity).apply {
-                    text = "Mute"
-                    setOnClickListener { HandoverForegroundService.volume("toggle_mute") }
-                }), LinearLayout.LayoutParams(0, -2, 1f))
+                listOf("− 5%" to "down", "+ 5%" to "up", "Mute" to "toggle_mute").forEach { (label, op) ->
+                    addView(actionButton(label) { HandoverForegroundService.volume(op) }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
             }),
         )
         val contactsPage = featurePage(
             "Contacts", "Send a fresh, on-demand contacts snapshot to Linux.",
-            panel(sectionTitle("Privacy"), TextView(this).apply {
-                text = "Contacts are read only when you request a sync and are not retained in phone-side history."
-                setTextColor(Color.rgb(70, 77, 94))
-            }, secondary(Button(this).apply {
-                text = "Allow contacts access"
-                setOnClickListener {
+            panel(sectionTitle("Privacy"),
+                bodyText("Contacts are read only when you request a sync and are not retained in phone-side history."),
+                actionButton("Allow contacts access") {
                     requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
-                }
-            }), secondary(Button(this).apply {
-                text = "Sync contacts now"
-                setOnClickListener {
+                },
+                actionButton("Sync contacts now") {
                     if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
                         HandoverForegroundService.syncContacts()
                     } else {
                         requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
                     }
-                }
-            }), secondary(Button(this).apply {
-                text = "Export provider diagnostic"
-                setOnClickListener { button ->
+                },
+                actionButton("Export provider diagnostic") { button ->
                     button.isEnabled = false
                     Thread({
                         val uri = ContactsDump.export(applicationContext)
@@ -1258,8 +1083,7 @@ class MainActivity : android.app.Activity() {
                             button.isEnabled = true
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             if (uri == null) {
-                                android.widget.Toast.makeText(this@MainActivity,
-                                    "Could not export contact provider data", android.widget.Toast.LENGTH_LONG).show()
+                                toast("Could not export contact provider data", long = true)
                             } else {
                                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                                     type = "application/json"
@@ -1269,11 +1093,8 @@ class MainActivity : android.app.Activity() {
                             }
                         }
                     }, "handover-contacts-dump").apply { isDaemon = true }.start()
-                }
-            }), secondary(Button(this).apply {
-                text = "Send current clipboard to Linux"
-                setOnClickListener { HandoverForegroundService.sendClipboard() }
-            })),
+                },
+                actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() }),
         )
 
         val home = LinearLayout(this).apply {
@@ -1469,6 +1290,34 @@ class MainActivity : android.app.Activity() {
             return
         }
         confirmShare(requireNotNull(share))
+    }
+
+    private fun bodyText(
+        content: String = "",
+        size: Float = 14f,
+        color: Int = Color.rgb(70, 77, 94),
+        selectable: Boolean = false,
+    ): TextView = TextView(this).apply {
+        if (content.isNotEmpty()) text = content
+        textSize = size
+        setTextColor(color)
+        if (selectable) setTextIsSelectable(true)
+    }
+
+    private fun actionButton(label: String, primary: Boolean = false, onClick: (Button) -> Unit): Button {
+        val button = Button(this).apply {
+            text = label
+            setOnClickListener { onClick(this) }
+        }
+        return if (primary) primary(button) else secondary(button)
+    }
+
+    private fun toast(message: String, long: Boolean = false) {
+        android.widget.Toast.makeText(
+            this,
+            message,
+            if (long) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT,
+        ).show()
     }
 
     companion object {
