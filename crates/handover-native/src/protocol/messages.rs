@@ -224,8 +224,6 @@ pub(crate) enum Message {
     Hello {
         protocol: u32,
         #[serde(default)]
-        file_downloads: bool,
-        #[serde(default)]
         files_v2: bool,
         #[serde(default)]
         volume_control: bool,
