@@ -39,6 +39,7 @@ jobs:
           mkdir dist
           gh release download "$TAG" --dir dist \
             --pattern "handover-${version}-x86_64-unknown-linux-gnu.tar.gz" \
+            --pattern "handover_${version}_amd64.deb" \
             --pattern "handover-android-${version}.apk"
           for artifact in dist/*; do
             gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY" \
@@ -50,7 +51,7 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --json body --jq .body > dist/RELEASE_NOTES.md
           test -n "$(cat dist/RELEASE_NOTES.md)"
-          (cd dist && sha256sum *.tar.gz *.apk RELEASE_NOTES.md > SHA256SUMS)
+          (cd dist && shopt -s nullglob && sha256sum *.tar.gz *.deb *.apk RELEASE_NOTES.md > SHA256SUMS)
           (cd dist && sha256sum --check SHA256SUMS)
       - name: Attest updated metadata
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
