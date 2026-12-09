@@ -190,7 +190,11 @@ class HandoverForegroundService : Service() {
                         button: Int = 0, text: String? = null) {
             activeTransport?.remoteInput(action, deltaX, deltaY, button, text)
         }
-        fun syncContacts() { activeTransport?.requestContactsSync() }
+        fun syncContacts() {
+            val transport = activeTransport ?: return
+            Thread({ transport.requestContactsSync() }, "handover-contacts-sync")
+                .apply { isDaemon = true }.start()
+        }
         fun sendClipboard() { activeTransport?.sendClipboardToLinux() }
         fun sendAutomaticClipboard() { activeTransport?.sendAutomaticClipboardToLinux() }
         fun browseLinux(path: String): Boolean = activeTransport?.requestLinuxDirectory(path) == true
@@ -212,7 +216,7 @@ class HandoverForegroundService : Service() {
                 return
             }
             val intent = Intent(context, HandoverForegroundService::class.java)
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
         }
 
         const val ACTION_PAIR = "org.handover.android.PAIR"

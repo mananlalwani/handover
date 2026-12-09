@@ -1,40 +1,26 @@
 package org.handover.android
 
 import android.content.ContentResolver
-import android.content.ContentValues
 import android.content.Context
-import android.annotation.SuppressLint
 import android.net.Uri
-import android.os.Build
 import android.provider.ContactsContract
-import android.provider.MediaStore
 import android.util.Base64
+import androidx.core.content.FileProvider
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Explicit developer diagnostic. The caller chooses where to share the dump. */
+/** Explicit developer diagnostic. The caller chooses where to share the transient dump. */
 object ContactsDump {
-    @SuppressLint("NewApi")
     fun export(context: Context): Uri? = runCatching {
         val root = JSONObject()
         root.put("contacts", query(context.contentResolver, ContactsContract.Contacts.CONTENT_URI))
         root.put("data", query(context.contentResolver, ContactsContract.Data.CONTENT_URI))
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, "handover-contact-provider-dump.json")
-            put(MediaStore.Downloads.MIME_TYPE, "application/json")
-            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: return@runCatching null
-        context.contentResolver.openOutputStream(uri)?.use { output ->
-            output.write(root.toString(2).toByteArray(Charsets.UTF_8))
-        } ?: return@runCatching null
-        if (Build.VERSION.SDK_INT >= 29) {
-            context.contentResolver.update(uri, ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
-            }, null, null)
-        }
-        uri
+        val directory = File(context.cacheDir, "diagnostics")
+        if (!directory.isDirectory && !directory.mkdirs()) return@runCatching null
+        val file = File(directory, "handover-contact-provider-dump.json")
+        file.writeBytes(root.toString(2).toByteArray(Charsets.UTF_8))
+        FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
     }.getOrNull()
 
     private fun query(resolver: ContentResolver, uri: Uri): JSONArray {

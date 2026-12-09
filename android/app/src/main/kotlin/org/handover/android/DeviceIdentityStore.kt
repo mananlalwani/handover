@@ -16,6 +16,7 @@ class DeviceIdentityStore(context: Context) {
     val deviceId: String
         get() = certificate().fingerprint()
 
+    @Synchronized
     fun certificate(): X509Certificate {
         if (!keyStore.containsAlias(KEY_ALIAS)) generateKey()
         return keyStore.getCertificate(KEY_ALIAS) as X509Certificate
@@ -25,6 +26,7 @@ class DeviceIdentityStore(context: Context) {
 
     private fun generateKey() {
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
+        val now = System.currentTimeMillis()
         generator.initialize(KeyGenParameterSpec.Builder(
             KEY_ALIAS,
             KeyProperties.PURPOSE_SIGN
@@ -32,8 +34,8 @@ class DeviceIdentityStore(context: Context) {
             .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
             .setCertificateSubject(X500Principal("CN=Handover Android"))
             .setCertificateSerialNumber(java.math.BigInteger.ONE)
-            .setCertificateNotBefore(java.util.Date())
-            .setCertificateNotAfter(java.util.Date(System.currentTimeMillis() + 10L * 365 * 24 * 60 * 60 * 1000))
+            .setCertificateNotBefore(java.util.Date(now - 24L * 60 * 60 * 1000))
+            .setCertificateNotAfter(java.util.Date(now + 10L * 365 * 24 * 60 * 60 * 1000))
             .build())
         generator.generateKeyPair()
     }

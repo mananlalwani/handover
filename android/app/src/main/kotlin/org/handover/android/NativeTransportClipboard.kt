@@ -64,22 +64,39 @@ internal fun NativeTransport.configureClipboardSync(enabled: Boolean) {
 }
 
 internal fun NativeTransport.configureClipboardLogMonitor() {
-    clipboardLogProcess?.destroy()
-    clipboardLogProcess = null
+    val generation = synchronized(clipboardLogLock) {
+        clipboardLogGeneration++
+        clipboardLogProcess?.destroy()
+        clipboardLogProcess = null
+        clipboardLogGeneration
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
     if (!shouldAssistBackgroundRead(true)) return
     if (context.checkSelfPermission(android.Manifest.permission.READ_LOGS) !=
         android.content.pm.PackageManager.PERMISSION_GRANTED) return
 
     Thread({
+        var process: Process? = null
         try {
             val filter = if (Build.VERSION.SDK_INT > 35) {
                 "E ClipboardService"
             } else {
                 "ClipboardService:E"
             }
-            val process = Runtime.getRuntime().exec(arrayOf("logcat", "-T", "1", filter, "*:S"))
-            clipboardLogProcess = process
+            process = ProcessBuilder("logcat", "-T", "1", filter, "*:S").start()
+            runCatching { process.errorStream.close() }
+            val active = synchronized(clipboardLogLock) {
+                if (running && clipboardLogGeneration == generation) {
+                    clipboardLogProcess = process
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!active) {
+                process.destroy()
+                return@Thread
+            }
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.filter { it.contains(context.packageName) }.forEach {
                     context.startActivity(Intent(context, ClipboardReadActivity::class.java).apply {
@@ -92,6 +109,11 @@ internal fun NativeTransport.configureClipboardLogMonitor() {
         } catch (_: Exception) {
             // The assist remains unavailable if log access is revoked or
             // Android rejects the background activity launch.
+        } finally {
+            synchronized(clipboardLogLock) {
+                if (clipboardLogProcess === process) clipboardLogProcess = null
+            }
+            runCatching { process?.destroy() }
         }
     }, "handover-clipboard-monitor").apply { isDaemon = true }.start()
 }

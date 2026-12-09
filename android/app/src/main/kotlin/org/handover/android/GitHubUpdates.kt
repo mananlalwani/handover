@@ -130,8 +130,8 @@ internal object GitHubUpdates {
             Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", destination)
             val verified = AppUpdater.inspectAndRemember(context, uri)
+            destination.delete()
             if (verified == null) {
-                destination.delete()
                 return GitHubUpdateResult.RejectedApk
             }
             return GitHubUpdateResult.Ready(verified)

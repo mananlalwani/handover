@@ -5,27 +5,69 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 data class PendingUpdate(val uri: Uri, val versionCode: Long, val versionName: String)
 
 /** Verifies an APK using Android's package parser and the certificate already
- * trusted for this installed app. Installation is always delegated to the
- * system package installer and therefore remains user-confirmed. */
+ * trusted for this installed app. Verified updates are copied into app-private
+ * storage so public download folders cannot be swapped before installation. */
 object AppUpdater {
     private const val PREFS = "handover_updates"
     private const val URI = "uri"
+    private const val SHA256 = "sha256"
     private const val VERSION_CODE = "version_code"
     private const val VERSION_NAME = "version_name"
     private const val RECONNECT = "reconnect_after_update"
+    private const val MAX_APK_BYTES = 100L * 1024 * 1024
+    private const val STAGED_APK_NAME = "pending-update.apk"
+
+    private fun stagedApkFile(context: Context): File =
+        File(File(context.filesDir, "updates"), STAGED_APK_NAME)
 
     private fun deleteManagedPackage(context: Context, rawUri: String?) {
+        runCatching { stagedApkFile(context).delete() }
         val uri = rawUri?.let(Uri::parse) ?: return
-        // Update packages are inserted into MediaStore by Handover itself.
-        // A failed delete is harmless and must not block update state cleanup.
         runCatching { context.contentResolver.delete(uri, null, null) }
+    }
+
+    private fun sha256(file: File): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    private fun copyBoundedAndHash(input: java.io.InputStream, output: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        output.outputStream().use { out ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                total += read
+                if (total > MAX_APK_BYTES) throw IOException("APK exceeds maximum size")
+                out.write(buffer, 0, read)
+                digest.update(buffer, 0, read)
+            }
+        }
+        if (total == 0L) throw IOException("Empty APK")
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     @Suppress("DEPRECATION")
@@ -49,12 +91,17 @@ object AppUpdater {
     private fun versionCode(info: android.content.pm.PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
+    @Synchronized
     fun inspectAndRemember(context: Context, uri: Uri): PendingUpdate? {
-        val temporary = File.createTempFile("handover-update-", ".apk", context.cacheDir)
+        val updatesDir = File(context.filesDir, "updates")
+        if (!updatesDir.isDirectory && !updatesDir.mkdirs()) return null
+        val temporary = File.createTempFile("handover-update-", ".apk", updatesDir)
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                temporary.outputStream().use(input::copyTo)
-            } ?: return null
+            val digest = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    copyBoundedAndHash(input, temporary)
+                }
+            }.getOrNull() ?: return null
             val candidate = packageInfo(context, temporary.absolutePath) ?: return null
             val installed = context.packageManager.getPackageInfo(
                 context.packageName,
@@ -65,14 +112,23 @@ object AppUpdater {
                 versionCode(candidate) <= versionCode(installed) ||
                 certificates(candidate) != certificates(installed)
             ) return null
-            PendingUpdate(uri, versionCode(candidate), candidate.versionName.orEmpty()).also { update ->
-                val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val candidateCode = versionCode(candidate)
+            val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val existingCode = preferences.getLong(VERSION_CODE, 0)
+            if (existingCode > candidateCode && stagedApkFile(context).isFile) {
+                return pending(context)
+            }
+            val staged = stagedApkFile(context)
+            Files.move(temporary.toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            val privateUri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
+            PendingUpdate(privateUri, candidateCode, candidate.versionName.orEmpty()).also { update ->
                 val previous = preferences.getString(URI, null)
-                if (previous != null && previous != uri.toString()) {
-                    deleteManagedPackage(context, previous)
+                if (previous != null && previous != privateUri.toString()) {
+                    runCatching { context.contentResolver.delete(Uri.parse(previous), null, null) }
                 }
                 preferences.edit()
-                    .putString(URI, uri.toString())
+                    .putString(URI, privateUri.toString())
+                    .putString(SHA256, digest)
                     .putLong(VERSION_CODE, update.versionCode)
                     .putString(VERSION_NAME, update.versionName)
                     // Package-replaced broadcasts are not reliable on every
@@ -91,7 +147,8 @@ object AppUpdater {
     fun scanDownloads(context: Context): PendingUpdate? {
         if (Build.VERSION.SDK_INT < 29) return null
         val projection = arrayOf(MediaStore.Downloads._ID)
-        val updates = mutableListOf<PendingUpdate>()
+        var best: PendingUpdate? = null
+        var inspected = 0
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection,
             "${MediaStore.Downloads.RELATIVE_PATH}=? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
@@ -99,18 +156,25 @@ object AppUpdater {
             "${MediaStore.Downloads.DATE_ADDED} DESC",
         )?.use { cursor ->
             val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-            while (cursor.moveToNext() && updates.isEmpty()) {
+            while (cursor.moveToNext() && inspected < 8) {
+                inspected++
                 val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     cursor.getLong(idIndex).toString())
-                inspectAndRemember(context, uri)?.let(updates::add)
+                val candidate = inspectAndRemember(context, uri)
+                if (candidate != null && (best == null || candidate.versionCode > best.versionCode)) {
+                    best = candidate
+                }
             }
         }
-        return updates.maxByOrNull { it.versionCode }
+        return best
     }
 
     fun pending(context: Context): PendingUpdate? {
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val uri = preferences.getString(URI, null)?.let(Uri::parse) ?: return null
+        val rawUri = preferences.getString(URI, null) ?: return null
+        val uri = Uri.parse(rawUri)
+        val expectedSha = preferences.getString(SHA256, null)
+        val staged = stagedApkFile(context)
         val update = PendingUpdate(uri, preferences.getLong(VERSION_CODE, 0),
             preferences.getString(VERSION_NAME, "").orEmpty())
         @Suppress("DEPRECATION")
@@ -118,8 +182,16 @@ object AppUpdater {
         val installedCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode
             else installed.versionCode.toLong()
         if (update.versionCode <= installedCode) {
-            deleteManagedPackage(context, uri.toString())
-            preferences.edit().remove(URI).remove(VERSION_CODE).remove(VERSION_NAME).apply()
+            deleteManagedPackage(context, rawUri)
+            preferences.edit().remove(URI).remove(SHA256).remove(VERSION_CODE).remove(VERSION_NAME).apply()
+            return null
+        }
+        val expectedUri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
+        }.getOrNull()
+        if (expectedSha == null || !staged.isFile || expectedUri != uri || sha256(staged) != expectedSha) {
+            preferences.edit().remove(URI).remove(SHA256).remove(VERSION_CODE).remove(VERSION_NAME).apply()
+            runCatching { staged.delete() }
             return null
         }
         return update
