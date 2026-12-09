@@ -38,19 +38,20 @@ class MainActivity : android.app.Activity() {
     private val pickFileRequest = 47
     private val pickSharedFolderRequest = 48
     private lateinit var status: TextView
-    private lateinit var connectionDetails: TextView
-    private lateinit var notificationStatus: TextView
-    private lateinit var mediaStatus: TextView
-    private lateinit var awakeStatus: TextView
-    private lateinit var awakeSwitch: Switch
-    private lateinit var laptopAudioStatus: TextView
-    private lateinit var laptopAudioControls: LinearLayout
-    private val laptopAudioProfileButtons = mutableMapOf<String, Button>()
-    private lateinit var transferStatus: LinearLayout
+    internal lateinit var connectionDetails: TextView
+    internal lateinit var notificationStatus: TextView
+    internal lateinit var mediaStatus: TextView
+    internal lateinit var awakeStatus: TextView
+    internal lateinit var awakeSwitch: Switch
+    internal lateinit var laptopAudioStatus: TextView
+    internal lateinit var laptopAudioControls: LinearLayout
+    internal val laptopAudioProfileButtons = mutableMapOf<String, Button>()
+    internal lateinit var transferStatus: LinearLayout
     internal lateinit var capabilitiesStatus: TextView
     internal lateinit var remoteResult: TextView
-    private lateinit var updateStatus: TextView
+    internal lateinit var updateStatus: TextView
     private lateinit var homeConnect: Button
+    internal fun isLaptopAudioControlsReady(): Boolean = ::laptopAudioControls.isInitialized
     internal var pageScroll: ScrollView? = null
     internal val pagePositions = java.util.WeakHashMap<View, Int>()
     internal val pagesByKey = linkedMapOf<String, View>()
@@ -244,205 +245,6 @@ class MainActivity : android.app.Activity() {
         refreshPermissionButtons()
     }
 
-    private fun refreshLaptopAudioStatus() {
-        if (::laptopAudioControls.isInitialized) refreshLaptopAudioControls()
-        val audio = HandoverForegroundService.laptopAudioStatus()
-        if (audio == null) {
-            laptopAudioStatus.text = "Status unavailable. Connect to your laptop to read stream state.\n\nAudible delay, including Bluetooth, is not measured."
-            laptopAudioProfileButtons.values.forEach { it.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(238, 240, 246)) }
-            return
-        }
-        val state = audio.optString("state").takeIf { it.isNotBlank() } ?: "unavailable"
-        val profile = audio.optString("profile").takeIf { it.isNotBlank() } ?: "unavailable"
-        val enabled = if (audio.has("enabled") && !audio.isNull("enabled")) audio.optBoolean("enabled").toString() else "unavailable"
-        val failure = audio.optString("failure").takeIf { !audio.isNull("failure") && it.isNotBlank() }
-        val retry = if (audio.has("retry_attempt") && !audio.isNull("retry_attempt")) audio.optInt("retry_attempt").toString() else "unavailable"
-        val diagnostics = audio.optJSONObject("diagnostics")
-        val sender = diagnostics?.optJSONObject("sender")
-        val receiver = diagnostics?.optJSONObject("receiver")
-        fun metric(obj: org.json.JSONObject?, key: String, suffix: String = ""): String =
-            if (obj == null || !obj.has(key) || obj.isNull(key)) "unavailable" else "${obj.get(key)}$suffix"
-        fun age(obj: org.json.JSONObject?): String {
-            if (obj == null || !obj.has("updated_at_ms") || obj.isNull("updated_at_ms")) return "unavailable"
-            val elapsed = (System.currentTimeMillis() - obj.optLong("updated_at_ms")).coerceAtLeast(0L)
-            return when {
-                elapsed < 1_000 -> "just now"
-                elapsed < 60_000 -> "${elapsed / 1_000}s ago"
-                else -> "${elapsed / 60_000}m ago"
-            }
-        }
-        laptopAudioStatus.text = buildString {
-            append("Confirmed by laptop\n")
-            val requestNotice = audio.optString("request_notice")
-            if (requestNotice.isNotBlank()) append("$requestNotice\n\n")
-            append("State: ${state.replace('_', ' ')}\nRequested streaming: $enabled\nConfirmed preset: $profile\nReconnect attempts: $retry")
-            if (state == "standby") append("\nSilent standby. Audio resumes automatically when laptop sound starts.")
-            if (failure != null) append("\nReason: " + when (failure) {
-                "disconnected" -> "The connection was interrupted."
-                "connection_failed" -> "The audio connection failed."
-                "capture_failed" -> "The laptop could not capture audio. Check its audio service."
-                "startup_timeout" -> "The phone did not start audio in time."
-                "audio_focus" -> "Another app or call is using phone audio."
-                "receiver_failed" -> "The phone audio output stopped or failed."
-                "retries_exhausted" -> "Automatic retries stopped. Tap Start stream to try again."
-                else -> failure.replace('_', ' ')
-            })
-            append("\n\nSender diagnostics (sample ${age(sender)})\n")
-            append("Encoder bitrate: ${metric(sender, "encoder_bitrate_bps", " bps")}\n")
-            append("Packet duration: ${metric(sender, "packet_duration_ms", " ms")}\n")
-            append("Capture drops: ${metric(sender, "capture_dropped_packets")}")
-            append("\n\nReceiver diagnostics (sample ${age(receiver)})\n")
-            append("Route: ${metric(receiver, "route")}\nTransport: ${metric(receiver, "transport")}\n")
-            append("Round trip: ${metric(receiver, "round_trip_ms", " ms")}\nJitter: ${metric(receiver, "jitter_ms", " ms")}\n")
-            append("Average jitter buffer: ${metric(receiver, "jitter_buffer_ms", " ms")}\nBitrate: ${metric(receiver, "bitrate_bps", " bps")}\n")
-            append("Packets received: ${metric(receiver, "packets_received")}\nPackets lost: ${metric(receiver, "packets_lost")}")
-            append("\n\nAudible delay, including Bluetooth, is not measured.")
-        }
-        laptopAudioProfileButtons.forEach { (key, button) ->
-            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (key == profile) Color.rgb(205, 218, 255) else Color.rgb(238, 240, 246),
-            )
-        }
-    }
-
-    private fun refreshLaptopAudioControls() {
-        val host = laptopAudioControls
-        host.removeAllViews()
-        val snapshot = HandoverForegroundService.laptopAudioControls()
-        if (snapshot == null) {
-            host.addView(audioNote("Routing controls unavailable. Connect to an updated laptop daemon to read confirmed choices."))
-            host.addView(secondary(Button(this).apply {
-                text = "Refresh apps / players"
-                setOnClickListener {
-                    val queued = HandoverForegroundService.requestLaptopAudioControls()
-                    android.widget.Toast.makeText(this@MainActivity,
-                        if (queued) "Refresh request queued for laptop" else "Laptop routing unavailable. Update the desktop daemon or reconnect.",
-                        android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }))
-            return
-        }
-        fun patch(change: org.json.JSONObject, label: String) {
-            val queued = HandoverForegroundService.configureLaptopAudio(change)
-            android.widget.Toast.makeText(this,
-                if (queued) "$label request queued for laptop" else "Connect to your laptop first",
-                android.widget.Toast.LENGTH_SHORT).show()
-        }
-        host.addView(audioNote("These choices apply to every receiving phone."))
-        val source = snapshot.optJSONObject("settings")?.optJSONObject("source")
-        val settingsAvailable = snapshot.optBoolean("settings_available", false)
-        val sourceKind = source?.optString("kind")
-        val selectedIds = source?.optJSONArray("ids") ?: org.json.JSONArray()
-        val selected = (0 until selectedIds.length()).mapNotNull { selectedIds.optString(it).takeIf(String::isNotBlank) }.toSet()
-        val applications = snapshot.optJSONArray("applications") ?: org.json.JSONArray()
-        val availableApps = (0 until applications.length()).mapNotNull { applications.optJSONObject(it) }
-        val selectedAppNames = availableApps.filter { it.optString("id") in selected }.map { it.optString("name", it.optString("id")) }
-        val sourceSummary = if (!settingsAvailable || sourceKind == null) "unavailable"
-            else if (sourceKind == "all") "All apps" else if (selected.isEmpty()) "No apps selected (audio will be silent)"
-            else selectedAppNames.plus((selected - availableApps.map { it.optString("id") }.toSet()).map { "Unavailable app ($it)" }).joinToString(", ")
-        host.addView(audioNote("Source: $sourceSummary"))
-        val applicationsAvailable = snapshot.optBoolean("applications_available", false)
-        val playersAvailable = snapshot.optBoolean("players_available", false)
-        host.addView(secondary(Button(this).apply {
-            text = "Choose source apps"
-            isEnabled = true
-            setOnClickListener {
-                val rows = mutableListOf("All apps")
-                val options = mutableListOf<Pair<String, String>>()
-                availableApps.filter { applicationsAvailable || it.optString("id") in selected }.forEach { app ->
-                    options.add(app.optString("id") to app.optString("name", app.optString("id")))
-                }
-                val unavailable = selected - options.map { it.first }.toSet()
-                unavailable.forEach { options.add(it to "Unavailable app ($it)") }
-                rows.addAll(options.map { option ->
-                    val app = availableApps.firstOrNull { it.optString("id") == option.first }
-                    option.second + if (app != null && !app.optBoolean("available", true)) " (unavailable)" else ""
-                })
-                val checked = BooleanArray(rows.size) { index -> if (index == 0) sourceKind == "all" else options[index - 1].first in selected }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Audio source")
-                    .setMultiChoiceItems(rows.toTypedArray(), checked) { dialog, which, isChecked ->
-                        checked[which] = isChecked
-                        val list = (dialog as AlertDialog).listView
-                        if (which == 0 && isChecked) {
-                            for (i in 1 until checked.size) { checked[i] = false; list.setItemChecked(i, false) }
-                        } else if (which > 0 && isChecked) {
-                            checked[0] = false; list.setItemChecked(0, false)
-                        }
-                    }
-                    .setPositiveButton("Apply") { _, _ ->
-                        if (checked[0]) patch(org.json.JSONObject().put("source", org.json.JSONObject().put("kind", "all")), "Source")
-                        else {
-                            val ids = org.json.JSONArray()
-                            options.forEachIndexed { index, pair -> if (checked[index + 1]) ids.put(pair.first) }
-                            patch(org.json.JSONObject().put("source", org.json.JSONObject().put("kind", "applications").put("ids", ids)), "Source")
-                        }
-                    }.setNegativeButton("Cancel", null).show()
-            }
-        }))
-        host.addView(audioNote(if (applicationsAvailable) "${availableApps.count { it.optBoolean("available", true) }} apps observed" else "App list unavailable"))
-
-        val settings = snapshot.optJSONObject("settings")
-        val output = settings?.optString("output") ?: ""
-        host.addView(audioNote("Output: ${when (output) { "phone" -> "Phone only"; "laptop" -> "Laptop only"; "both" -> "Both"; else -> "unavailable" }}"))
-        host.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            listOf("Phone only" to "phone", "Laptop only" to "laptop", "Both" to "both").forEach { (label, value) ->
-                addView(secondary(Button(this@MainActivity).apply {
-                    text = label
-                    isEnabled = true
-                    backgroundTintList = android.content.res.ColorStateList.valueOf(if (output == value) Color.rgb(205, 218, 255) else Color.rgb(238, 240, 246))
-                    setOnClickListener { patch(org.json.JSONObject().put("output", value), "Output") }
-                }), LinearLayout.LayoutParams(0, -2, 1f))
-            }
-        })
-        host.addView(audioNote("Laptop only plays audio locally and sends silence to the phone while keeping the stream connected. Both plays on the laptop and phone without synchronization, so an echo may occur."))
-
-        val playback = settings?.optJSONObject("playback")
-        val playbackKind = playback?.optString("kind")
-        val playerId = playback?.optString("id") ?: ""
-        val players = snapshot.optJSONArray("players") ?: org.json.JSONArray()
-        val playerItems = (0 until players.length()).mapNotNull { players.optJSONObject(it) }
-        val selectedPlayerName = playerItems.firstOrNull { it.optString("id") == playerId }?.optString("name") ?: "Unavailable player"
-        host.addView(audioNote("Player: ${if (!settingsAvailable || playbackKind == null) "unavailable" else if (playbackKind == "automatic") "Automatic" else selectedPlayerName}"))
-        host.addView(secondary(Button(this).apply {
-            text = "Choose player"
-            isEnabled = true
-            setOnClickListener {
-                val choices = mutableListOf("Automatic")
-                val ids = mutableListOf<String?>(null)
-                if (playersAvailable) playerItems.forEach { choices.add(it.optString("name", it.optString("id"))); ids.add(it.optString("id")) }
-                val selectedIndex = if (playbackKind == "automatic") 0 else ids.indexOf(playerId)
-                AlertDialog.Builder(this@MainActivity).setTitle("Laptop player")
-                    .setSingleChoiceItems(choices.toTypedArray(), selectedIndex) { dialog, which ->
-                        val selectedId = ids[which]
-                        val value = if (selectedId == null) org.json.JSONObject().put("kind", "automatic")
-                            else org.json.JSONObject().put("kind", "player").put("id", selectedId)
-                        patch(org.json.JSONObject().put("playback", value), "Player")
-                        dialog.dismiss()
-                    }.setNegativeButton("Cancel", null).show()
-            }
-        }))
-        host.addView(audioNote(if (playersAvailable) "${playerItems.size} players observed" else "Player list unavailable"))
-        host.addView(secondary(Button(this).apply {
-            text = "Refresh apps / players"
-            setOnClickListener {
-                val queued = HandoverForegroundService.requestLaptopAudioControls()
-                android.widget.Toast.makeText(this@MainActivity,
-                    if (queued) "Refresh request queued for laptop" else "Connect to your laptop first",
-                    android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }))
-        if (!settingsAvailable) host.addView(audioNote("Confirmed routing settings unavailable"))
-    }
-
-    private fun audioNote(message: String) = TextView(this).apply {
-        text = message
-        textSize = 14f
-        setTextColor(Color.rgb(70, 77, 94))
-        setPadding(0, dp(4), 0, dp(4))
-    }
-
     private fun refreshTransferHistory() {
         if (!::transferStatus.isInitialized) return
         transferStatus.removeAllViews()
@@ -500,7 +302,7 @@ class MainActivity : android.app.Activity() {
         }
     }
 
-    private fun scanForUpdates() {
+    internal fun scanForUpdates() {
         Thread({
             AppUpdater.scanDownloads(applicationContext)
             runOnUiThread {
@@ -511,7 +313,7 @@ class MainActivity : android.app.Activity() {
         }, "handover-update-scan").apply { isDaemon = true }.start()
     }
 
-    private fun checkGitHubUpdates(button: Button) {
+    internal fun checkGitHubUpdates(button: Button) {
         if (BuildConfig.BUILD_TYPE == "dev") {
             githubUpdateStatus = if (HandoverForegroundService.requestDevUpdate()) HandoverForegroundService.devUpdateNotice()
                 else "Connect Handover Dev to the laptop before checking for builds, or wait for the current request."
@@ -706,7 +508,7 @@ class MainActivity : android.app.Activity() {
     /** Harmless local notification exercising the native post/update/remove
      * path. It carries a genuine RemoteInput reply action so the desktop
      * inline-reply path has something real to target. */
-    private fun postTestNotification(updated: Boolean) {
+    internal fun postTestNotification(updated: Boolean) {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -864,296 +666,6 @@ class MainActivity : android.app.Activity() {
         showPage(initialPage)
         setupWindowAndInsets(savedInstanceState)
     }
-
-    private fun buildConnectionPage(): View {
-        val start = actionButton("Enable Handover connection", primary = true) { startHandoverConnection() }
-        val revoke = actionButton("Unpair this desktop") {
-            startService(Intent(this, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE))
-        }
-        val address = EditText(this).apply {
-            hint = "Laptop IP or MagicDNS name"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
-            setSingleLine(true)
-        }
-        val manualConnect = actionButton("Connect to address") {
-            val service = Intent(this, HandoverForegroundService::class.java)
-                .setAction(HandoverForegroundService.ACTION_CONNECT)
-                .putExtra(HandoverForegroundService.EXTRA_ADDRESS, address.text.toString().trim())
-            startForegroundService(service)
-        }
-        return featurePage(
-            "Connection",
-            "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address or MagicDNS name. The port is optional. 3. Compare the pairing code on both screens and approve on each device.",
-            panel(sectionTitle("Handover service"), start),
-            panel(sectionTitle("Manual connection"), address, manualConnect),
-            panel(sectionTitle("Pairing details"), connectionDetails, revoke),
-        )
-    }
-
-    private fun buildPermissionsPage(): View {
-        val notificationAccess = actionButton("Enable notification access") {
-            val component = ComponentName(this, HandoverNotificationService::class.java)
-            val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
-            runCatching { startActivity(detail) }.getOrElse {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }
-        }
-        val appNotificationAccess = actionButton("Enable app notifications") {
-            if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), POST_NOTIFICATIONS_REQUEST)
-            } else {
-                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            }
-        }
-        val localNetworkAccess = actionButton("Enable local network") {
-            if (android.os.Build.VERSION.SDK_INT >= 37) {
-                requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), LOCAL_NETWORK_REQUEST)
-            }
-        }
-        val batteryAccess = actionButton("Review battery optimization") {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
-        val backgroundAccess = actionButton("Review background data and app access") {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                .setData(Uri.parse("package:$packageName")))
-        }
-        val callAccess = actionButton("Enable call controls") {
-            val missing = arrayOf(
-                android.Manifest.permission.READ_PHONE_STATE,
-                android.Manifest.permission.CALL_PHONE,
-                android.Manifest.permission.ANSWER_PHONE_CALLS,
-            ).filterNot { CallController.hasPermission(this, it) }
-            if (missing.isEmpty()) {
-                refreshStatus()
-                toast("All call permissions are already granted", long = true)
-                HandoverForegroundService.refreshCallsIfRunning()
-            } else {
-                requestPermissions(missing.toTypedArray(), CALL_PERMISSIONS_REQUEST)
-            }
-        }
-        val deviceAdminAccess = actionButton("Enable remote lock") {
-            if (deviceAdminEnabled()) {
-                refreshStatus()
-                return@actionButton
-            }
-            startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, deviceAdminComponent())
-                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Handover uses this permission only to lock the phone from a trusted paired desktop."))
-        }
-        permissionButtons += notificationAccess to {
-            HandoverNotificationService.isEnabled(this@MainActivity)
-        }
-        permissionButtons += appNotificationAccess to {
-            getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        }
-        permissionButtons += callAccess to {
-            listOf(android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.CALL_PHONE,
-                android.Manifest.permission.ANSWER_PHONE_CALLS).all {
-                CallController.hasPermission(this@MainActivity, it)
-            }
-        }
-        permissionButtons += deviceAdminAccess to { deviceAdminEnabled() }
-        permissionButtons += localNetworkAccess to {
-            android.os.Build.VERSION.SDK_INT < 37 ||
-                checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
-        }
-        permissionButtons += batteryAccess to {
-            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        }
-        refreshPermissionButtons()
-
-        val permissionDetails = panel(sectionTitle("Current access"), capabilitiesStatus).apply {
-            visibility = View.GONE
-        }
-        return featurePage(
-            "Permissions", "Enable only the capabilities you want Handover to provide.",
-            panel(sectionTitle("Notifications"), notificationAccess, appNotificationAccess,
-                actionButton("Choose apps to forward") { openNotificationForwarding() }),
-            panel(sectionTitle("Calls"), callAccess),
-            panel(sectionTitle("Device actions"), deviceAdminAccess),
-            panel(sectionTitle("Connectivity & background"), localNetworkAccess,
-                batteryAccess, backgroundAccess),
-            panel(sectionTitle("Clipboard"), Switch(this).apply {
-                text = "Send clipboard changes while Handover is visible"
-                isChecked = HandoverForegroundService.clipboardSyncEnabled()
-                setOnCheckedChangeListener { _, enabled -> HandoverForegroundService.setClipboardSync(enabled) }
-            }, bodyText("For manual background sends, add the Handover 'Send clipboard' tile from the Quick Settings tile editor.", color = Color.rgb(92, 99, 116))),
-            panel(sectionTitle("Advanced automatic clipboard sync"),
-                bodyText("Android blocks background clipboard access. This optional workaround reads only ClipboardService log events for Handover, then opens a transient 1x1 activity for one clipboard read. It requires an ADB READ_LOGS grant.", color = Color.rgb(92, 99, 116)),
-                Switch(this).apply {
-                    text = "Background reads via transient activity (needs display permission and ADB READ_LOGS grant)"
-                    isChecked = HandoverForegroundService.overlayAssistEnabled()
-                    setOnCheckedChangeListener { _, enabled ->
-                        if (enabled && !HandoverForegroundService.overlayPermissionGranted()) {
-                            toast("Allow display over other apps first", long = true)
-                            isChecked = false
-                            return@setOnCheckedChangeListener
-                        }
-                        HandoverForegroundService.setOverlayAssist(enabled)
-                    }
-                },
-                actionButton("Allow display over other apps") {
-                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")))
-                }),
-            actionButton("Show permission details") { button ->
-                val show = permissionDetails.visibility != View.VISIBLE
-                permissionDetails.visibility = if (show) View.VISIBLE else View.GONE
-                button.text = if (show) "Hide permission details" else "Show permission details"
-            },
-            permissionDetails,
-        )
-    }
-
-    private fun buildActivityPage(): View = featurePage(
-        "Activity", "Current phone-side Handover activity.",
-        panel(sectionTitle("Notifications"), notificationStatus),
-        panel(sectionTitle("Stay awake"), awakeStatus, Switch(this).apply {
-            text = "Ask the desktop to stay awake"
-            isChecked = HandoverForegroundService.desktopAwakeRequested()
-            setOnCheckedChangeListener { _, enabled ->
-                HandoverForegroundService.requestDesktopAwake(enabled)
-                refreshStatus()
-            }
-        }.also { awakeSwitch = it }),
-        panel(sectionTitle("Recent transfers"), transferStatus,
-            actionButton("Clear all") { TransferHistory.clear(this); refreshStatus() }),
-    )
-
-    private fun buildDiagnosticsPage(): View = featurePage(
-        "Diagnostics", "Local test tools. These do not contact anyone.",
-        panel(
-            sectionTitle("Notification test"),
-            actionButton("Post test notification") { postTestNotification(false) },
-            actionButton("Update test notification") { postTestNotification(true) },
-            actionButton("Remove test notification") { TestNotifications.remove(this) },
-        ),
-        panel(
-            sectionTitle("Media test"),
-            mediaStatus,
-            actionButton("Start test media") { TestMediaSession.start(this); refreshStatus() },
-            actionButton("Stop test media") { TestMediaSession.stop(); refreshStatus() },
-        ),
-    )
-
-    private fun buildUpdatesPage(): View {
-        val installUpdate = actionButton("Install downloaded update", primary = true) {
-            val update = AppUpdater.pending(this)
-            if (update == null) toast("No verified update is ready", long = true)
-            else AppUpdater.requestInstall(this, update)
-        }
-        val scanUpdates = actionButton("Scan received APKs") { scanForUpdates() }
-        val checkGitHub = actionButton(
-            if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases",
-        ) { button -> checkGitHubUpdates(button) }
-        return featurePage(
-            "Updates",
-            if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
-            else "Download a signed GitHub release or install an APK received from your desktop.",
-            panel(sectionTitle("App version"), updateStatus, checkGitHub, scanUpdates, installUpdate),
-            panel(sectionTitle("Security"), bodyText("Only a newer Handover APK signed by the same certificate is accepted. Android always asks before installing it.")),
-        )
-    }
-
-    private fun buildLaptopAudioPage(): View = featurePage(
-        "Laptop audio", "Control the audio stream and the laptop player separately.",
-        panel(sectionTitle("Laptop status"), bodyText("Reading laptop audio status…").also { laptopAudioStatus = it }),
-        panel(sectionTitle("Audio routing"), LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            laptopAudioControls = this
-        }),
-        panel(sectionTitle("Stream to this phone"),
-            bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
-                    addView(actionButton(label) {
-                        val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
-                        toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
-                    }, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-            }),
-        panel(sectionTitle("During a phone call"),
-            bodyText("Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."),
-            actionButton("Try listening during this call") {
-                val queued = HandoverForegroundService.listenDuringCall(true)
-                toast(if (queued) "Listening requested. Android may still mute audio."
-                    else "Start a stream during a phone call first. Check Phone permission.", long = true)
-            },
-            actionButton("Use normal call audio handling") {
-                val queued = HandoverForegroundService.listenDuringCall(false)
-                toast(if (queued) "Normal audio focus handling restored" else "No active audio stream")
-            }),
-        panel(sectionTitle("Streaming preset"),
-            bodyText("Choose a preset. The confirmed preset changes after the laptop reports it."),
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
-                    val button = actionButton(label) {
-                        val queued = HandoverForegroundService.setLaptopAudioProfile(value)
-                        toast(if (queued) "Preset request queued for laptop" else "Connect to your laptop first")
-                    }
-                    laptopAudioProfileButtons[value] = button
-                    addView(button, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-            }),
-        panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
-            val queued = HandoverForegroundService.toggleLaptopPlayback()
-            toast(if (queued) "Playback request queued for laptop"
-                else "Connect to your laptop and start audio streaming first")
-        }),
-    )
-
-    private fun buildVolumePage(): View = featurePage(
-        "System volume", "Control the default Linux audio output.",
-        panel(sectionTitle("Volume"), LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            listOf("− 5%" to "down", "+ 5%" to "up", "Mute" to "toggle_mute").forEach { (label, op) ->
-                addView(actionButton(label) { HandoverForegroundService.volume(op) }, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-        }),
-    )
-
-    private fun buildContactsPage(): View = featurePage(
-        "Contacts", "Send a fresh, on-demand contacts snapshot to Linux.",
-        panel(sectionTitle("Privacy"),
-            bodyText("Contacts are read only when you request a sync and are not retained in phone-side history."),
-            actionButton("Allow contacts access") {
-                requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
-            },
-            actionButton("Sync contacts now") {
-                if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                    HandoverForegroundService.syncContacts()
-                } else {
-                    requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
-                }
-            },
-            actionButton("Export provider diagnostic") { button ->
-                button.isEnabled = false
-                Thread({
-                    val uri = ContactsDump.export(applicationContext)
-                    runOnUiThread {
-                        button.isEnabled = true
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (uri == null) {
-                            toast("Could not export contact provider data", long = true)
-                        } else {
-                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }, "Share contact provider diagnostic"))
-                        }
-                    }
-                }, "handover-contacts-dump").apply { isDaemon = true }.start()
-            },
-            actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() }),
-    )
 
     private fun buildHomePage(
         contactsPage: View,
@@ -1344,7 +856,7 @@ class MainActivity : android.app.Activity() {
         confirmShare(requireNotNull(share))
     }
 
-    private fun bodyText(
+    internal fun bodyText(
         content: String = "",
         size: Float = 14f,
         color: Int = Color.rgb(70, 77, 94),
@@ -1356,7 +868,7 @@ class MainActivity : android.app.Activity() {
         if (selectable) setTextIsSelectable(true)
     }
 
-    private fun actionButton(label: String, primary: Boolean = false, onClick: (Button) -> Unit): Button {
+    internal fun actionButton(label: String, primary: Boolean = false, onClick: (Button) -> Unit): Button {
         val button = Button(this).apply {
             text = label
             setOnClickListener { onClick(this) }
@@ -1364,7 +876,7 @@ class MainActivity : android.app.Activity() {
         return if (primary) primary(button) else secondary(button)
     }
 
-    private fun toast(message: String, long: Boolean = false) {
+    internal fun toast(message: String, long: Boolean = false) {
         android.widget.Toast.makeText(
             this,
             message,

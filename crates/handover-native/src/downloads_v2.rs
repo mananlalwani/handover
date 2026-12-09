@@ -139,28 +139,38 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     }
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
+fn path_basename(path: &str) -> Result<&str, NativeError> {
+    path.rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .ok_or(NativeError::InvalidFrame)
+}
 impl DownloadManager {
-    fn stage(&self, id: &str) -> PathBuf {
-        self.root
+    fn stage(&self, id: &str) -> Result<PathBuf, NativeError> {
+        Ok(self
+            .root
             .as_ref()
-            .unwrap()
+            .ok_or(NativeError::InvalidFrame)?
             .join(".partial-downloads")
-            .join(id)
+            .join(id))
     }
     fn payload(&self, id: &str, relative: &str) -> Result<PathBuf, NativeError> {
         if !valid_path(relative) {
             return Err(NativeError::InvalidFrame);
         }
-        let mut path = self.stage(id).join("payload");
+        let mut path = self.stage(id)?.join("payload");
         let parts: Vec<_> = relative.split('/').collect();
-        for part in &parts[..parts.len() - 1] {
+        let Some((last, parents)) = parts.split_last() else {
+            return Err(NativeError::InvalidFrame);
+        };
+        for part in parents {
             path.push(part);
             private_dir(&path)?;
         }
-        Ok(path.join(parts.last().unwrap()))
+        Ok(path.join(last))
     }
     fn save(&mut self, id: &str) -> Result<(), NativeError> {
-        let stage = self.stage(id);
+        let stage = self.stage(id)?;
         let job = self.jobs.get_mut(id).ok_or(NativeError::InvalidFrame)?;
         if let Some(fd) = &job.fd {
             fd.sync_data()?;
@@ -269,14 +279,15 @@ impl DownloadManager {
         job.buffered.clear();
         let record = job.record(Status::Paused { reason });
         let saved = self.save(id).is_ok();
-        let job = self.jobs.get_mut(id).unwrap();
-        job.fd.take();
-        if saved {
-            actions.events.push(record);
-        } else {
-            actions.events.push(job.record(Status::Paused {
-                reason: Failure::Storage,
-            }));
+        if let Some(job) = self.jobs.get_mut(id) {
+            job.fd.take();
+            if saved {
+                actions.events.push(record);
+            } else {
+                actions.events.push(job.record(Status::Paused {
+                    reason: Failure::Storage,
+                }));
+            }
         }
     }
     fn fail(&mut self, id: &str, reason: Failure, actions: &mut Actions) {
@@ -285,7 +296,9 @@ impl DownloadManager {
             actions.events.retain(|e| e.transfer_id != id);
             actions.events.push(job.record(Status::Failed { reason }));
         }
-        let _ = fs::remove_dir_all(self.stage(id));
+        if let Ok(stage) = self.stage(id) {
+            let _ = fs::remove_dir_all(stage);
+        }
     }
     fn pump(&mut self, actions: &mut Actions) -> Result<(), NativeError> {
         while self.jobs.values().filter(|j| j.active()).count() < 2 {
@@ -420,29 +433,29 @@ impl DownloadManager {
 }
 
 impl NativeBackend {
-    fn prepare_download_manager(&self) -> Result<(), NativeError> {
-        let peers = self
-            .inner
+    fn lock_downloads(&self) -> std::sync::MutexGuard<'_, DownloadManager> {
+        self.downloads_v2
             .lock()
-            .unwrap()
-            .peers
-            .peers
-            .keys()
-            .cloned()
-            .collect();
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Runtime> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn prepare_download_manager(&self) -> Result<(), NativeError> {
+        let peers = self.lock_inner().peers.peers.keys().cloned().collect();
         let root = self
             .downloads_directory
             .clone()
             .unwrap_or_else(|| self.directory.join("received"));
-        self.downloads_v2.lock().unwrap().initialize(root, &peers)
+        self.lock_downloads().initialize(root, &peers)
     }
     pub fn restored_downloads(&self) -> Vec<FileDownload> {
         if self.prepare_download_manager().is_err() {
             return Vec::new();
         }
-        self.downloads_v2
-            .lock()
-            .unwrap()
+        self.lock_downloads()
             .jobs
             .values()
             .map(|j| j.saved.download.clone())
@@ -466,7 +479,7 @@ impl NativeBackend {
             return Err(NativeCommandError::InvalidResource);
         }
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.lock_inner();
             if !inner.active.contains_key(peer) {
                 return Err(NativeCommandError::Offline);
             }
@@ -478,7 +491,7 @@ impl NativeBackend {
             .map_err(|_| NativeCommandError::QueueFull)?;
         let id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
         let (record, actions) = {
-            let mut manager = self.downloads_v2.lock().unwrap();
+            let mut manager = self.lock_downloads();
             if manager
                 .jobs
                 .values()
@@ -498,10 +511,14 @@ impl NativeBackend {
                     .jobs
                     .retain(|_, j| !j.saved.download.state.is_terminal());
             }
-            let stage = manager.stage(&id);
+            let stage = manager
+                .stage(&id)
+                .map_err(|_| NativeCommandError::QueueFull)?;
             private_dir(&stage).map_err(|_| NativeCommandError::QueueFull)?;
             private_dir(&stage.join("payload")).map_err(|_| NativeCommandError::QueueFull)?;
-            let basename = path.rsplit('/').next().unwrap().to_owned();
+            let basename = path_basename(&path)
+                .map_err(|_| NativeCommandError::InvalidResource)?
+                .to_owned();
             if kind == FileDownloadKind::Directory {
                 private_dir(&stage.join("payload").join(&basename))
                     .map_err(|_| NativeCommandError::QueueFull)?;
@@ -588,7 +605,7 @@ impl NativeBackend {
         self.prepare_download_manager()
             .map_err(|_| NativeCommandError::QueueFull)?;
         if control == DownloadControl::Resume {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.lock_inner();
             if !inner.active.contains_key(peer) {
                 return Err(NativeCommandError::Offline);
             }
@@ -597,8 +614,11 @@ impl NativeBackend {
             }
         }
         let (record, actions) = {
-            let mut manager = self.downloads_v2.lock().unwrap();
-            let payload = manager.stage(id).join("payload");
+            let mut manager = self.lock_downloads();
+            let stage = manager
+                .stage(id)
+                .map_err(|_| NativeCommandError::QueueFull)?;
+            let payload = stage.join("payload");
             let job = manager
                 .jobs
                 .get_mut(id)
@@ -623,12 +643,14 @@ impl NativeBackend {
                     job.outstanding.clear();
                     job.buffered.clear();
                     job.record(Status::Cancelled);
-                    if manager.save(id).is_err() {
-                        manager.jobs.get_mut(id).unwrap().record(Status::Failed {
+                    if manager.save(id).is_err()
+                        && let Some(job) = manager.jobs.get_mut(id)
+                    {
+                        job.record(Status::Failed {
                             reason: Failure::Storage,
                         });
                     }
-                    let _ = fs::remove_dir_all(manager.stage(id));
+                    let _ = fs::remove_dir_all(&stage);
                 }
                 DownloadControl::Resume => {
                     for item in &mut job.saved.items {
@@ -639,7 +661,8 @@ impl NativeBackend {
                         // manifest. No file bytes are read until that manifest is complete.
                         fs::remove_dir_all(&payload).map_err(|_| NativeCommandError::QueueFull)?;
                         private_dir(&payload).map_err(|_| NativeCommandError::QueueFull)?;
-                        let name = job.saved.download.source_path.rsplit('/').next().unwrap();
+                        let name = path_basename(&job.saved.download.source_path)
+                            .map_err(|_| NativeCommandError::InvalidResource)?;
                         private_dir(&payload.join(name))
                             .map_err(|_| NativeCommandError::QueueFull)?;
                         job.saved.items.clear();
@@ -668,7 +691,7 @@ impl NativeBackend {
         Ok(record)
     }
     pub(crate) fn forget_downloads_for_peer(&self, peer: &str) {
-        let mut manager = self.downloads_v2.lock().unwrap();
+        let mut manager = self.lock_downloads();
         let ids: Vec<_> = manager
             .jobs
             .iter()
@@ -677,12 +700,14 @@ impl NativeBackend {
             .collect();
         for id in ids {
             manager.jobs.remove(&id);
-            let _ = fs::remove_dir_all(manager.stage(&id));
+            if let Ok(stage) = manager.stage(&id) {
+                let _ = fs::remove_dir_all(stage);
+            }
         }
         manager.online.remove(peer);
     }
     pub(crate) fn pause_downloads_for_peer(&self, peer: &str) -> Vec<FileDownload> {
-        let mut manager = self.downloads_v2.lock().unwrap();
+        let mut manager = self.lock_downloads();
         manager.online.remove(peer);
         let ids: Vec<_> = manager
             .jobs
@@ -707,7 +732,7 @@ impl NativeBackend {
     ) {
         let mut actions = Actions::default();
         {
-            let mut manager = self.downloads_v2.lock().unwrap();
+            let mut manager = self.lock_downloads();
             let ids: Vec<_> = manager
                 .jobs
                 .iter()
@@ -740,9 +765,7 @@ impl NativeBackend {
             return Err(NativeCommandError::InvalidResource);
         }
         if !self
-            .inner
-            .lock()
-            .unwrap()
+            .lock_inner()
             .peers
             .peers
             .get(peer)
@@ -764,7 +787,7 @@ impl NativeBackend {
         Ok(id)
     }
     pub(crate) fn owns_download_listing(&self, peer: &str, id: &str) -> bool {
-        self.downloads_v2.lock().unwrap().jobs.values().any(|j| {
+        self.lock_downloads().jobs.values().any(|j| {
             j.saved.peer == peer && matches!(&j.wire,Some((wire,Purpose::Listing{..}))if wire==id)
         })
     }
@@ -783,7 +806,7 @@ impl NativeBackend {
         } = page;
         let mut actions = Actions::default();
         {
-            let mut manager = self.downloads_v2.lock().unwrap();
+            let mut manager = self.lock_downloads();
             let Some(id)=manager.jobs.iter().find(|(_,j)|j.saved.peer==peer&&matches!(&j.wire,Some((wire,Purpose::Listing{path:expected}))if wire==request&&expected==path)).map(|(id,_)|id.clone()) else{return Ok(());};
             if let Some(reason) = failure {
                 manager.pause(&id, reason, &mut actions);
@@ -813,7 +836,7 @@ impl NativeBackend {
                     && !manager
                         .jobs
                         .get_mut(&id)
-                        .unwrap()
+                        .ok_or(NativeError::InvalidFrame)?
                         .saved
                         .cursors
                         .insert(format!("{path}\0{cursor}"))
@@ -824,9 +847,9 @@ impl NativeBackend {
                     return Ok(());
                 }
                 let root = manager.jobs[&id].saved.download.source_path.clone();
-                let root_name = root.rsplit('/').next().unwrap();
+                let root_name = path_basename(&root)?;
                 let mut dirs = Vec::new();
-                let job = manager.jobs.get_mut(&id).unwrap();
+                let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
                 job.last_activity = Instant::now();
                 for entry in entries {
                     if !safe_share_name(&entry.name) || entry.name.len() > 255 {
@@ -907,7 +930,7 @@ impl NativeBackend {
         }
         let mut actions = Actions::default();
         let outcome = (|| -> Result<(), NativeError> {
-            let mut manager = self.downloads_v2.lock().unwrap();
+            let mut manager = self.lock_downloads();
             let Some(id) = manager
                 .jobs
                 .iter()
@@ -918,7 +941,11 @@ impl NativeBackend {
             else {
                 return Ok(());
             };
-            manager.jobs.get_mut(&id).unwrap().last_activity = Instant::now();
+            manager
+                .jobs
+                .get_mut(&id)
+                .ok_or(NativeError::InvalidFrame)?
+                .last_activity = Instant::now();
             match message {
                 Message::FileErrorV2 { reason, .. } => {
                     if matches!(
@@ -936,7 +963,7 @@ impl NativeBackend {
                     total_bytes,
                     ..
                 } => {
-                    let job = manager.jobs.get_mut(&id).unwrap();
+                    let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
                     if !matches!(job.wire, Some((_, Purpose::Info)))
                         || processed_bytes > MAX_FILE
                         || total_bytes.is_some_and(|n| n > MAX_FILE || processed_bytes > n)
@@ -966,7 +993,7 @@ impl NativeBackend {
                     let index = job.current().ok_or(NativeError::InvalidFrame)?;
                     let item = job.saved.items[index].clone();
                     if !matches!(job.wire, Some((_, Purpose::Info)))
-                        || name != item.source.rsplit('/').next().unwrap()
+                        || name != path_basename(&item.source)?
                         || !safe_share_name(&name)
                         || !version_valid(&version)
                     {
@@ -1000,7 +1027,7 @@ impl NativeBackend {
                         return Ok(());
                     }
                     let path = manager.payload(&id, &item.relative)?;
-                    let fd = OpenOptions::new()
+                    let mut fd = OpenOptions::new()
                         .read(true)
                         .write(true)
                         .create(true)
@@ -1013,14 +1040,11 @@ impl NativeBackend {
                         return Ok(());
                     }
                     fd.set_len(item.received)?;
-                    let job = manager.jobs.get_mut(&id).unwrap();
+                    fd.seek(SeekFrom::Start(item.received))?;
+                    let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
                     job.saved.items[index].size = Some(size);
                     job.saved.items[index].version = Some(version);
                     job.fd = Some(fd);
-                    job.fd
-                        .as_mut()
-                        .unwrap()
-                        .seek(SeekFrom::Start(item.received))?;
                     job.wire = Some((wire.clone(), Purpose::Data));
                     actions.events.push(job.record(Status::Receiving));
                     manager.save(&id)?;
@@ -1037,7 +1061,7 @@ impl NativeBackend {
                     let bytes = STANDARD
                         .decode(data)
                         .map_err(|_| NativeError::InvalidFrame)?;
-                    let job = manager.jobs.get_mut(&id).unwrap();
+                    let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
                     if !matches!(job.wire, Some((_, Purpose::Data))) {
                         return Ok(());
                     }
@@ -1083,7 +1107,7 @@ impl NativeBackend {
         if let Err(error) = outcome {
             // Framing/protocol violations end the session; I/O failure pauses this download.
             if matches!(error, NativeError::Io(_) | NativeError::QuotaExceeded) {
-                let mut manager = self.downloads_v2.lock().unwrap();
+                let mut manager = self.lock_downloads();
                 let id = manager
                     .jobs
                     .iter()
@@ -1122,7 +1146,7 @@ impl NativeBackend {
         // immediately instead of leaving an accepted download waiting for a timeout.
         for peer in blocked {
             let records = {
-                let mut manager = self.downloads_v2.lock().unwrap();
+                let mut manager = self.lock_downloads();
                 let ids: Vec<_> = manager
                     .jobs
                     .iter()
@@ -1153,7 +1177,7 @@ impl NativeBackend {
                         let mut hash = Sha256::new();
                         let mut buffer = [0u8; 64 * 1024];
                         loop {
-                            if !backend.downloads_v2.lock().unwrap().jobs.get(&id).is_some_and(|j| matches!(&j.wire,Some((current,Purpose::Verify)) if current==&wire)) { return Err(Failure::Interrupted); }
+                            if !backend.lock_downloads().jobs.get(&id).is_some_and(|j| matches!(&j.wire,Some((current,Purpose::Verify)) if current==&wire)) { return Err(Failure::Interrupted); }
                             let count = file.read(&mut buffer).map_err(|_| Failure::Storage)?;
                             if count == 0 {
                                 break;
@@ -1168,7 +1192,7 @@ impl NativeBackend {
                 })();
                 let mut actions = Actions::default();
                 {
-                    let mut manager = backend.downloads_v2.lock().unwrap();
+                    let mut manager = backend.lock_downloads();
                     if !manager.jobs.get(&id).is_some_and(
                         |j| matches!(&j.wire,Some((current,Purpose::Verify))if current==&wire),
                     ) {
@@ -1177,25 +1201,29 @@ impl NativeBackend {
                     if let Err(reason) = result {
                         manager.fail(&id, reason, &mut actions);
                     } else {
-                        if index != usize::MAX {
-                            manager.jobs.get_mut(&id).unwrap().saved.items[index].complete = true;
+                        if index != usize::MAX
+                            && let Some(job) = manager.jobs.get_mut(&id)
+                        {
+                            job.saved.items[index].complete = true;
                         }
                         let complete = manager.jobs[&id].current().is_none();
                         if complete {
                             let saved = manager.jobs[&id].saved.clone();
-                            let name = saved.download.source_path.rsplit('/').next().unwrap();
-                            let root = manager.root.as_ref().unwrap().clone();
-                            let source = manager.stage(&id).join("payload").join(name);
                             let finalized = (|| -> Result<PathBuf, NativeError> {
+                                let name = path_basename(&saved.download.source_path)?;
+                                let root = manager
+                                    .root
+                                    .as_ref()
+                                    .ok_or(NativeError::InvalidFrame)?
+                                    .clone();
+                                let source = manager.stage(&id)?.join("payload").join(name);
                                 let stamp = jiff::ZonedDateTime::now()
                                     .strftime("%Y-%m-%d_%H-%M-%S")
                                     .to_string();
-                                let destination =
-                                    create_received_directory(&root, &stamp)?.join(name);
+                                let parent = create_received_directory(&root, &stamp)?;
+                                let destination = parent.join(name);
                                 fs::rename(&source, &destination)?;
-                                if let Err(error) =
-                                    File::open(destination.parent().unwrap())?.sync_all()
-                                {
+                                if let Err(error) = File::open(&parent)?.sync_all() {
                                     let _ = fs::rename(&destination, &source);
                                     return Err(error.into());
                                 }
@@ -1203,24 +1231,28 @@ impl NativeBackend {
                             })();
                             match finalized {
                                 Ok(path) => {
-                                    let job = manager.jobs.get_mut(&id).unwrap();
-                                    job.wire = None;
-                                    let path = path.to_string_lossy().into_owned();
-                                    actions
-                                        .events
-                                        .push(job.record(Status::Completed { path: path.clone() }));
-                                    if job.saved.download.kind == FileDownloadKind::File {
-                                        actions.received.push(handover_core::ReceivedShare {
-                                            device_id: job.saved.download.device_id.clone(),
-                                            resource: handover_core::SharedResource::File { path },
-                                        });
+                                    if let Some(job) = manager.jobs.get_mut(&id) {
+                                        job.wire = None;
+                                        let path = path.to_string_lossy().into_owned();
+                                        actions.events.push(
+                                            job.record(Status::Completed { path: path.clone() }),
+                                        );
+                                        if job.saved.download.kind == FileDownloadKind::File {
+                                            actions.received.push(handover_core::ReceivedShare {
+                                                device_id: job.saved.download.device_id.clone(),
+                                                resource: handover_core::SharedResource::File {
+                                                    path,
+                                                },
+                                            });
+                                        }
                                     }
-                                    let _ = fs::remove_dir_all(manager.stage(&id));
+                                    if let Ok(stage) = manager.stage(&id) {
+                                        let _ = fs::remove_dir_all(stage);
+                                    }
                                 }
                                 Err(_) => manager.pause(&id, Failure::Storage, &mut actions),
                             }
-                        } else {
-                            let job = manager.jobs.get_mut(&id).unwrap();
+                        } else if let Some(job) = manager.jobs.get_mut(&id) {
                             job.wire = None;
                             job.record(Status::Queued);
                             if manager.start(&id, &mut actions).is_err() {

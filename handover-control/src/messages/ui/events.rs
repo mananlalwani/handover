@@ -378,86 +378,8 @@ impl Window {
                 self.model.borrow_mut().apply_settings(settings);
                 self.schedule_sidebar();
             }
-            Reply::Workspace(workspace) => {
-                let location = workspace.location;
-                let sidebar_changed = self.model.borrow().drafted != workspace.draft_conversations;
-                {
-                    let mut model = self.model.borrow_mut();
-                    model.persistent = workspace.persistent;
-                    model.drafted = workspace.draft_conversations;
-                }
-                if matches!(request, Request::Workspace)
-                    && self.model.borrow().selected.is_none()
-                    && let Some(location) = location
-                {
-                    self.open(location.conversation_id, location.message_id);
-                }
-                if let Request::Select(submitted) = request {
-                    let desired = {
-                        let model = self.model.borrow();
-                        model
-                            .selected
-                            .clone()
-                            .map(|conversation_id| MessagingLocation {
-                                conversation_id,
-                                message_id: model.scroll_anchor.clone(),
-                            })
-                    };
-                    if desired != submitted {
-                        self.request(Request::Select(desired));
-                    }
-                }
-                if sidebar_changed {
-                    self.schedule_sidebar();
-                }
-            }
-            Reply::Draft(draft) => {
-                let id = draft.conversation_id.clone();
-                if matches!(request, Request::ResolveDraftSend(..)) {
-                    let mut model = self.model.borrow_mut();
-                    model.send_notices.remove(&id);
-                    model.notice = if draft.text.is_empty() {
-                        String::new()
-                    } else {
-                        model.last_sent.remove(&id);
-                        "Draft restored. Review it before sending again.".into()
-                    };
-                }
-                let previous_text = self
-                    .model
-                    .borrow()
-                    .drafts
-                    .get(&id)
-                    .map(|draft| draft.value.text.clone())
-                    .unwrap_or_default();
-                if matches!(request, Request::SaveDraft(_)) {
-                    self.model.borrow_mut().draft_saved(draft);
-                    self.save_drafts();
-                } else {
-                    self.model
-                        .borrow_mut()
-                        .draft_loaded(draft, matches!(request, Request::ResolveDraftSend(..)));
-                    self.save_drafts();
-                }
-                if matches!(request, Request::ResolveDraftSend(..))
-                    || self
-                        .model
-                        .borrow()
-                        .drafts
-                        .get(&id)
-                        .map(|draft| draft.value.text.as_str())
-                        .unwrap_or("")
-                        != previous_text
-                {
-                    self.schedule_sidebar();
-                }
-                if matches!(request, Request::ResolveDraftSend(_, true))
-                    && self.model.borrow().selected.as_ref() == Some(&id)
-                {
-                    self.render_status();
-                    self.send_text();
-                }
-            }
+            Reply::Workspace(workspace) => self.handle_reply_workspace(request, workspace),
+            Reply::Draft(draft) => self.handle_reply_draft(request, draft),
             Reply::Search(hits, more) => {
                 if let Request::Search {
                     query,
@@ -492,261 +414,17 @@ impl Window {
                 }
             }
             Reply::History(id, messages, cursor) => {
-                let older = matches!(request, Request::History(_, Some(_)));
-                if self.model.borrow().selected.as_ref() == Some(&id)
-                    && (older || self.model.borrow().anchor.is_none())
-                {
-                    if older {
-                        let advances = messages.iter().any(|message| {
-                            !self
-                                .model
-                                .borrow()
-                                .messages
-                                .iter()
-                                .any(|old| old.id == message.id)
-                        });
-                        self.empty_history_pages.set(if advances {
-                            0
-                        } else {
-                            self.empty_history_pages.get().saturating_add(1)
-                        });
-                        self.model.borrow_mut().browsing_older = true;
-                        if self.empty_history_pages.get() >= 3 && cursor.is_some() {
-                            *self.history_error.borrow_mut() =
-                                Some("Couldn't load earlier messages. Try again.".into());
-                        }
-                    }
-                    self.note_message_changes(&messages);
-                    if !older {
-                        // Event handlers remove live updates from this set.
-                        let cached = self.cached_messages.take();
-                        self.model
-                            .borrow_mut()
-                            .messages
-                            .retain(|message| !cached.contains(&message.id));
-                    }
-                    self.model.borrow_mut().merge(messages);
-                    self.model.borrow_mut().cursor = cursor;
-                    self.model.borrow_mut().notice.clear();
-                    if !older {
-                        self.loading_latest.set(false);
-                    }
-                    let unread_target = self.unread_history_target();
-                    let preserve = !older && self.preserve_next_history.replace(false);
-                    self.render_thread();
-                    if !older && !unread_target && !preserve {
-                        self.to_end();
-                    }
-                    self.mark_read();
-                    if !older {
-                        self.schedule_sidebar();
-                    }
-                }
+                self.handle_reply_history(request, id, messages, cursor);
             }
             Reply::Context(id, messages, cursor) => {
-                let unread_target = if matches!(request, Request::UnreadContext(_)) {
-                    self.unread_visit
-                        .borrow()
-                        .as_ref()
-                        .and_then(|visit| visit.boundary.first_unread(&messages))
-                } else {
-                    None
-                };
-                if matches!(request, Request::UnreadContext(_)) && unread_target.is_none() {
-                    self.model.borrow_mut().notice =
-                        "The unread position isn't available in saved history.".into();
+                if !self.handle_reply_context(request, id, messages, cursor) {
                     return;
                 }
-                let matches = match &request {
-                    Request::Context(anchor) => self.model.borrow().anchor.as_ref() == Some(anchor),
-                    Request::ReplyContext(anchor) | Request::UnreadContext(anchor)
-                        if self.model.borrow().selected.as_ref() == Some(&id)
-                            && messages.iter().any(|message| &message.id == anchor) =>
-                    {
-                        self.history_epoch.set(self.history_epoch.get() + 1);
-                        self.history_epochs.borrow_mut().clear();
-                        self.quotes.borrow_mut().clear();
-                        self.history_cursors.borrow_mut().clear();
-                        self.history_error.borrow_mut().take();
-                        self.cached_messages.borrow_mut().clear();
-                        self.loading_latest.set(false);
-                        let mut model = self.model.borrow_mut();
-                        model.anchor = Some(anchor.clone());
-                        model.scroll_anchor = Some(anchor.clone());
-                        model.messages.clear();
-                        model.browsing_older = true;
-                        model.newer_gap = false;
-                        drop(model);
-                        self.request(Request::Select(Some(MessagingLocation {
-                            conversation_id: id.clone(),
-                            message_id: Some(anchor.clone()),
-                        })));
-                        true
-                    }
-                    _ => false,
-                };
-                if matches && self.model.borrow().selected.as_ref() == Some(&id) {
-                    self.note_message_changes(&messages);
-                    self.model.borrow_mut().merge(messages);
-                    self.model.borrow_mut().cursor = cursor;
-                    self.model.borrow_mut().notice = "Viewing saved message context".into();
-                    if let Some(first) = unread_target {
-                        if let Some(visit) = self.unread_visit.borrow_mut().as_mut() {
-                            visit.first = Some(first.clone());
-                            visit.jump = false;
-                        }
-                        self.model.borrow_mut().anchor = Some(first.clone());
-                        *self.navigation_target.borrow_mut() = Some((first, 0.0));
-                    }
-                    if self.restore_history_context.replace(false) {
-                        let mut model = self.model.borrow_mut();
-                        model.newer_gap = !model
-                            .conversations
-                            .iter()
-                            .find(|conversation| conversation.id == id)
-                            .and_then(|conversation| conversation.latest_message_id.as_ref())
-                            .is_some_and(|latest| {
-                                model.messages.iter().any(|message| &message.id == latest)
-                            });
-                        model.anchor = None;
-                        model.browsing_older = true;
-                    }
-                    self.resolve_unread();
-                    self.render_thread();
-                }
             }
-            Reply::Sent(operation) => {
-                let id = match &request {
-                    Request::Send(draft) => Some(draft.conversation_id.clone()),
-                    Request::Attachment(draft, ..) => Some(draft.conversation_id.clone()),
-                    _ => None,
-                };
-                if let Request::Attachment(sent, _, revision) = &request {
-                    self.attachment_binding.borrow_mut().insert(
-                        sent.conversation_id.clone(),
-                        (operation.clone(), sent.text.clone()),
-                    );
-                    self.request(Request::AttachmentSend(
-                        sent.conversation_id.clone(),
-                        operation.clone(),
-                        sent.text.clone(),
-                        *revision,
-                        false,
-                        false,
-                    ));
-                } else if let Request::Send(sent) = request {
-                    if let Some(draft) = self
-                        .model
-                        .borrow_mut()
-                        .drafts
-                        .get_mut(&sent.conversation_id)
-                    {
-                        draft.value.pending_operation = Some(operation.clone());
-                        draft.dirty = false;
-                        draft.loaded = false;
-                    }
-                    self.request(Request::Draft(sent.conversation_id));
-                    self.schedule_sidebar();
-                }
-                self.render_attachments();
-                if let Some(id) = id {
-                    let mut model = self.model.borrow_mut();
-                    model.send_notices.remove(&id);
-                    model.last_sent.insert(id, operation);
-                    model.notice.clear();
-                }
-            }
+            Reply::Sent(operation) => self.handle_reply_sent(request, operation),
             Reply::AttachmentDraft(saved) => {
-                let id = saved.conversation_id.clone();
-                let had_attachment = self.attachments.borrow().contains_key(&id);
-                if !self
-                    .model
-                    .borrow()
-                    .accounts
-                    .iter()
-                    .any(|account| account.id == id.account_id)
-                {
+                if !self.handle_reply_attachment_draft(request, saved) {
                     return;
-                }
-                let dirty = self.unsaved_attachment(&id);
-                let previous = self.attachment_state.borrow().get(&id).cloned();
-                let old_revision = self
-                    .attachment_state
-                    .borrow()
-                    .get(&id)
-                    .map_or(0, |state| state.revision);
-                let loading = matches!(request, Request::AttachmentDraft(_));
-                self.attachment_state
-                    .borrow_mut()
-                    .insert(id.clone(), saved.clone());
-                if loading && dirty {
-                    self.attachment_errors.borrow_mut().insert(id.clone(), if old_revision == saved.revision {
-                        "Attachment was not saved. Retry saving it.".into()
-                    } else { "Attachment changed in another window. Reload the saved attachment before continuing.".into() });
-                } else {
-                    self.attachment_errors.borrow_mut().remove(&id);
-                    if let Some(attachment) = saved.attachment.clone().and_then(|part| {
-                        crate::messages::attachments::PendingAttachment::from_saved(
-                            part,
-                            saved.queued_attachments.clone(),
-                        )
-                    }) {
-                        self.attachments.borrow_mut().insert(id.clone(), attachment);
-                    } else {
-                        self.attachments.borrow_mut().remove(&id);
-                    }
-                }
-                if let Request::AttachmentSend(_, _, _, _, resolve, _) = &request {
-                    self.attachment_binding.borrow_mut().remove(&id);
-                    if *resolve {
-                        if let Some(caption) = previous.and_then(|state| state.pending_caption) {
-                            if saved.attachment.is_none() {
-                                self.model.borrow_mut().accepted(&MessageDraft {
-                                    conversation_id: id.clone(),
-                                    text: caption,
-                                    reply_to: None,
-                                    revision: 0,
-                                    pending_operation: None,
-                                });
-                            } else if self
-                                .model
-                                .borrow()
-                                .drafts
-                                .get(&id)
-                                .is_some_and(|draft| draft.value.text.is_empty())
-                            {
-                                self.model.borrow_mut().edit(id.clone(), caption, None);
-                            }
-                            self.save_drafts();
-                        }
-                        if saved.attachment.is_some() {
-                            self.model.borrow_mut().last_sent.remove(&id);
-                            self.model.borrow_mut().notice =
-                                "Draft restored. Edit it before sending again.".into();
-                        }
-                        self.model.borrow_mut().send_notices.remove(&id);
-                    }
-                }
-                if self.attachment_state.borrow().len() > 256 {
-                    let selected = self.model.borrow().selected.clone();
-                    self.attachment_state.borrow_mut().retain(|id, _| {
-                        Some(id) == selected.as_ref() || self.attachments.borrow().contains_key(id)
-                    });
-                }
-                self.render_attachments();
-                if had_attachment
-                    != self
-                        .attachments
-                        .borrow()
-                        .contains_key(&saved.conversation_id)
-                {
-                    self.schedule_sidebar();
-                }
-                if matches!(request, Request::AttachmentSend(_, _, _, _, true, true))
-                    && self.model.borrow().selected.as_ref() == Some(&id)
-                {
-                    self.render_status();
-                    self.send_text();
                 }
             }
             Reply::Quote(id, message) => {
@@ -762,32 +440,8 @@ impl Window {
                 }
             }
             Reply::Resolved(source, message) => {
-                if self.model.borrow().selected.as_ref() != Some(&source.conversation_id) {
+                if !self.handle_reply_resolved(source, message) {
                     return;
-                }
-                if let Some(message) = message {
-                    let target = message.reply_to.clone();
-                    let mut model = self.model.borrow_mut();
-                    if let Some(saved) = model.messages.iter_mut().find(|saved| saved.id == source)
-                    {
-                        *saved = *message;
-                    }
-                    drop(model);
-                    self.render_thread();
-                    if let Some(target) = target {
-                        if self.rendered.borrow().contains(&target) {
-                            self.jump_to(&target);
-                        } else {
-                            self.request(Request::ReplyContext(target));
-                        }
-                    } else {
-                        self.model.borrow_mut().notice =
-                            "The phone no longer supplies this reply's original.".into();
-                    }
-                } else {
-                    self.model.borrow_mut().notice =
-                        "The phone could not return this reply. Your conversation is still open."
-                            .into();
                 }
             }
             Reply::Contacts(contacts) => {
@@ -849,6 +503,412 @@ impl Window {
             },
         }
         self.reconcile_attachment_sends();
+    }
+
+    fn handle_reply_workspace(
+        self: &Rc<Self>,
+        request: Request,
+        workspace: handover_core::messaging::MessagingWorkspace,
+    ) {
+        let location = workspace.location;
+        let sidebar_changed = self.model.borrow().drafted != workspace.draft_conversations;
+        {
+            let mut model = self.model.borrow_mut();
+            model.persistent = workspace.persistent;
+            model.drafted = workspace.draft_conversations;
+        }
+        if matches!(request, Request::Workspace)
+            && self.model.borrow().selected.is_none()
+            && let Some(location) = location
+        {
+            self.open(location.conversation_id, location.message_id);
+        }
+        if let Request::Select(submitted) = request {
+            let desired = {
+                let model = self.model.borrow();
+                model
+                    .selected
+                    .clone()
+                    .map(|conversation_id| MessagingLocation {
+                        conversation_id,
+                        message_id: model.scroll_anchor.clone(),
+                    })
+            };
+            if desired != submitted {
+                self.request(Request::Select(desired));
+            }
+        }
+        if sidebar_changed {
+            self.schedule_sidebar();
+        }
+    }
+
+    fn handle_reply_draft(self: &Rc<Self>, request: Request, draft: MessageDraft) {
+        let id = draft.conversation_id.clone();
+        if matches!(request, Request::ResolveDraftSend(..)) {
+            let mut model = self.model.borrow_mut();
+            model.send_notices.remove(&id);
+            model.notice = if draft.text.is_empty() {
+                String::new()
+            } else {
+                model.last_sent.remove(&id);
+                "Draft restored. Review it before sending again.".into()
+            };
+        }
+        let previous_text = self
+            .model
+            .borrow()
+            .drafts
+            .get(&id)
+            .map(|draft| draft.value.text.clone())
+            .unwrap_or_default();
+        if matches!(request, Request::SaveDraft(_)) {
+            self.model.borrow_mut().draft_saved(draft);
+            self.save_drafts();
+        } else {
+            self.model
+                .borrow_mut()
+                .draft_loaded(draft, matches!(request, Request::ResolveDraftSend(..)));
+            self.save_drafts();
+        }
+        if matches!(request, Request::ResolveDraftSend(..))
+            || self
+                .model
+                .borrow()
+                .drafts
+                .get(&id)
+                .map(|draft| draft.value.text.as_str())
+                .unwrap_or("")
+                != previous_text
+        {
+            self.schedule_sidebar();
+        }
+        if matches!(request, Request::ResolveDraftSend(_, true))
+            && self.model.borrow().selected.as_ref() == Some(&id)
+        {
+            self.render_status();
+            self.send_text();
+        }
+    }
+
+    fn handle_reply_history(
+        self: &Rc<Self>,
+        request: Request,
+        id: ConversationId,
+        messages: Vec<Message>,
+        cursor: Option<String>,
+    ) {
+        let older = matches!(request, Request::History(_, Some(_)));
+        if self.model.borrow().selected.as_ref() != Some(&id)
+            || (!older && self.model.borrow().anchor.is_some())
+        {
+            return;
+        }
+        if older {
+            let advances = messages.iter().any(|message| {
+                !self
+                    .model
+                    .borrow()
+                    .messages
+                    .iter()
+                    .any(|old| old.id == message.id)
+            });
+            self.empty_history_pages.set(if advances {
+                0
+            } else {
+                self.empty_history_pages.get().saturating_add(1)
+            });
+            self.model.borrow_mut().browsing_older = true;
+            if self.empty_history_pages.get() >= 3 && cursor.is_some() {
+                *self.history_error.borrow_mut() =
+                    Some("Couldn't load earlier messages. Try again.".into());
+            }
+        }
+        self.note_message_changes(&messages);
+        if !older {
+            // Event handlers remove live updates from this set.
+            let cached = self.cached_messages.take();
+            self.model
+                .borrow_mut()
+                .messages
+                .retain(|message| !cached.contains(&message.id));
+        }
+        self.model.borrow_mut().merge(messages);
+        self.model.borrow_mut().cursor = cursor;
+        self.model.borrow_mut().notice.clear();
+        if !older {
+            self.loading_latest.set(false);
+        }
+        let unread_target = self.unread_history_target();
+        let preserve = !older && self.preserve_next_history.replace(false);
+        self.render_thread();
+        if !older && !unread_target && !preserve {
+            self.to_end();
+        }
+        self.mark_read();
+        if !older {
+            self.schedule_sidebar();
+        }
+    }
+
+    fn handle_reply_context(
+        self: &Rc<Self>,
+        request: Request,
+        id: ConversationId,
+        messages: Vec<Message>,
+        cursor: Option<String>,
+    ) -> bool {
+        let unread_target = if matches!(request, Request::UnreadContext(_)) {
+            self.unread_visit
+                .borrow()
+                .as_ref()
+                .and_then(|visit| visit.boundary.first_unread(&messages))
+        } else {
+            None
+        };
+        if matches!(request, Request::UnreadContext(_)) && unread_target.is_none() {
+            self.model.borrow_mut().notice =
+                "The unread position isn't available in saved history.".into();
+            return false;
+        }
+        let matches = match &request {
+            Request::Context(anchor) => self.model.borrow().anchor.as_ref() == Some(anchor),
+            Request::ReplyContext(anchor) | Request::UnreadContext(anchor)
+                if self.model.borrow().selected.as_ref() == Some(&id)
+                    && messages.iter().any(|message| &message.id == anchor) =>
+            {
+                self.history_epoch.set(self.history_epoch.get() + 1);
+                self.history_epochs.borrow_mut().clear();
+                self.quotes.borrow_mut().clear();
+                self.history_cursors.borrow_mut().clear();
+                self.history_error.borrow_mut().take();
+                self.cached_messages.borrow_mut().clear();
+                self.loading_latest.set(false);
+                let mut model = self.model.borrow_mut();
+                model.anchor = Some(anchor.clone());
+                model.scroll_anchor = Some(anchor.clone());
+                model.messages.clear();
+                model.browsing_older = true;
+                model.newer_gap = false;
+                drop(model);
+                self.request(Request::Select(Some(MessagingLocation {
+                    conversation_id: id.clone(),
+                    message_id: Some(anchor.clone()),
+                })));
+                true
+            }
+            _ => false,
+        };
+        if matches && self.model.borrow().selected.as_ref() == Some(&id) {
+            self.note_message_changes(&messages);
+            self.model.borrow_mut().merge(messages);
+            self.model.borrow_mut().cursor = cursor;
+            self.model.borrow_mut().notice = "Viewing saved message context".into();
+            if let Some(first) = unread_target {
+                if let Some(visit) = self.unread_visit.borrow_mut().as_mut() {
+                    visit.first = Some(first.clone());
+                    visit.jump = false;
+                }
+                self.model.borrow_mut().anchor = Some(first.clone());
+                *self.navigation_target.borrow_mut() = Some((first, 0.0));
+            }
+            if self.restore_history_context.replace(false) {
+                let mut model = self.model.borrow_mut();
+                model.newer_gap = !model
+                    .conversations
+                    .iter()
+                    .find(|conversation| conversation.id == id)
+                    .and_then(|conversation| conversation.latest_message_id.as_ref())
+                    .is_some_and(|latest| {
+                        model.messages.iter().any(|message| &message.id == latest)
+                    });
+                model.anchor = None;
+                model.browsing_older = true;
+            }
+            self.resolve_unread();
+            self.render_thread();
+        }
+        true
+    }
+
+    fn handle_reply_sent(self: &Rc<Self>, request: Request, operation: String) {
+        let id = match &request {
+            Request::Send(draft) => Some(draft.conversation_id.clone()),
+            Request::Attachment(draft, ..) => Some(draft.conversation_id.clone()),
+            _ => None,
+        };
+        if let Request::Attachment(sent, _, revision) = &request {
+            self.attachment_binding.borrow_mut().insert(
+                sent.conversation_id.clone(),
+                (operation.clone(), sent.text.clone()),
+            );
+            self.request(Request::AttachmentSend(
+                sent.conversation_id.clone(),
+                operation.clone(),
+                sent.text.clone(),
+                *revision,
+                false,
+                false,
+            ));
+        } else if let Request::Send(sent) = request {
+            if let Some(draft) = self
+                .model
+                .borrow_mut()
+                .drafts
+                .get_mut(&sent.conversation_id)
+            {
+                draft.value.pending_operation = Some(operation.clone());
+                draft.dirty = false;
+                draft.loaded = false;
+            }
+            self.request(Request::Draft(sent.conversation_id));
+            self.schedule_sidebar();
+        }
+        self.render_attachments();
+        if let Some(id) = id {
+            let mut model = self.model.borrow_mut();
+            model.send_notices.remove(&id);
+            model.last_sent.insert(id, operation);
+            model.notice.clear();
+        }
+    }
+
+    fn handle_reply_attachment_draft(
+        self: &Rc<Self>,
+        request: Request,
+        saved: MessageAttachmentDraft,
+    ) -> bool {
+        let id = saved.conversation_id.clone();
+        let had_attachment = self.attachments.borrow().contains_key(&id);
+        if !self
+            .model
+            .borrow()
+            .accounts
+            .iter()
+            .any(|account| account.id == id.account_id)
+        {
+            return false;
+        }
+        let dirty = self.unsaved_attachment(&id);
+        let previous = self.attachment_state.borrow().get(&id).cloned();
+        let old_revision = self
+            .attachment_state
+            .borrow()
+            .get(&id)
+            .map_or(0, |state| state.revision);
+        let loading = matches!(request, Request::AttachmentDraft(_));
+        self.attachment_state
+            .borrow_mut()
+            .insert(id.clone(), saved.clone());
+        if loading && dirty {
+            self.attachment_errors.borrow_mut().insert(
+                id.clone(),
+                if old_revision == saved.revision {
+                    "Attachment was not saved. Retry saving it.".into()
+                } else {
+                    "Attachment changed in another window. Reload the saved attachment before continuing."
+                        .into()
+                },
+            );
+        } else {
+            self.attachment_errors.borrow_mut().remove(&id);
+            if let Some(attachment) = saved.attachment.clone().and_then(|part| {
+                crate::messages::attachments::PendingAttachment::from_saved(
+                    part,
+                    saved.queued_attachments.clone(),
+                )
+            }) {
+                self.attachments.borrow_mut().insert(id.clone(), attachment);
+            } else {
+                self.attachments.borrow_mut().remove(&id);
+            }
+        }
+        if let Request::AttachmentSend(_, _, _, _, resolve, _) = &request {
+            self.attachment_binding.borrow_mut().remove(&id);
+            if *resolve {
+                if let Some(caption) = previous.and_then(|state| state.pending_caption) {
+                    if saved.attachment.is_none() {
+                        self.model.borrow_mut().accepted(&MessageDraft {
+                            conversation_id: id.clone(),
+                            text: caption,
+                            reply_to: None,
+                            revision: 0,
+                            pending_operation: None,
+                        });
+                    } else if self
+                        .model
+                        .borrow()
+                        .drafts
+                        .get(&id)
+                        .is_some_and(|draft| draft.value.text.is_empty())
+                    {
+                        self.model.borrow_mut().edit(id.clone(), caption, None);
+                    }
+                    self.save_drafts();
+                }
+                if saved.attachment.is_some() {
+                    self.model.borrow_mut().last_sent.remove(&id);
+                    self.model.borrow_mut().notice =
+                        "Draft restored. Edit it before sending again.".into();
+                }
+                self.model.borrow_mut().send_notices.remove(&id);
+            }
+        }
+        if self.attachment_state.borrow().len() > 256 {
+            let selected = self.model.borrow().selected.clone();
+            self.attachment_state.borrow_mut().retain(|id, _| {
+                Some(id) == selected.as_ref() || self.attachments.borrow().contains_key(id)
+            });
+        }
+        self.render_attachments();
+        if had_attachment
+            != self
+                .attachments
+                .borrow()
+                .contains_key(&saved.conversation_id)
+        {
+            self.schedule_sidebar();
+        }
+        if matches!(request, Request::AttachmentSend(_, _, _, _, true, true))
+            && self.model.borrow().selected.as_ref() == Some(&id)
+        {
+            self.render_status();
+            self.send_text();
+        }
+        true
+    }
+
+    fn handle_reply_resolved(
+        self: &Rc<Self>,
+        source: MessageId,
+        message: Option<Box<Message>>,
+    ) -> bool {
+        if self.model.borrow().selected.as_ref() != Some(&source.conversation_id) {
+            return false;
+        }
+        if let Some(message) = message {
+            let target = message.reply_to.clone();
+            let mut model = self.model.borrow_mut();
+            if let Some(saved) = model.messages.iter_mut().find(|saved| saved.id == source) {
+                *saved = *message;
+            }
+            drop(model);
+            self.render_thread();
+            if let Some(target) = target {
+                if self.rendered.borrow().contains(&target) {
+                    self.jump_to(&target);
+                } else {
+                    self.request(Request::ReplyContext(target));
+                }
+            } else {
+                self.model.borrow_mut().notice =
+                    "The phone no longer supplies this reply's original.".into();
+            }
+        } else {
+            self.model.borrow_mut().notice =
+                "The phone could not return this reply. Your conversation is still open.".into();
+        }
+        true
     }
 
     pub(super) fn failed(self: &Rc<Self>, request: Request, error: Failure) {
