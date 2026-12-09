@@ -456,6 +456,26 @@ pub enum MessagesCommand {
         #[arg(value_name = "MESSAGE")]
         message: String,
     },
+    /// Archive a conversation on the phone.
+    Archive {
+        /// Conversation selector: ACCOUNT:THREAD, or bare THREAD.
+        #[arg(value_name = "CONVERSATION")]
+        conversation: String,
+    },
+    /// Unarchive a conversation on the phone.
+    Unarchive {
+        /// Conversation selector: ACCOUNT:THREAD, or bare THREAD.
+        #[arg(value_name = "CONVERSATION")]
+        conversation: String,
+    },
+    /// Delete a conversation on the phone.
+    ///
+    /// Accepted, not confirmed. Removes the conversation on the phone and desktop.
+    DeleteConversation {
+        /// Conversation selector: ACCOUNT:THREAD, or bare THREAD.
+        #[arg(value_name = "CONVERSATION")]
+        conversation: String,
+    },
     /// Open or create a conversation with addresses (phone numbers/emails).
     ///
     /// Accepted with a request id. Watch for the conversation event; the

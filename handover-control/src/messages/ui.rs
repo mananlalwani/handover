@@ -193,6 +193,7 @@ pub struct Window {
     draft_timer: RefCell<Option<glib::SourceId>>,
     search_timer: RefCell<Option<glib::SourceId>>,
     pending_open: RefCell<Option<Target>>,
+    pending_start: RefCell<Option<(MessagingAccountId, BTreeSet<String>, std::time::Instant)>>,
     closing: Cell<bool>,
 }
 
@@ -827,6 +828,7 @@ impl Window {
             draft_timer: RefCell::new(None),
             search_timer: RefCell::new(None),
             pending_open: RefCell::new(None),
+            pending_start: RefCell::new(None),
             closing: Cell::new(false),
         });
         this.start_event_loop(events);

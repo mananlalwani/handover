@@ -447,6 +447,9 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand read 'Mark a conversation read (optionally up to one message)'
             cand typing 'Send a typing-start ping (no typing-stop exists upstream)'
             cand delete 'Delete one own message'
+            cand archive 'Archive a conversation on the phone'
+            cand unarchive 'Unarchive a conversation on the phone'
+            cand delete-conversation 'Delete a conversation on the phone'
             cand open 'Open or create a conversation with addresses (phone numbers/emails)'
             cand login 'Log in: read a credential bundle from a file or stdin, never argv'
             cand logout 'Log out and revoke helper access'
@@ -505,6 +508,18 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
         }
+        &'handoverctl;messages;archive'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;messages;unarchive'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;messages;delete-conversation'= {
+            cand -h 'Print help (see more with ''--help'')'
+            cand --help 'Print help (see more with ''--help'')'
+        }
         &'handoverctl;messages;open'= {
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
@@ -535,6 +550,9 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand read 'Mark a conversation read (optionally up to one message)'
             cand typing 'Send a typing-start ping (no typing-stop exists upstream)'
             cand delete 'Delete one own message'
+            cand archive 'Archive a conversation on the phone'
+            cand unarchive 'Unarchive a conversation on the phone'
+            cand delete-conversation 'Delete a conversation on the phone'
             cand open 'Open or create a conversation with addresses (phone numbers/emails)'
             cand login 'Log in: read a credential bundle from a file or stdin, never argv'
             cand logout 'Log out and revoke helper access'
@@ -564,6 +582,12 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;messages;help;typing'= {
         }
         &'handoverctl;messages;help;delete'= {
+        }
+        &'handoverctl;messages;help;archive'= {
+        }
+        &'handoverctl;messages;help;unarchive'= {
+        }
+        &'handoverctl;messages;help;delete-conversation'= {
         }
         &'handoverctl;messages;help;open'= {
         }
@@ -748,6 +772,9 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand read 'Mark a conversation read (optionally up to one message)'
             cand typing 'Send a typing-start ping (no typing-stop exists upstream)'
             cand delete 'Delete one own message'
+            cand archive 'Archive a conversation on the phone'
+            cand unarchive 'Unarchive a conversation on the phone'
+            cand delete-conversation 'Delete a conversation on the phone'
             cand open 'Open or create a conversation with addresses (phone numbers/emails)'
             cand login 'Log in: read a credential bundle from a file or stdin, never argv'
             cand logout 'Log out and revoke helper access'
@@ -776,6 +803,12 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;help;messages;typing'= {
         }
         &'handoverctl;help;messages;delete'= {
+        }
+        &'handoverctl;help;messages;archive'= {
+        }
+        &'handoverctl;help;messages;unarchive'= {
+        }
+        &'handoverctl;help;messages;delete-conversation'= {
         }
         &'handoverctl;help;messages;open'= {
         }

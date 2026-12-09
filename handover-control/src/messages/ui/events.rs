@@ -249,7 +249,21 @@ impl Window {
                 );
                 let account_removed =
                     matches!(payload.as_ref(), ServerPayload::AccountRemoved { .. });
+                let auto_open = match payload.as_ref() {
+                    ServerPayload::ConversationAdded { conversation }
+                    | ServerPayload::ConversationUpdated { conversation }
+                        if self.match_pending_start(conversation) =>
+                    {
+                        Some(conversation.id.clone())
+                    }
+                    _ => None,
+                };
                 self.model.borrow_mut().state(*payload);
+                if let Some(id) = auto_open {
+                    self.model.borrow_mut().notice.clear();
+                    self.open(id.clone(), None);
+                    self.focus_reply(id);
+                }
                 if attachment_status_changed {
                     self.reconcile_attachment_sends();
                     if thread_changed || snapshots || account_removed {
@@ -816,7 +830,20 @@ impl Window {
                     self.model.borrow_mut().notice = "Reconnect requested.".into();
                 }
                 Request::OpenConversation(..) => {
-                    self.model.borrow_mut().notice = "Conversation opened.".into();
+                    let existing = self
+                        .model
+                        .borrow()
+                        .conversations
+                        .iter()
+                        .find(|conversation| self.match_pending_start(conversation))
+                        .map(|conversation| conversation.id.clone());
+                    if let Some(id) = existing {
+                        self.model.borrow_mut().notice.clear();
+                        self.open(id.clone(), None);
+                        self.focus_reply(id);
+                    } else {
+                        self.model.borrow_mut().notice = "Conversation opened.".into();
+                    }
                 }
                 _ => {}
             },
@@ -946,6 +973,7 @@ impl Window {
                 };
             }
             Request::OpenConversation(..) => {
+                self.pending_start.borrow_mut().take();
                 self.model.borrow_mut().notice = error.message;
             }
             Request::React(id, ..) => {

@@ -773,6 +773,21 @@ async fn messages(command: MessagesCommand) -> Result<(), CliError> {
             let request_id = client.delete_message(message_id).await?;
             println!("delete accepted: request {request_id}");
         }
+        MessagesCommand::Archive { conversation } => {
+            let conversation_id = resolve_conversation(&mut client, &conversation).await?;
+            let request_id = client.archive_conversation(conversation_id, true).await?;
+            println!("archive accepted: request {request_id}");
+        }
+        MessagesCommand::Unarchive { conversation } => {
+            let conversation_id = resolve_conversation(&mut client, &conversation).await?;
+            let request_id = client.archive_conversation(conversation_id, false).await?;
+            println!("unarchive accepted: request {request_id}");
+        }
+        MessagesCommand::DeleteConversation { conversation } => {
+            let conversation_id = resolve_conversation(&mut client, &conversation).await?;
+            let request_id = client.delete_conversation(conversation_id).await?;
+            println!("delete-conversation accepted: request {request_id}");
+        }
         MessagesCommand::Open { account, addresses } => {
             let request_id = client
                 .open_conversation(MessagingAccountId::new(account), addresses)

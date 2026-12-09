@@ -551,6 +551,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('read', 'read', [CompletionResultType]::ParameterValue, 'Mark a conversation read (optionally up to one message)')
             [CompletionResult]::new('typing', 'typing', [CompletionResultType]::ParameterValue, 'Send a typing-start ping (no typing-stop exists upstream)')
             [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete one own message')
+            [CompletionResult]::new('archive', 'archive', [CompletionResultType]::ParameterValue, 'Archive a conversation on the phone')
+            [CompletionResult]::new('unarchive', 'unarchive', [CompletionResultType]::ParameterValue, 'Unarchive a conversation on the phone')
+            [CompletionResult]::new('delete-conversation', 'delete-conversation', [CompletionResultType]::ParameterValue, 'Delete a conversation on the phone')
             [CompletionResult]::new('open', 'open', [CompletionResultType]::ParameterValue, 'Open or create a conversation with addresses (phone numbers/emails)')
             [CompletionResult]::new('login', 'login', [CompletionResultType]::ParameterValue, 'Log in: read a credential bundle from a file or stdin, never argv')
             [CompletionResult]::new('logout', 'logout', [CompletionResultType]::ParameterValue, 'Log out and revoke helper access')
@@ -622,6 +625,21 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             break
         }
+        'handoverctl;messages;archive' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;messages;unarchive' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;messages;delete-conversation' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
         'handoverctl;messages;open' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
@@ -656,6 +674,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('read', 'read', [CompletionResultType]::ParameterValue, 'Mark a conversation read (optionally up to one message)')
             [CompletionResult]::new('typing', 'typing', [CompletionResultType]::ParameterValue, 'Send a typing-start ping (no typing-stop exists upstream)')
             [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete one own message')
+            [CompletionResult]::new('archive', 'archive', [CompletionResultType]::ParameterValue, 'Archive a conversation on the phone')
+            [CompletionResult]::new('unarchive', 'unarchive', [CompletionResultType]::ParameterValue, 'Unarchive a conversation on the phone')
+            [CompletionResult]::new('delete-conversation', 'delete-conversation', [CompletionResultType]::ParameterValue, 'Delete a conversation on the phone')
             [CompletionResult]::new('open', 'open', [CompletionResultType]::ParameterValue, 'Open or create a conversation with addresses (phone numbers/emails)')
             [CompletionResult]::new('login', 'login', [CompletionResultType]::ParameterValue, 'Log in: read a credential bundle from a file or stdin, never argv')
             [CompletionResult]::new('logout', 'logout', [CompletionResultType]::ParameterValue, 'Log out and revoke helper access')
@@ -697,6 +718,15 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;messages;help;delete' {
+            break
+        }
+        'handoverctl;messages;help;archive' {
+            break
+        }
+        'handoverctl;messages;help;unarchive' {
+            break
+        }
+        'handoverctl;messages;help;delete-conversation' {
             break
         }
         'handoverctl;messages;help;open' {
@@ -940,6 +970,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('read', 'read', [CompletionResultType]::ParameterValue, 'Mark a conversation read (optionally up to one message)')
             [CompletionResult]::new('typing', 'typing', [CompletionResultType]::ParameterValue, 'Send a typing-start ping (no typing-stop exists upstream)')
             [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete one own message')
+            [CompletionResult]::new('archive', 'archive', [CompletionResultType]::ParameterValue, 'Archive a conversation on the phone')
+            [CompletionResult]::new('unarchive', 'unarchive', [CompletionResultType]::ParameterValue, 'Unarchive a conversation on the phone')
+            [CompletionResult]::new('delete-conversation', 'delete-conversation', [CompletionResultType]::ParameterValue, 'Delete a conversation on the phone')
             [CompletionResult]::new('open', 'open', [CompletionResultType]::ParameterValue, 'Open or create a conversation with addresses (phone numbers/emails)')
             [CompletionResult]::new('login', 'login', [CompletionResultType]::ParameterValue, 'Log in: read a credential bundle from a file or stdin, never argv')
             [CompletionResult]::new('logout', 'logout', [CompletionResultType]::ParameterValue, 'Log out and revoke helper access')
@@ -980,6 +1013,15 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;messages;delete' {
+            break
+        }
+        'handoverctl;help;messages;archive' {
+            break
+        }
+        'handoverctl;help;messages;unarchive' {
+            break
+        }
+        'handoverctl;help;messages;delete-conversation' {
             break
         }
         'handoverctl;help;messages;open' {

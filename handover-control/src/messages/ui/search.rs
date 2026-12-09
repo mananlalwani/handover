@@ -130,12 +130,7 @@ impl Window {
                     if let Some(this) = weak.upgrade() {
                         this.search.set_text("");
                         this.search_changed();
-                        this.model.borrow_mut().notice = "Opening conversation…".into();
-                        this.request(Request::OpenConversation(
-                            account_id.clone(),
-                            vec![address.clone()],
-                        ));
-                        this.render_status();
+                        this.start_conversation(account_id.clone(), vec![address.clone()]);
                     }
                     if let Some(window) = popup.upgrade() {
                         window.close();
