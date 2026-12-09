@@ -40,7 +40,7 @@ class MainActivityNavigationInstrumentedTest {
                 "Activity" to "Activity",
                 "Remote desktop" to "Remote desktop",
                 "Presentation" to "Presentation remote",
-                "Files & commands" to "Files & commands",
+                "Files, power & commands" to "Files & commands",
                 "Laptop audio" to "Laptop audio",
                 "System volume" to "System volume",
                 "Connection" to "Connection",

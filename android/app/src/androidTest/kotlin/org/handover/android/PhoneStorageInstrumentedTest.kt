@@ -124,7 +124,7 @@ class PhoneStorageInstrumentedTest {
                 assertEquals("original.cc", info.getString("name"))
                 assertEquals(bytes.size.toLong(), info.getLong("size"))
                 transport.fileTransfers.handle(JSONObject().put("type", "file_read_v2").put("protocol", 1)
-                    .put("transfer_id", id).put("offset", 0L).put("length", bytes.size))
+                    .put("transfer_id", id).put("offset", 0L).put("size", bytes.size))
                 val chunk = frame()
                 assertEquals("file_chunk_v2", chunk.getString("type"))
                 val downloaded = android.util.Base64.decode(chunk.getString("data"), android.util.Base64.DEFAULT)
