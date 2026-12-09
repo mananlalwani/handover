@@ -313,11 +313,17 @@ _handoverctl() {
             handoverctl__subcmd__help__subcmd__messages,accounts)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__accounts"
                 ;;
+            handoverctl__subcmd__help__subcmd__messages,archive)
+                cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__archive"
+                ;;
             handoverctl__subcmd__help__subcmd__messages,conversations)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__conversations"
                 ;;
             handoverctl__subcmd__help__subcmd__messages,delete)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__delete"
+                ;;
+            handoverctl__subcmd__help__subcmd__messages,delete-conversation)
+                cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__delete__subcmd__conversation"
                 ;;
             handoverctl__subcmd__help__subcmd__messages,history)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__history"
@@ -354,6 +360,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help__subcmd__messages,typing)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__typing"
+                ;;
+            handoverctl__subcmd__help__subcmd__messages,unarchive)
+                cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__unarchive"
                 ;;
             handoverctl__subcmd__help__subcmd__messages,unreact)
                 cmd="handoverctl__subcmd__help__subcmd__messages__subcmd__unreact"
@@ -439,11 +448,17 @@ _handoverctl() {
             handoverctl__subcmd__messages,accounts)
                 cmd="handoverctl__subcmd__messages__subcmd__accounts"
                 ;;
+            handoverctl__subcmd__messages,archive)
+                cmd="handoverctl__subcmd__messages__subcmd__archive"
+                ;;
             handoverctl__subcmd__messages,conversations)
                 cmd="handoverctl__subcmd__messages__subcmd__conversations"
                 ;;
             handoverctl__subcmd__messages,delete)
                 cmd="handoverctl__subcmd__messages__subcmd__delete"
+                ;;
+            handoverctl__subcmd__messages,delete-conversation)
+                cmd="handoverctl__subcmd__messages__subcmd__delete__subcmd__conversation"
                 ;;
             handoverctl__subcmd__messages,help)
                 cmd="handoverctl__subcmd__messages__subcmd__help"
@@ -484,17 +499,26 @@ _handoverctl() {
             handoverctl__subcmd__messages,typing)
                 cmd="handoverctl__subcmd__messages__subcmd__typing"
                 ;;
+            handoverctl__subcmd__messages,unarchive)
+                cmd="handoverctl__subcmd__messages__subcmd__unarchive"
+                ;;
             handoverctl__subcmd__messages,unreact)
                 cmd="handoverctl__subcmd__messages__subcmd__unreact"
                 ;;
             handoverctl__subcmd__messages__subcmd__help,accounts)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__accounts"
                 ;;
+            handoverctl__subcmd__messages__subcmd__help,archive)
+                cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__archive"
+                ;;
             handoverctl__subcmd__messages__subcmd__help,conversations)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__conversations"
                 ;;
             handoverctl__subcmd__messages__subcmd__help,delete)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__delete"
+                ;;
+            handoverctl__subcmd__messages__subcmd__help,delete-conversation)
+                cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__delete__subcmd__conversation"
                 ;;
             handoverctl__subcmd__messages__subcmd__help,help)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__help"
@@ -534,6 +558,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__messages__subcmd__help,typing)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__typing"
+                ;;
+            handoverctl__subcmd__messages__subcmd__help,unarchive)
+                cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__unarchive"
                 ;;
             handoverctl__subcmd__messages__subcmd__help,unreact)
                 cmd="handoverctl__subcmd__messages__subcmd__help__subcmd__unreact"
@@ -1761,7 +1788,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__messages)
-            opts="accounts conversations history outgoing send send-file reply react unreact read typing delete open login logout sync"
+            opts="accounts conversations history outgoing send send-file reply react unreact read typing delete archive unarchive delete-conversation open login logout sync"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1775,6 +1802,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__messages__subcmd__accounts)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__messages__subcmd__archive)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -1803,6 +1844,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__messages__subcmd__delete)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__messages__subcmd__delete__subcmd__conversation)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -1971,6 +2026,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__messages__subcmd__typing)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__messages__subcmd__unarchive)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2489,7 +2558,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages)
-            opts="-h --help accounts conversations history outgoing send send-file reply react unreact read typing delete open login logout sync help"
+            opts="-h --help accounts conversations history outgoing send send-file reply react unreact read typing delete archive unarchive delete-conversation open login logout sync help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2503,6 +2572,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages__subcmd__accounts)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__messages__subcmd__archive)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2544,8 +2627,22 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__messages__subcmd__delete__subcmd__conversation)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__messages__subcmd__help)
-            opts="accounts conversations history outgoing send send-file reply react unreact read typing delete open login logout sync help"
+            opts="accounts conversations history outgoing send send-file reply react unreact read typing delete archive unarchive delete-conversation open login logout sync help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2559,6 +2656,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages__subcmd__help__subcmd__accounts)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__messages__subcmd__help__subcmd__archive)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2587,6 +2698,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages__subcmd__help__subcmd__delete)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__messages__subcmd__help__subcmd__delete__subcmd__conversation)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2769,6 +2894,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages__subcmd__help__subcmd__typing)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__messages__subcmd__help__subcmd__unarchive)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2971,6 +3110,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__messages__subcmd__typing)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__messages__subcmd__unarchive)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )

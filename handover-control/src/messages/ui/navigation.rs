@@ -1186,9 +1186,7 @@ impl Window {
                 return;
             };
             if let Some(this) = weak.upgrade() {
-                this.model.borrow_mut().notice = "Opening conversation…".into();
-                this.request(Request::OpenConversation(account_id, addresses));
-                this.render_status();
+                this.start_conversation(account_id, addresses);
             }
             if let Some(dialog) = dialog_weak.upgrade() {
                 dialog.close();
@@ -1197,6 +1195,57 @@ impl Window {
 
         dialog.present();
         entry.grab_focus();
+    }
+    pub(super) fn start_conversation(
+        self: &Rc<Self>,
+        account_id: MessagingAccountId,
+        addresses: Vec<String>,
+    ) {
+        let keys = addresses
+            .iter()
+            .map(|address| {
+                crate::messages::contact_photos::key(address)
+                    .unwrap_or_else(|| address.trim().to_owned())
+            })
+            .collect::<BTreeSet<_>>();
+        *self.pending_start.borrow_mut() =
+            Some((account_id.clone(), keys, std::time::Instant::now()));
+        self.model.borrow_mut().notice = "Opening conversation…".into();
+        self.request(Request::OpenConversation(account_id, addresses));
+        self.render_status();
+    }
+    pub(super) fn match_pending_start(&self, conversation: &Conversation) -> bool {
+        let Some((account_id, keys, started_at)) = self.pending_start.borrow().clone() else {
+            return false;
+        };
+        if started_at.elapsed() > std::time::Duration::from_secs(30) {
+            self.pending_start.borrow_mut().take();
+            return false;
+        }
+        if conversation.id.account_id != account_id || keys.is_empty() {
+            return false;
+        }
+        let participants = conversation
+            .participants
+            .iter()
+            .filter(|participant| !participant.is_self)
+            .filter_map(|participant| participant.address.as_deref())
+            .map(|address| {
+                crate::messages::contact_photos::key(address)
+                    .unwrap_or_else(|| address.trim().to_owned())
+            })
+            .collect::<BTreeSet<_>>();
+        let matched = if keys.len() == 1 {
+            conversation.kind == ConversationKind::Direct
+                && keys.iter().all(|key| participants.contains(key))
+        } else {
+            conversation.kind == ConversationKind::Group
+                && keys.iter().all(|key| participants.contains(key))
+        };
+        if matched {
+            self.pending_start.borrow_mut().take();
+        }
+        matched
     }
     pub(super) fn maybe_send_typing(&self, id: &ConversationId, text: &str) {
         if text.trim().is_empty() {
