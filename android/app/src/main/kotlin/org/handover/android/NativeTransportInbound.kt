@@ -38,124 +38,31 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         runCatching { socket?.close() }
         return
     }
-    when (message.optString("type")) {
-        "dev_update_result" -> {
-            if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || message.optString("request_id") != devUpdateRequestId) return
-            devUpdateRequestId = null
-            val commit = message.optString("commit").take(64).filter { it.isLetterOrDigit() || it == '-' }
-            val built = message.optString("built_at").take(32).filter { it.isDigit() || it in "TZ:-" }
-            devUpdateNotice = when (message.optString("status")) {
-                "busy" -> "Please wait a few seconds before checking again."
-                "current" -> "Dev build is up to date · $commit · $built"
-                "queued" -> "Requested build $commit · $built. Install becomes available after APK verification."
-                else -> "No Dev build is available on the laptop. Run handover-dev build there."
-            }
-            broadcast(NativeTransport.ACTION_DEV_UPDATE, JSONObject())
-        }
-        "remote_desktop_request" -> remoteDesktop.request(message)
-        "remote_desktop_signal" -> remoteDesktop.signal(message)
-        "audio_stream_result" -> {
-            if (serverFingerprint == null) return
-            val request = message.optString("request_id")
-            val accepted = message.optBoolean("accepted", false)
-            if (request == preferences.getString("audio_pause_request", null) && accepted) {
-                preferences.edit().remove("audio_pause_request").apply()
-            }
-            if (request == lastAudioRequestId) {
-                audioRequestNotice = if (accepted) "Laptop accepted the request; stream state is shown separately."
-                    else "Laptop rejected the request. Check the connection and audio support."
-                broadcast(NativeTransport.ACTION_AUDIO_STATUS, JSONObject())
-            }
-        }
-        "audio_standby" -> {
-            if (serverFingerprint == null || !managedAudioServer) return
-            val id = message.optString("stream_id")
-            if (NativeTransport.isTransferId(id)) realtimeAudio.setStandby(id, message.optBoolean("standby", false))
-        }
-        "audio_status" -> {
-            if (serverFingerprint == null) return
-            val status = message.optJSONObject("status") ?: return
-            if (status.optLong("revision", -1) < 0) return
-            val previous = confirmedAudioStatus?.optLong("revision", -1) ?: -1
-            if (status.optLong("revision") < previous) return
-            managedAudioServer = true
-            audioControlsServer = message.optBoolean("controls", false)
-            confirmedAudioStatus = JSONObject(status.toString())
-            if (!status.optBoolean("enabled", false)) {
-                stopLaptopAudio()
-            }
-            HandoverForegroundService.audioStatusChanged()
-            broadcast(NativeTransport.ACTION_AUDIO_STATUS, status)
-            if (audioControlsServer && !audioControlsSessionRequested) {
-                audioControlsSessionRequested = true
-                requestLaptopAudioControls()
-            }
-        }
-        "audio_controls_result" -> {
-            if (serverFingerprint == null || !managedAudioServer) return
-            val snapshot = message.optJSONObject("snapshot")
-            val cachedSnapshot = snapshot?.takeIf { cacheAudioControls(it) }
-            broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject()
-                .put("request_id", message.optString("request_id"))
-                .apply { cachedSnapshot?.let { put("snapshot", it) } }
-                .put("failure", message.optString("failure").takeIf { it.isNotBlank() }))
-        }
-        "audio_controls_updated" -> {
-            if (serverFingerprint == null || !managedAudioServer) return
-            val snapshot = message.optJSONObject("snapshot") ?: return
-            if (cacheAudioControls(snapshot)) {
-                broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject().put("snapshot", snapshot))
-            }
-        }
-        "audio_offer" -> {
-            if (serverFingerprint != null && serverId != null) {
-                realtimeAudio.stop()
-                laptopAudio.start(message.optString("stream_id"))
-            }
-        }
-        "audio_rtc_offer" -> {
-            val id = message.optString("stream_id")
-            if (serverFingerprint != null && serverId != null && isTransferId(id) && (!managedAudioServer || preferences.getString("audio_pause_request", null) == null)) {
-                stopLaptopAudio()
-                realtimeAudio.acceptOffer(id, message.optString("sdp"), message.optString("profile", "balanced"))
-            }
-        }
-        "audio_stop" -> stopLaptopAudio(message.optString("stream_id"))
+    val type = message.optString("type")
+    if (handlePairingInbound(type, message)) return
+    if (handleAudioInbound(type, message)) return
+    if (handleFileAndRemoteInbound(type, message)) return
+    if (handleDeviceControlInbound(type, message)) return
+    handleShareInbound(type, message, input)
+}
+
+private fun NativeTransport.handlePairingInbound(type: String, message: JSONObject): Boolean {
+    when (type) {
         "ping" -> sendPairing(JSONObject().put("type", "pong").put("protocol", 1))
         "pong" -> Unit
-        "filesystem_list" -> {
-            if (serverFingerprint == null) return
-            val requestId = message.optString("request_id")
-            val path = message.optString("path", ".")
-            if (!isTransferId(requestId)) return
-            if (!isSafeBrowsePath(path)) {
-                JSONObject().put("type", "filesystem_failure").put("protocol", 1)
-                    .put("request_id", requestId).put("path", path).put("reason", "unavailable")
-                    .also(::send)
-                return
-            }
-            if (message.optBoolean("paged", false)) fileTransfers.handle(message) else handleDirectoryRequest(requestId, path)
-        }
-        "file_open_v2", "file_read_v2", "file_close_v2" -> { if (serverFingerprint != null) fileTransfers.handle(message) }
-        "volume_request" -> { if (serverFingerprint != null && volumeControlServer) sendPhoneVolumeState() }
-        "volume_set" -> { if (serverFingerprint != null && volumeControlServer) handlePhoneVolumeSet(message) }
-        "file_request" -> { if (serverFingerprint != null) handleFileRequest(message) }
-        "filesystem_entries", "filesystem_failure", "custom_command_list", "custom_command_result" -> {
-            broadcast(ACTION_REMOTE_RESULT, message)
-        }
         "hello" -> {
             val presentedFingerprint = peerFingerprint()
             val advertisedId = message.optString("id")
             if (presentedFingerprint == null || advertisedId != presentedFingerprint) {
                 runCatching { socket?.close() }
-                return
+                return true
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
             volumeControlServer = message.optBoolean("volume_control", false)
             serverId = advertisedId.takeIf { it.isNotEmpty() }
             if (serverFingerprint != null) {
                 approvalGranted = true
-                return
+                return true
             }
             // Unknown server: require a well-formed nonce commitment, then
             // reveal our own opening. The displayed code is derived after
@@ -164,18 +71,18 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             val commit = message.optString("pair_commit")
             if (commit.isEmpty() || !isSha256Hex(commit)) {
                 runCatching { socket?.close() }
-                return
+                return true
             }
             serverCommit = commit
             approvalGranted = false
-            val nonce = ownNonce ?: return
+            val nonce = ownNonce ?: return true
             sendPairing(JSONObject().put("type", "pair_open").put("protocol", 1).put("nonce", nonce))
         }
         "pair_open" -> {
-            if (serverFingerprint != null) return
+            if (serverFingerprint != null) return true
             if (pendingCode != null) {
                 runCatching { socket?.close() }
-                return
+                return true
             }
             val commit = serverCommit
             val peer = serverId
@@ -185,7 +92,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
                 || !isPairingNonce(serverNonce) || pairingCommitment(serverNonce) != commit
             ) {
                 runCatching { socket?.close() }
-                return
+                return true
             }
             val code = pairingCode(identity.deviceId, nonce, peer, serverNonce)
             pendingCode = code
@@ -193,8 +100,8 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             broadcast(ACTION_PAIR_REQUEST, JSONObject().put("code", code).put("server_id", peer))
         }
         "paired" -> {
-            if (!approvalGranted && serverFingerprint == null) return
-            val fingerprint = peerFingerprint() ?: return
+            if (!approvalGranted && serverFingerprint == null) return true
+            val fingerprint = peerFingerprint() ?: return true
             preferences.edit().putString(PIN_KEY, fingerprint).apply()
             serverFingerprint = fingerprint
             holdConnectionWakeLock()
@@ -226,13 +133,140 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             confirmedAudioControls = null
             releaseWakeLock()
         }
+        else -> return false
+    }
+    return true
+}
+
+private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject): Boolean {
+    when (type) {
+        "audio_stream_result" -> {
+            if (serverFingerprint == null) return true
+            val request = message.optString("request_id")
+            val accepted = message.optBoolean("accepted", false)
+            if (request == preferences.getString("audio_pause_request", null) && accepted) {
+                preferences.edit().remove("audio_pause_request").apply()
+            }
+            if (request == lastAudioRequestId) {
+                audioRequestNotice = if (accepted) "Laptop accepted the request; stream state is shown separately."
+                    else "Laptop rejected the request. Check the connection and audio support."
+                broadcast(NativeTransport.ACTION_AUDIO_STATUS, JSONObject())
+            }
+        }
+        "audio_standby" -> {
+            if (serverFingerprint == null || !managedAudioServer) return true
+            val id = message.optString("stream_id")
+            if (NativeTransport.isTransferId(id)) realtimeAudio.setStandby(id, message.optBoolean("standby", false))
+        }
+        "audio_status" -> {
+            if (serverFingerprint == null) return true
+            val status = message.optJSONObject("status") ?: return true
+            if (status.optLong("revision", -1) < 0) return true
+            val previous = confirmedAudioStatus?.optLong("revision", -1) ?: -1
+            if (status.optLong("revision") < previous) return true
+            managedAudioServer = true
+            audioControlsServer = message.optBoolean("controls", false)
+            confirmedAudioStatus = JSONObject(status.toString())
+            if (!status.optBoolean("enabled", false)) {
+                stopLaptopAudio()
+            }
+            HandoverForegroundService.audioStatusChanged()
+            broadcast(NativeTransport.ACTION_AUDIO_STATUS, status)
+            if (audioControlsServer && !audioControlsSessionRequested) {
+                audioControlsSessionRequested = true
+                requestLaptopAudioControls()
+            }
+        }
+        "audio_controls_result" -> {
+            if (serverFingerprint == null || !managedAudioServer) return true
+            val snapshot = message.optJSONObject("snapshot")
+            val cachedSnapshot = snapshot?.takeIf { cacheAudioControls(it) }
+            broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject()
+                .put("request_id", message.optString("request_id"))
+                .apply { cachedSnapshot?.let { put("snapshot", it) } }
+                .put("failure", message.optString("failure").takeIf { it.isNotBlank() }))
+        }
+        "audio_controls_updated" -> {
+            if (serverFingerprint == null || !managedAudioServer) return true
+            val snapshot = message.optJSONObject("snapshot") ?: return true
+            if (cacheAudioControls(snapshot)) {
+                broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject().put("snapshot", snapshot))
+            }
+        }
+        "audio_offer" -> {
+            if (serverFingerprint != null && serverId != null) {
+                realtimeAudio.stop()
+                laptopAudio.start(message.optString("stream_id"))
+            }
+        }
+        "audio_rtc_offer" -> {
+            val id = message.optString("stream_id")
+            if (serverFingerprint != null && serverId != null && isTransferId(id) && (!managedAudioServer || preferences.getString("audio_pause_request", null) == null)) {
+                stopLaptopAudio()
+                realtimeAudio.acceptOffer(id, message.optString("sdp"), message.optString("profile", "balanced"))
+            }
+        }
+        "audio_stop" -> stopLaptopAudio(message.optString("stream_id"))
+        else -> return false
+    }
+    return true
+}
+
+private fun NativeTransport.handleFileAndRemoteInbound(type: String, message: JSONObject): Boolean {
+    when (type) {
+        "remote_desktop_request" -> remoteDesktop.request(message)
+        "remote_desktop_signal" -> remoteDesktop.signal(message)
+        "filesystem_list" -> {
+            if (serverFingerprint == null) return true
+            val requestId = message.optString("request_id")
+            val path = message.optString("path", ".")
+            if (!isTransferId(requestId)) return true
+            if (!isSafeBrowsePath(path)) {
+                JSONObject().put("type", "filesystem_failure").put("protocol", 1)
+                    .put("request_id", requestId).put("path", path).put("reason", "unavailable")
+                    .also(::send)
+                return true
+            }
+            if (message.optBoolean("paged", false)) fileTransfers.handle(message) else handleDirectoryRequest(requestId, path)
+        }
+        "file_open_v2", "file_read_v2", "file_close_v2" -> {
+            if (serverFingerprint != null) fileTransfers.handle(message)
+        }
+        "file_request" -> {
+            if (serverFingerprint != null) handleFileRequest(message)
+        }
+        "filesystem_entries", "filesystem_failure", "custom_command_list", "custom_command_result" -> {
+            broadcast(ACTION_REMOTE_RESULT, message)
+        }
+        else -> return false
+    }
+    return true
+}
+
+private fun NativeTransport.handleDeviceControlInbound(type: String, message: JSONObject): Boolean {
+    when (type) {
+        "dev_update_result" -> {
+            if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || message.optString("request_id") != devUpdateRequestId) return true
+            devUpdateRequestId = null
+            val commit = message.optString("commit").take(64).filter { it.isLetterOrDigit() || it == '-' }
+            val built = message.optString("built_at").take(32).filter { it.isDigit() || it in "TZ:-" }
+            devUpdateNotice = when (message.optString("status")) {
+                "busy" -> "Please wait a few seconds before checking again."
+                "current" -> "Dev build is up to date · $commit · $built"
+                "queued" -> "Requested build $commit · $built. Install becomes available after APK verification."
+                else -> "No Dev build is available on the laptop. Run handover-dev build there."
+            }
+            broadcast(NativeTransport.ACTION_DEV_UPDATE, JSONObject())
+        }
+        "volume_request" -> { if (serverFingerprint != null && volumeControlServer) sendPhoneVolumeState() }
+        "volume_set" -> { if (serverFingerprint != null && volumeControlServer) handlePhoneVolumeSet(message) }
         "battery_request" -> if (pairedOutput() != null) sendBattery()
         "ring" -> handleAudibleCommand(message, "ring")
         "user_ping" -> handleAudibleCommand(message, "ping")
         "keep_awake" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
-            if (!isTransferId(requestId)) return
+            if (!isTransferId(requestId)) return true
             val inhibit = message.optBoolean("inhibit", false)
             if (setPhoneAwake(inhibit)) {
                 sendDeviceCommandResult(requestId, "keep_awake", true, null)
@@ -241,9 +275,9 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             }
         }
         "tethering_settings" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
-            if (!isTransferId(requestId)) return
+            if (!isTransferId(requestId)) return true
             // Third-party apps cannot toggle tethering directly; opening
             // the system screen for the user is the full extent of it.
             // There is no SDK constant for this action, so the documented
@@ -262,9 +296,9 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             )
         }
         "lock_device" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
-            if (!isTransferId(requestId)) return
+            if (!isTransferId(requestId)) return true
             val admin = ComponentName(context, HandoverDeviceAdminReceiver::class.java)
             val manager = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
             if (!manager.isAdminActive(admin)) {
@@ -276,24 +310,24 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             }
         }
         "notifications_request" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             HandoverNotificationService.requestSync(context)
         }
         "contacts_request" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             contactsChunkedSupported = message.optBoolean("chunked", false)
             requestContactsSync(contactsChunkedSupported)
         }
         "clipboard_set" -> {
             if (serverFingerprint != null) {
                 val requestId = message.optString("request_id")
-                if (!isTransferId(requestId)) return
+                if (!isTransferId(requestId)) return true
                 val text = message.optString("text")
                 val html = message.optString("html").takeIf { it.isNotEmpty() }
                 val uri = message.optString("uri").takeIf { it.isNotEmpty() }
                 if (!NativeTransport.isValidInboundClipboard(text, html, uri)) {
                     sendDeviceCommandResult(requestId, "clipboard", false, "rejected")
-                    return
+                    return true
                 }
                 val previousRemoteHash = remoteClipboardHash
                 remoteClipboardHash = clipboardHash(text)
@@ -319,23 +353,23 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             }
         }
         "notification_dismiss" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             HandoverNotificationService.dismiss(message.optString("key"))
         }
         "notification_reply" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             HandoverNotificationService.reply(message.optString("key"), message.optString("text"))
         }
         "notification_action" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             HandoverNotificationService.invokeAction(
                 message.optString("key"), message.optString("action_id"),
             )
         }
         "remote_notification" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
-            if (!isTransferId(requestId)) return
+            if (!isTransferId(requestId)) return true
             val posted = runCatching {
                 HandoverNotificationService.postRemote(
                     requestId,
@@ -351,11 +385,11 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             }
         }
         "call_request" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             callObserver.refresh()
         }
         "call_control" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
             val action = message.optString("action")
             val requested = message.optLong("generation", -1L)
@@ -379,13 +413,13 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             callObserver.refresh()
         }
         "media_request" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             MediaObserver.activePushSync()
         }
         "media_control" -> {
-            if (serverFingerprint == null) return
+            if (serverFingerprint == null) return true
             val requestId = message.optString("request_id")
-            if (!isTransferId(requestId)) return
+            if (!isTransferId(requestId)) return true
             val position = message.takeIf { it.has("position_ms") }?.optLong("position_ms")
             val applied = MediaObserver.executeControl(
                 message.optString("player"), message.optString("action"), position,
@@ -403,6 +437,17 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
                 }, 200)
             }
         }
+        else -> return false
+    }
+    return true
+}
+
+private fun NativeTransport.handleShareInbound(
+    type: String,
+    message: JSONObject,
+    input: BufferedInputStream,
+) {
+    when (type) {
         "share_result" -> {
             if (serverFingerprint == null) return
             val transferId = message.optString("transfer_id")
