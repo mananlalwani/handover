@@ -235,6 +235,8 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var running = false
     internal var clipboardListener: android.content.ClipboardManager.OnPrimaryClipChangedListener? = null
     @Volatile internal var clipboardLogProcess: Process? = null
+    internal val clipboardLogLock = Any()
+    internal var clipboardLogGeneration = 0L
     internal var wakeLock: android.os.PowerManager.WakeLock? = null
     internal var connectionWakeLock: android.os.PowerManager.WakeLock? = null
 
@@ -283,8 +285,11 @@ class NativeTransport(internal val context: Context) {
         contactsChunkedSupported = false
         releaseWakeLock()
         releaseConnectionWakeLock()
-        clipboardLogProcess?.destroy()
-        clipboardLogProcess = null
+        synchronized(clipboardLogLock) {
+            clipboardLogGeneration++
+            clipboardLogProcess?.destroy()
+            clipboardLogProcess = null
+        }
         clipboardListener?.let {
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .removePrimaryClipChangedListener(it)
@@ -296,11 +301,12 @@ class NativeTransport(internal val context: Context) {
         endpoint = null
         targets.clear()
         wakeReconnect()
-        attemptSocket?.let { runCatching(it::close) }
-        socket?.close()
+        val pendingAttempt = attemptSocket
+        val activeSocket = socket
         socket = null
         output = null
         outputSession = null
+        closeSocketQuietly(pendingAttempt, activeSocket)
         executor.shutdownNow()
         val aborts = fileRequestAborts.toList()
         fileRequestAborts.clear()
@@ -379,7 +385,7 @@ class NativeTransport(internal val context: Context) {
             targets.add(ConnectionTargets.Target(address, selected.network), prefer = reconnect)
             if (serverFingerprint != null) persistEndpoints()
         }
-        if (reconnect) socket?.let { runCatching(it::close) }
+        if (reconnect) closeSocketQuietly(socket)
         wakeReconnect()
         startWorker()
         return true
@@ -400,7 +406,7 @@ class NativeTransport(internal val context: Context) {
             qrFingerprint = invitation.fingerprint
             preferences.edit().putString("qr_endpoints", raw).apply()
         }
-        socket?.let { runCatching(it::close) }
+        closeSocketQuietly(socket)
         wakeReconnect()
         startWorker()
         return true
@@ -419,7 +425,7 @@ class NativeTransport(internal val context: Context) {
             preferences.edit().putString(MANUAL_ENDPOINT_KEY, address.toString()).apply()
             if (serverFingerprint != null) persistEndpoints()
         }
-        socket?.let { runCatching(it::close) }
+        closeSocketQuietly(socket)
         wakeReconnect()
         startWorker()
         return true
@@ -434,7 +440,19 @@ class NativeTransport(internal val context: Context) {
 
     private fun cancelConnectionAttempt() {
         connectionGeneration.incrementAndGet()
-        attemptSocket?.let { runCatching(it::close) }
+        closeSocketQuietly(attemptSocket)
+    }
+
+    internal fun closeSocketQuietly(vararg sockets: Socket?) {
+        val toClose = sockets.filterNotNull()
+        if (toClose.isEmpty()) return
+        val onMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+        if (onMain) {
+            Thread({ toClose.forEach { runCatching(it::close) } }, "handover-socket-close")
+                .apply { isDaemon = true }.start()
+        } else {
+            toClose.forEach { runCatching(it::close) }
+        }
     }
 
     private fun wakeReconnect() = synchronized(reconnectSignal) {
@@ -446,8 +464,7 @@ class NativeTransport(internal val context: Context) {
         if (lost != null) {
             targets.removeNetwork(lost)
             if (connectionNetwork == lost) {
-                attemptSocket?.let { runCatching(it::close) }
-                socket?.let { runCatching(it::close) }
+                closeSocketQuietly(attemptSocket, socket)
             }
         }
         wakeReconnect()
@@ -507,7 +524,7 @@ class NativeTransport(internal val context: Context) {
                 runCatching { oldSocket?.close() }
             }
         }
-        if (!queued) runCatching { oldSocket?.close() }
+        if (!queued) closeSocketQuietly(oldSocket)
         broadcast(ACTION_REVOKED, JSONObject())
     }
 
@@ -631,7 +648,7 @@ class NativeTransport(internal val context: Context) {
                 serverId = null
                 ownNonce = generatePairingNonce()
                 serverCommit = null
-                socket?.close()
+                runCatching { socket?.close() }
                 connectionNetwork = target.network ?: context.getSystemService(ConnectivityManager::class.java).activeNetwork
                 val connected = connectEndpoint(target.address,
                     resolve = { host -> target.network?.getAllByName(host) ?: InetAddress.getAllByName(host) },
@@ -710,7 +727,7 @@ class NativeTransport(internal val context: Context) {
                 failPendingTransfers(TRANSFER_DISCONNECTED)
                 outputSession = null
                 output = null
-                socket?.close()
+                runCatching { socket?.close() }
                 socket = null
                 pendingCode = null
                 preferences.edit().remove(PENDING_CODE_KEY).apply()
@@ -1162,6 +1179,16 @@ class NativeTransport(internal val context: Context) {
                 value.trim() != value || value.any { it.isISOControl() || it.isWhitespace() }) return false
             val parsed = runCatching { java.net.URI(value) }.getOrNull() ?: return false
             return parsed.scheme?.lowercase() in setOf("http", "https")
+        }
+
+        internal fun isValidInboundClipboard(text: String, html: String?, uri: String?): Boolean {
+            val textBytes = text.toByteArray(Charsets.UTF_8).size
+            val htmlBytes = html?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            val uriBytes = uri?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            if (textBytes > 32 * 1024 || htmlBytes > 32 * 1024 || uriBytes > 32 * 1024 ||
+                textBytes + htmlBytes + uriBytes > 48 * 1024) return false
+            if (uri != null && !isValidShareUrl(uri)) return false
+            return true
         }
 
         internal fun isSafeBrowsePath(value: String): Boolean {

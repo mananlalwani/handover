@@ -374,17 +374,23 @@ internal fun NativeTransport.notifyReceived(kind: String, value: String, url: St
         builder.setContentTitle(if (update != null) "${context.getString(R.string.app_name)} update ready" else "File received from $source")
             .setContentText(if (update != null) "Version ${update.versionName.ifEmpty { update.versionCode.toString() }} · tap to install" else value)
         if (file != null) {
-            val intent = if (update != null) AppUpdater.installIntent(context, update) else {
-                val mime = context.contentResolver.getType(file)
-                    ?: java.net.URLConnection.guessContentTypeFromName(value)
-                    ?: "application/octet-stream"
-                Intent(Intent.ACTION_VIEW).setDataAndType(file, mime)
+            val mime = context.contentResolver.getType(file)
+                ?: java.net.URLConnection.guessContentTypeFromName(value)
+                ?: "application/octet-stream"
+            val isApk = value.endsWith(".apk", ignoreCase = true) ||
+                mime.equals("application/vnd.android.package-archive", ignoreCase = true)
+            val intent = when {
+                update != null -> AppUpdater.installIntent(context, update)
+                isApk -> null
+                else -> Intent(Intent.ACTION_VIEW).setDataAndType(file, mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            builder.setContentIntent(PendingIntent.getActivity(
-                context, file.hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ))
+            if (intent != null) {
+                builder.setContentIntent(PendingIntent.getActivity(
+                    context, file.hashCode(), intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ))
+            }
         }
     }
     manager.notify((System.currentTimeMillis() and 0x7fffffff).toInt(), builder.build())
@@ -452,7 +458,7 @@ internal fun NativeTransport.expireTransfers() {
     expired.forEach {
         completeTransfer(it.key, "failed", TRANSFER_TIMED_OUT)
     }
-    if (expired.isNotEmpty()) socket?.close()
+    if (expired.isNotEmpty()) closeSocketQuietly(socket)
 }
 
 internal fun NativeTransport.failPendingTransfers(reason: String) {

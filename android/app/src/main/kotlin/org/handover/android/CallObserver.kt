@@ -23,6 +23,7 @@ class CallObserver(private val context: Context, private val publish: (JSONObjec
     private val listeners = mutableListOf<Pair<TelephonyManager, PhoneStateListener>>()
     private val states = mutableMapOf<Int, Int>()
     private var stopped = false
+    private var subscriptionListenerRegistered = false
     private val subscriptionListener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
         override fun onSubscriptionsChanged() { if (!stopped) registerListeners() }
     }
@@ -55,7 +56,10 @@ class CallObserver(private val context: Context, private val publish: (JSONObjec
             runCatching { manager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }
                 .onSuccess { listeners += manager to listener }
         }
-        runCatching { subscriptions.addOnSubscriptionsChangedListener(subscriptionListener) }
+        if (!subscriptionListenerRegistered) {
+            runCatching { subscriptions.addOnSubscriptionsChangedListener(subscriptionListener) }
+                .onSuccess { subscriptionListenerRegistered = true }
+        }
     }
 
     private fun aggregateState(): Int? {
@@ -93,6 +97,9 @@ class CallObserver(private val context: Context, private val publish: (JSONObjec
     fun stop() = handler.post {
         stopped = true
         unregisterListeners()
-        runCatching { subscriptions.removeOnSubscriptionsChangedListener(subscriptionListener) }
+        if (subscriptionListenerRegistered) {
+            runCatching { subscriptions.removeOnSubscriptionsChangedListener(subscriptionListener) }
+            subscriptionListenerRegistered = false
+        }
     }
 }

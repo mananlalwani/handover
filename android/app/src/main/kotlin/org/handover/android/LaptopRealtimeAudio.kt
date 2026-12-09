@@ -243,12 +243,16 @@ internal class LaptopRealtimeAudio(
                 .setAcceptsDelayedFocusGain(true)
                 .setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener { change ->
-                    if (!current() || standby) return@setOnAudioFocusChangeListener
-                    focusHeld = change == AudioManager.AUDIOFOCUS_GAIN
-                    runCatching { peer?.setAudioPlayout(playoutAllowed() && !standby) }
-                    if (playoutAllowed()) maybeReportPlaying() else {
-                        reportedPlaying.set(false)
-                        stateChanged(id, "suspended")
+                    runCatching {
+                        executor.execute {
+                            if (!current() || standby) return@execute
+                            focusHeld = change == AudioManager.AUDIOFOCUS_GAIN
+                            runCatching { peer?.setAudioPlayout(playoutAllowed() && !standby) }
+                            if (playoutAllowed()) maybeReportPlaying() else {
+                                reportedPlaying.set(false)
+                                stateChanged(id, "suspended")
+                            }
+                        }
                     }
                 }
                 .build()
@@ -381,8 +385,8 @@ internal class LaptopRealtimeAudio(
     }
 
     fun resumeAfterCall() {
-        val session = synchronized(this) { active }
-        session?.resumeAfterCall()
+        val session = synchronized(this) { active } ?: return
+        runCatching { session.executor.execute { session.resumeAfterCall() } }
     }
 
     @Synchronized fun stop(id: String? = null) {

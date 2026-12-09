@@ -106,14 +106,25 @@ object TransferHistory {
     fun open(context: Context, record: TransferRecord): Boolean {
         val uri = record.uri ?: return false
         if (record.kind == "url" && !isOpenableUrl(uri)) return false
+        val mime = if (record.kind == "url") null else (context.contentResolver.getType(uri) ?: "application/octet-stream")
+        val isApk = record.kind != "url" && (
+            record.name.endsWith(".apk", ignoreCase = true) ||
+                mime.equals("application/vnd.android.package-archive", ignoreCase = true)
+            )
+        if (isApk) {
+            val verified = AppUpdater.inspectAndRemember(context, uri) ?: return false
+            return runCatching {
+                AppUpdater.requestInstall(context, verified)
+                true
+            }.getOrDefault(false)
+        }
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
             if (record.kind == "url") 0 else Intent.FLAG_GRANT_READ_URI_PERMISSION
         return runCatching {
             val intent = if (record.kind == "url") {
                 Intent(Intent.ACTION_VIEW).setData(uri)
             } else {
-                Intent(Intent.ACTION_VIEW).setDataAndType(uri,
-                    context.contentResolver.getType(uri) ?: "application/octet-stream")
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
             }
             context.startActivity(intent.addFlags(flags))
             true

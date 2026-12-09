@@ -153,6 +153,9 @@ class MainActivity : android.app.Activity() {
     private fun permissionLabel(permission: String): String =
         if (CallController.hasPermission(this, permission)) "granted" else "not granted"
 
+    @Volatile private var cachedDeviceId: String? = null
+    private val loadingDeviceId = java.util.concurrent.atomic.AtomicBoolean(false)
+
     internal fun deviceAdminComponent() = ComponentName(this, HandoverDeviceAdminReceiver::class.java)
 
     internal fun deviceAdminEnabled(): Boolean =
@@ -164,7 +167,22 @@ class MainActivity : android.app.Activity() {
         val peer = NativeTransport.trustedPeerFingerprint(this) ?: "No paired desktop"
         status.text = "${connectionState.replaceFirstChar { it.uppercase() }}\n" +
             if (NativeTransport.trustedPeerFingerprint(this) == null) "Pair a desktop to get started." else "Your paired desktop reconnects automatically."
-        connectionDetails.text = "Device identity\n${DeviceIdentityStore(this).deviceId}\n\nPaired desktop fingerprint\n$peer"
+        val deviceId = cachedDeviceId
+        if (deviceId == null) {
+            connectionDetails.text = "Device identity\nLoading…\n\nPaired desktop fingerprint\n$peer"
+            if (loadingDeviceId.compareAndSet(false, true)) {
+                Thread({
+                    val resolved = runCatching { DeviceIdentityStore(applicationContext).deviceId }.getOrNull()
+                    loadingDeviceId.set(false)
+                    if (resolved != null) {
+                        cachedDeviceId = resolved
+                        runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
+                    }
+                }, "handover-identity-load").apply { isDaemon = true }.start()
+            }
+        } else {
+            connectionDetails.text = "Device identity\n$deviceId\n\nPaired desktop fingerprint\n$peer"
+        }
         val listener = if (HandoverNotificationService.isEnabled(this)) "granted" else "not granted"
         val reply = TestNotificationReceiver.lastReply(this)?.let { "\nLast test reply: $it" }.orEmpty()
         notificationStatus.text = "Notification access: $listener$reply"
@@ -703,8 +721,13 @@ class MainActivity : android.app.Activity() {
             @Suppress("DEPRECATION")
             registerReceiver(pairReceiver, filter)
         }
-        AppUpdater.scanDownloads(this)
         refreshStatus()
+        Thread({
+            val found = AppUpdater.scanDownloads(applicationContext)
+            if (found != null) {
+                runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
+            }
+        }, "handover-update-scan").apply { isDaemon = true }.start()
         NativeTransport.pendingPairingCode(this)?.let(::showPairDialog)
         if (AppUpdater.reconnectNeeded(this) && NativeTransport.trustedPeerFingerprint(this) != null && !reconnectPromptShown) {
             reconnectPromptShown = true
@@ -1206,18 +1229,25 @@ class MainActivity : android.app.Activity() {
                 }
             }), secondary(Button(this).apply {
                 text = "Export provider diagnostic"
-                setOnClickListener {
-                    val uri = ContactsDump.export(this@MainActivity)
-                    if (uri == null) {
-                        android.widget.Toast.makeText(this@MainActivity,
-                            "Could not export contact provider data", android.widget.Toast.LENGTH_LONG).show()
-                    } else {
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }, "Share contact provider diagnostic"))
-                    }
+                setOnClickListener { button ->
+                    button.isEnabled = false
+                    Thread({
+                        val uri = ContactsDump.export(applicationContext)
+                        runOnUiThread {
+                            button.isEnabled = true
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (uri == null) {
+                                android.widget.Toast.makeText(this@MainActivity,
+                                    "Could not export contact provider data", android.widget.Toast.LENGTH_LONG).show()
+                            } else {
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }, "Share contact provider diagnostic"))
+                            }
+                        }
+                    }, "handover-contacts-dump").apply { isDaemon = true }.start()
                 }
             }), secondary(Button(this).apply {
                 text = "Send current clipboard to Linux"

@@ -109,6 +109,16 @@ class NativeTransportTest {
         assertEquals(false, NativeTransport.isValidShareUrl("file:///etc/passwd"))
     }
 
+    @Test fun inboundClipboardRejectsNonWebUrisAndOversizedFields() {
+        assertEquals(true, NativeTransport.isValidInboundClipboard("hello", "<b>hello</b>", "https://example.test"))
+        assertEquals(true, NativeTransport.isValidInboundClipboard("hello", null, null))
+        assertEquals(false, NativeTransport.isValidInboundClipboard("hello", null, "content://org.handover.android.updates/updates/app.apk"))
+        assertEquals(false, NativeTransport.isValidInboundClipboard("hello", null, "file:///etc/passwd"))
+        assertEquals(false, NativeTransport.isValidInboundClipboard("x".repeat(32 * 1024 + 1), null, null))
+        assertEquals(false, NativeTransport.isValidInboundClipboard("ok", "x".repeat(32 * 1024 + 1), null))
+        assertEquals(false, NativeTransport.isValidInboundClipboard("a".repeat(25 * 1024), "b".repeat(25 * 1024), null))
+    }
+
     @Test fun inboundTransferDeadlineIsHardBoundary() {
         assertEquals(false, NativeTransport.transferDeadlineExpired(100L, 99L))
         assertEquals(true, NativeTransport.transferDeadlineExpired(100L, 100L))

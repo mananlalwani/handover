@@ -35,7 +35,7 @@ import java.io.BufferedInputStream
 
 internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedInputStream) {
     if (message.optInt("protocol", -1) != 1) {
-        socket?.close()
+        runCatching { socket?.close() }
         return
     }
     when (message.optString("type")) {
@@ -147,7 +147,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             val presentedFingerprint = peerFingerprint()
             val advertisedId = message.optString("id")
             if (presentedFingerprint == null || advertisedId != presentedFingerprint) {
-                socket?.close()
+                runCatching { socket?.close() }
                 return
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
@@ -163,7 +163,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             // only the long-lived certificates.
             val commit = message.optString("pair_commit")
             if (commit.isEmpty() || !isSha256Hex(commit)) {
-                socket?.close()
+                runCatching { socket?.close() }
                 return
             }
             serverCommit = commit
@@ -289,7 +289,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
                 val text = message.optString("text")
                 val html = message.optString("html").takeIf { it.isNotEmpty() }
                 val uri = message.optString("uri").takeIf { it.isNotEmpty() }
-                if (text.toByteArray(Charsets.UTF_8).size > 32 * 1024) {
+                if (!NativeTransport.isValidInboundClipboard(text, html, uri)) {
                     sendDeviceCommandResult(requestId, "clipboard", false, "rejected")
                     return
                 }
