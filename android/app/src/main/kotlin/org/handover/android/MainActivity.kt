@@ -501,9 +501,14 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun scanForUpdates() {
-        AppUpdater.scanDownloads(this)
-        refreshStatus()
-        android.widget.Toast.makeText(this, "Downloads/Handover scanned", android.widget.Toast.LENGTH_SHORT).show()
+        Thread({
+            AppUpdater.scanDownloads(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                refreshStatus()
+                android.widget.Toast.makeText(this, "Downloads/Handover scanned", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }, "handover-update-scan").apply { isDaemon = true }.start()
     }
 
     private fun checkGitHubUpdates(button: Button) {
@@ -513,12 +518,23 @@ class MainActivity : android.app.Activity() {
             refreshStatus()
             return
         }
+        if (!githubUpdateInFlight.compareAndSet(false, true)) {
+            githubUpdateStatus = "A GitHub update check is already in progress…"
+            refreshStatus()
+            return
+        }
         button.isEnabled = false
         githubUpdateStatus = "Checking GitHub..."
         refreshStatus()
-        Thread {
-            val result = runCatching { GitHubUpdates.checkAndDownload(this) }
+        val appContext = applicationContext
+        Thread({
+            val result = try {
+                runCatching { GitHubUpdates.checkAndDownload(appContext) }
+            } finally {
+                githubUpdateInFlight.set(false)
+            }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 button.isEnabled = true
                 githubUpdateStatus = result.fold(
                     onSuccess = { outcome -> when (outcome) {
@@ -534,7 +550,7 @@ class MainActivity : android.app.Activity() {
                 )
                 refreshStatus()
             }
-        }.start()
+        }, "handover-github-update").apply { isDaemon = true }.start()
     }
     private val pairReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
@@ -767,6 +783,11 @@ class MainActivity : android.app.Activity() {
         transferFailureToast?.cancel()
         unregisterReceiver(pairReceiver)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        dismissPairDialog()
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1451,6 +1472,7 @@ class MainActivity : android.app.Activity() {
     }
 
     companion object {
+        private val githubUpdateInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val STATE_PAGE_KEY = "main.selected_page"
         private const val STATE_PAGE_SCROLL_Y = "main.page_scroll_y"
         internal const val LOCAL_NETWORK_REQUEST = 42

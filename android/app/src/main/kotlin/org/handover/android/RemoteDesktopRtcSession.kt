@@ -13,6 +13,7 @@ import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
+import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
@@ -43,6 +44,19 @@ internal class RemoteDesktopRtcSession private constructor(
     companion object {
         private const val MAX_SDP = 30 * 1024
         private const val MAX_INPUT = 4096
+        private var webrtcInitialized = false
+
+        @Synchronized
+        private fun ensureWebRtcInitialized(context: Context) {
+            if (webrtcInitialized) return
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions
+                    .builder(context.applicationContext)
+                    .createInitializationOptions(),
+            )
+            Logging.enableLogToDebugOutput(Logging.Severity.LS_NONE)
+            webrtcInitialized = true
+        }
 
         fun sender(
             context: Context,
@@ -131,11 +145,7 @@ internal class RemoteDesktopRtcSession private constructor(
 
     init {
         require(sessionId.isNotBlank() && sessionId.length <= 128)
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions
-                .builder(context.applicationContext)
-                .createInitializationOptions(),
-        )
+        ensureWebRtcInitialized(context)
         factory = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .setVideoDecoderFactory(

@@ -74,15 +74,18 @@ class HandoverNotificationService : NotificationListenerService() {
      * acceptance of the transport command; Android owns actual presentation. */
     fun postRemote(requestId: String, app: String, title: String, body: String): Boolean {
         if (requestId.isEmpty() || app.isEmpty() || title.isEmpty()) return false
+        val safeApp = app.take(MAX_APP)
+        val safeTitle = title.take(MAX_TITLE)
+        val safeBody = body.take(MAX_BODY)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(REMOTE_CHANNEL, "Desktop notifications", NotificationManager.IMPORTANCE_DEFAULT),
         )
         val notification = Notification.Builder(this, REMOTE_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setSubText(app)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setSubText(safeApp)
             .setAutoCancel(true)
             .build()
         manager.notify(requestId.hashCode(), notification)
