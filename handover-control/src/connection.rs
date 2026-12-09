@@ -208,17 +208,16 @@ async fn execute(
             Ok(Reply::Download)
         }
         Request::Phone(id, action, enabled) => {
-            let peer = peer_id(&id)?;
             match action {
-                DeviceCommandAction::Ring => client.native_ring(peer).await?,
-                DeviceCommandAction::Ping => client.native_ping(peer).await?,
-                DeviceCommandAction::Lock => client.native_lock(peer).await?,
+                DeviceCommandAction::Ring => client.device_ring(id).await?,
+                DeviceCommandAction::Ping => client.device_ping(id).await?,
+                DeviceCommandAction::Lock => client.device_lock(id).await?,
                 DeviceCommandAction::KeepAwake => {
                     client
-                        .native_keep_awake(peer, enabled.unwrap_or(false))
+                        .device_keep_awake(id, enabled.unwrap_or(false))
                         .await?
                 }
-                DeviceCommandAction::Tethering => client.native_tethering(peer).await?,
+                DeviceCommandAction::Tethering => client.device_tethering(id).await?,
                 _ => {
                     return Err(handover_ipc::IpcError::Server {
                         code: handover_ipc::ErrorCode::UnsupportedCapability,
@@ -407,15 +406,4 @@ fn rejection(code: handover_ipc::ErrorCode) -> &'static str {
         ErrorCode::BackendUnavailable => "Handover service is unavailable.",
         _ => "Request rejected. Review the current controls and try again.",
     }
-}
-
-fn peer_id(id: &DeviceId) -> Result<String, handover_ipc::IpcError> {
-    id.as_str()
-        .strip_prefix("native:")
-        .map(str::to_owned)
-        .ok_or_else(|| handover_ipc::IpcError::Server {
-            code: handover_ipc::ErrorCode::UnsupportedCapability,
-            message: "Unsupported device".into(),
-            conversation_id: None,
-        })
 }

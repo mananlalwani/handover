@@ -595,21 +595,19 @@ Singleton {
     }
 
     function setPhoneAwake(device, inhibit) {
-        if (!device || !device.id || !device.id.startsWith("native:")) {
-            lastError = "native phone is unavailable";
+        if (!device || !device.id) {
+            lastError = "phone is unavailable";
             return false;
         }
-        const id = device.id.substring("native:".length);
-        return sendRequest("native.keep_awake", { id: id, inhibit: inhibit });
+        return sendRequest("device.keep_awake", { device_id: device.id, inhibit: inhibit });
     }
 
     function openPhoneTethering(device) {
-        if (!device || !device.id || !device.id.startsWith("native:")) {
-            lastError = "native phone is unavailable";
+        if (!device || !device.id) {
+            lastError = "phone is unavailable";
             return false;
         }
-        const id = device.id.substring("native:".length);
-        return sendRequest("native.tethering", { id: id });
+        return sendRequest("device.tethering", { device_id: device.id });
     }
 
     function listCustomCommands() {
@@ -645,12 +643,11 @@ Singleton {
     }
 
     function listPhoneDirectory(device, path) {
-        if (!device || !device.id || !device.id.startsWith("native:")) {
-            lastError = "native phone is unavailable";
+        if (!device || !device.id) {
+            lastError = "phone is unavailable";
             return false;
         }
-        const id = device.id.substring("native:".length);
-        return sendRequest("native.filesystem_list", { id: id, path: path || "." });
+        return sendRequest("files.list", { device_id: device.id, path: path || "." });
     }
 
     function refreshClipboardHistory() {
@@ -683,15 +680,25 @@ Singleton {
     }
 
     function nativeAction(device, action) {
-        if (!device || !device.id || !device.id.startsWith("native:"))
+        if (!device || !device.id)
             return false;
         if (nativePending) {
             nativeNotice = "Another phone action is still pending";
             return false;
         }
-        const id = device.id.substring("native:".length);
-        const command = { method: "native." + action };
-        if (!sendRequest(command.method, { id: id }, null, command)) {
+        const isDeviceAction = action === "ping" || action === "ring" || action === "lock";
+        let command;
+        let payload;
+        if (isDeviceAction) {
+            command = { method: "device." + action };
+            payload = { device_id: device.id };
+        } else {
+            if (!device.id.startsWith("native:"))
+                return false;
+            command = { method: "native." + action };
+            payload = { id: device.id.substring("native:".length) };
+        }
+        if (!sendRequest(command.method, payload, null, command)) {
             nativeNotice = lastError;
             return false;
         }
@@ -956,6 +963,7 @@ Singleton {
             "hello": "hello", "devices.list": "devices", "notifications.list": "notifications",
             "contacts.list": "contacts", "media.list": "media", "calls.list": "calls",
             "calls.audio": "call_audio", "calls.control": "call_queued", "native.call": "call_queued",
+            "files.list": "filesystem_queued",
             "native.pending": "native_pending", "native.peers": "native_peers",
             "clipboard.mirror_status": "clipboard_mirror", "clipboard.history_list": "clipboard_history",
             "custom.commands": "custom_commands", "custom.run": "custom_result",
@@ -1239,6 +1247,8 @@ Singleton {
             break;
         case "call_queued":
             callNotice = "Command queued; phone effect not confirmed";
+            break;
+        case "filesystem_queued":
             break;
         case "call_command_result":
             callNotice = message.result.accepted

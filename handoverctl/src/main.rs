@@ -153,33 +153,51 @@ async fn native(command: NativeCommand) -> Result<(), CliError> {
             println!("Native peer revoked");
         }
         NativeCommand::Ping { device } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_ping(id).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.device_ping(id).await?;
             println!("Ping queued; use monitor to observe the Android result");
         }
         NativeCommand::Ring { device } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_ring(id).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.device_ring(id).await?;
             println!("Ring queued; use monitor to observe the Android result");
         }
         NativeCommand::Lock { device } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_lock(id).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.device_lock(id).await?;
             println!("Lock queued; use monitor to observe the Android result");
         }
         NativeCommand::KeepAwake { device, release } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_keep_awake(id, !release).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.device_keep_awake(id, !release).await?;
             println!("Keep-awake queued; use monitor to observe the Android result");
         }
         NativeCommand::Tethering { device } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_tethering(id).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.device_tethering(id).await?;
             println!("Tethering settings queued; use monitor to observe the Android result");
         }
         NativeCommand::FilesystemList { device, path } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            client.native_filesystem_list(id, path).await?;
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.filesystem_page(id, path, None).await?;
             println!("Filesystem listing queued; use monitor to observe the result");
         }
         NativeCommand::Call {
@@ -188,13 +206,27 @@ async fn native(command: NativeCommand) -> Result<(), CliError> {
             address,
             confirm,
         } => {
-            let id = select_native_peer(&mut client, &device).await?;
-            if action == "place" && !confirm {
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            let call_action = match action.as_str() {
+                "place" => handover_core::CallAction::Place,
+                "answer" => handover_core::CallAction::Answer,
+                "decline" => handover_core::CallAction::Decline,
+                "hangup" => handover_core::CallAction::Hangup,
+                other => {
+                    return Err(CliError::DeviceSelection(format!(
+                        "unknown call action {other:?}; expected place, answer, decline, or hangup"
+                    )));
+                }
+            };
+            if call_action == handover_core::CallAction::Place && !confirm {
                 return Err(CliError::DeviceSelection(
                     "placing a real call requires --confirm".into(),
                 ));
             }
-            client.native_call(id, action, address).await?;
+            client.call_control(id, call_action, address).await?;
             println!("Call command accepted; effect is not confirmed");
         }
     }

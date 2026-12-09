@@ -464,9 +464,15 @@ where
             path,
             cursor,
         } => {
-            match device_id.as_str().strip_prefix("native:").and_then(|peer| {
-                native_backend().map(|n| n.filesystem_list_page(peer, path, cursor))
-            }) {
+            let Some(peer) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            match native_backend().map(|n| n.filesystem_list_page(peer, path, cursor)) {
                 Some(Ok(request_id)) => ServerPayload::FilesystemQueued { request_id },
                 Some(Err(error)) => ServerPayload::Error {
                     code: ErrorCode::BackendRejected,
@@ -756,6 +762,76 @@ where
                 conversation_id: None,
             },
         },
+        Method::DevicePing { device_id } => {
+            let Some(id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            native_command_response(
+                native_backend().map(|native| native.ping(id)),
+                "device ping",
+            )
+        }
+        Method::DeviceRing { device_id } => {
+            let Some(id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            native_command_response(
+                native_backend().map(|native| native.ring(id)),
+                "device ring",
+            )
+        }
+        Method::DeviceLock { device_id } => {
+            let Some(id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            native_command_response(
+                native_backend().map(|native| native.lock_device(id)),
+                "device lock",
+            )
+        }
+        Method::DeviceKeepAwake { device_id, inhibit } => {
+            let Some(id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            native_command_response(
+                native_backend().map(|native| native.keep_awake(id, inhibit)),
+                "device keep-awake",
+            )
+        }
+        Method::DeviceTethering { device_id } => {
+            let Some(id) = device_id.as_str().strip_prefix("native:") else {
+                write_json_line(
+                    writer,
+                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
+                )
+                .await?;
+                return Ok(true);
+            };
+            native_command_response(
+                native_backend().map(|native| native.tethering_settings(id)),
+                "device tethering",
+            )
+        }
         Method::NativePing { id } => native_command_response(
             native_backend().map(|native| native.ping(&id)),
             "native ping",
