@@ -282,81 +282,16 @@ where
         return Ok(true);
     }
 
-    let audio_enable = matches!(request.method, Method::AudioStart { .. });
     let response = match request.method {
-        Method::PhoneAudioSubscribe => {
-            flags.phone_audio = true;
-            if subscription.is_none() {
-                *subscription = Some(events.subscribe());
-            }
-            ServerPayload::CallAudioControls {
-                controls: state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .call_audio_controls
-                    .clone()
-                    .unwrap_or_default(),
-            }
-        }
-        Method::AudioSubscribe => {
-            flags.audio = true;
-            if subscription.is_none() {
-                *subscription = Some(events.subscribe());
-            }
-            ServerPayload::AudioStreams {
-                streams: native_backend().map_or_else(Vec::new, |native| native.audio_streams()),
-            }
-        }
-        Method::AudioList => ServerPayload::AudioStreams {
-            streams: native_backend().map_or_else(Vec::new, |native| native.audio_streams()),
-        },
-        Method::AudioControls => audio_controls_response(None, events).await,
-        Method::AudioConfigure { change } => audio_controls_response(Some(change), events).await,
-        Method::AudioProfile { device_id, profile } => {
-            let audio_state = state.clone();
-            let audio_events = events.clone();
-            let callback = std::sync::Arc::new(move |event| {
-                apply_backend_event(&audio_state, &audio_events, event)
-            });
-            native_command_response(
-                native_backend().map(|native| {
-                    device_id
-                        .as_str()
-                        .strip_prefix("native:")
-                        .ok_or(handover_native::NativeCommandError::Offline)
-                        .and_then(|peer| native.set_audio_profile(peer, profile, callback))
-                }),
-                "audio profile",
-            )
-        }
-        Method::AudioStart { device_id } | Method::AudioStop { device_id } => {
-            let enable = audio_enable;
-            let Some(peer) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(
-                        ErrorCode::UnknownDevice,
-                        "audio receiver unavailable",
-                    ),
-                )
-                .await?;
-                return Ok(true);
-            };
-            let audio_state = state.clone();
-            let audio_events = events.clone();
-            let callback = std::sync::Arc::new(move |event| {
-                apply_backend_event(&audio_state, &audio_events, event)
-            });
-            native_command_response(
-                native_backend().map(|native| {
-                    if enable {
-                        native.start_audio(peer, callback)
-                    } else {
-                        native.stop_audio(peer, callback)
-                    }
-                }),
-                "audio stream",
-            )
+        method @ (Method::PhoneAudioSubscribe
+        | Method::AudioSubscribe
+        | Method::AudioList
+        | Method::AudioControls
+        | Method::AudioConfigure { .. }
+        | Method::AudioProfile { .. }
+        | Method::AudioStart { .. }
+        | Method::AudioStop { .. }) => {
+            handle_audio_method(method, state, events, subscription, flags).await
         }
         Method::Hello => ServerPayload::Hello {
             supported_protocols: vec![PROTOCOL_VERSION],
@@ -385,75 +320,7 @@ where
             device_id,
             path,
             kind,
-        } => {
-            if let Some(peer_id) = device_id.as_str().strip_prefix("native:") {
-                let target = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .get_device(&device_id)
-                    .cloned();
-                match target {
-                    None => ServerPayload::Error {
-                        code: ErrorCode::UnknownDevice,
-                        message: "phone is not known".into(),
-                        conversation_id: None,
-                    },
-                    Some(device) if !device.connected || !device.paired => ServerPayload::Error {
-                        code: ErrorCode::DeviceDisconnected,
-                        message: "phone is disconnected".into(),
-                        conversation_id: None,
-                    },
-                    Some(device) if !device.capabilities.contains(&Capability::FileDownload) => {
-                        ServerPayload::Error {
-                            code: ErrorCode::BackendRejected,
-                            message: "phone does not support downloads; update the phone app"
-                                .into(),
-                            conversation_id: None,
-                        }
-                    }
-                    Some(_) => {
-                        match native_backend().map(|native| {
-                            if kind == handover_core::FileDownloadKind::File {
-                                native.request_file(peer_id, path)
-                            } else {
-                                native.request_download(peer_id, path, kind)
-                            }
-                        }) {
-                            Some(Ok(download)) => {
-                                apply_backend_event(
-                                    state,
-                                    events,
-                                    StateEvent::FileDownload(download.clone()),
-                                );
-                                ServerPayload::FileDownload { download }
-                            }
-                            Some(Err(error)) => err(
-                                match error {
-                                    handover_native::NativeCommandError::Offline => {
-                                        ErrorCode::DeviceDisconnected
-                                    }
-                                    handover_native::NativeCommandError::QueueFull
-                                    | handover_native::NativeCommandError::RemoteDesktopUnavailable
-                                    | handover_native::NativeCommandError::Unsupported => {
-                                        ErrorCode::BackendRejected
-                                    }
-                                    handover_native::NativeCommandError::InvalidResource => {
-                                        ErrorCode::MalformedRequest
-                                    }
-                                },
-                                error.to_string(),
-                            ),
-                            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
-                        }
-                    }
-                }
-            } else {
-                err(
-                    ErrorCode::UnknownDevice,
-                    "file downloads require a native phone",
-                )
-            }
-        }
+        } => handle_file_download(device_id, path, kind, state, events),
         Method::FileList {
             device_id,
             path,
@@ -567,65 +434,7 @@ where
             Err(message) => err(ErrorCode::BackendRejected, message),
         },
         Method::DeviceRename { device_id, name } => {
-            let current = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_device(&device_id)
-                .cloned();
-            match current.filter(|d| d.paired).zip(
-                device_id
-                    .as_str()
-                    .strip_prefix("native:")
-                    .and_then(|id| native_backend().map(|n| (n, id))),
-            ) {
-                Some((_, (native, id))) => match native.rename_peer(id, &name) {
-                    Ok(_) => {
-                        // Update only the current name after persistence. A battery or
-                        // connection report may have arrived while the file was saved.
-                        let renamed = {
-                            let mut store = state
-                                .write()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            store
-                                .get_device(&device_id)
-                                .filter(|d| d.paired)
-                                .cloned()
-                                .zip(native.device_name(id))
-                                .map(|(mut device, name)| {
-                                    device.name = name;
-                                    let outcome = store.apply(StateEvent::Device(
-                                        DeviceEvent::Updated(device.clone()),
-                                    ));
-                                    (device, outcome)
-                                })
-                        };
-                        if let Some((device, outcome)) = renamed {
-                            for change in outcome.changes {
-                                crate::log_change(change);
-                            }
-                            if outcome.changed {
-                                let _ = events
-                                    .send(StateEvent::Device(DeviceEvent::Updated(device.clone())));
-                            }
-                            ServerPayload::DeviceUpdated { device }
-                        } else {
-                            err(
-                                ErrorCode::BackendRejected,
-                                "The device was removed before its name could be updated",
-                            )
-                        }
-                    }
-                    Err(handover_native::NativeError::InvalidDeviceName) => err(
-                        ErrorCode::MalformedRequest,
-                        "Use up to 80 characters without control characters for the device name",
-                    ),
-                    Err(_) => err(ErrorCode::BackendRejected, "Could not save the device name"),
-                },
-                None => err(
-                    ErrorCode::BackendUnavailable,
-                    "This paired device cannot be renamed",
-                ),
-            }
+            handle_device_rename(device_id, name, state, events)
         }
         Method::DevicesList => ServerPayload::Devices {
             devices: snapshot(state).devices,
@@ -769,125 +578,15 @@ where
                 "notification",
             )
         }),
-        Method::ClipboardSend {
-            device_id,
-            text,
-            html,
-            uri,
-        } => with_native_peer(&device_id, |peer_id| {
-            native_send_response(
-                native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)),
-                "clipboard",
-            )
-        }),
-        Method::ClipboardMirror { enable } => match crate::mirror() {
-            Some(mirror) => {
-                mirror.set_enabled(enable);
-                ServerPayload::NativeAccepted
-            }
-            None => err(
-                ErrorCode::BackendUnavailable,
-                "clipboard mirroring is unavailable",
-            ),
-        },
-        Method::ClipboardMirrorStatus => ServerPayload::ClipboardMirror {
-            enabled: crate::mirror().is_some_and(|mirror| mirror.enabled()),
-        },
-        Method::ClipboardHistoryList => ServerPayload::ClipboardHistory {
-            entries: crate::clipboard_history().entries(),
-        },
-        Method::ClipboardHistoryPin { id, pinned } => {
-            match crate::clipboard_history().set_pinned(id, pinned) {
-                Ok(true) => ServerPayload::NativeAccepted,
-                Ok(false) => err(
-                    ErrorCode::ResourceNotFound,
-                    "clipboard history entry was not found",
-                ),
-                Err(_) => err(
-                    ErrorCode::BackendRejected,
-                    "clipboard history could not be saved",
-                ),
-            }
-        }
-        Method::ClipboardHistorySave { text } => {
-            match crate::clipboard_history().save_pinned(&text) {
-                Ok(()) => ServerPayload::NativeAccepted,
-                Err(error) => err(
-                    if error.kind() == std::io::ErrorKind::InvalidInput {
-                        ErrorCode::InvalidResource
-                    } else {
-                        ErrorCode::BackendRejected
-                    },
-                    error.to_string(),
-                ),
-            }
-        }
-        Method::ClipboardHistoryCopy { id } => match crate::clipboard_history().text(id) {
-            Some(text) => match crate::clipboard::apply_plain(&text) {
-                Ok(()) => ServerPayload::NativeAccepted,
-                Err(_) => err(
-                    ErrorCode::BackendRejected,
-                    "clipboard history entry could not be copied",
-                ),
-            },
-            None => err(
-                ErrorCode::ResourceNotFound,
-                "clipboard history entry was not found",
-            ),
-        },
-        Method::ClipboardHistoryClear { include_pinned } => {
-            match crate::clipboard_history().clear(include_pinned) {
-                Ok(()) => ServerPayload::NativeAccepted,
-                Err(_) => err(
-                    ErrorCode::BackendRejected,
-                    "clipboard history could not be cleared",
-                ),
-            }
-        }
-        Method::ClipboardSendCurrent { device_id } => {
-            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
-                write_json_line(
-                    writer,
-                    &ServerMessage::protocol_error(ErrorCode::UnknownDevice, "device is not known"),
-                )
-                .await?;
-                return Ok(true);
-            };
-            match read_wayland_clipboard().await {
-                Ok(WaylandClipboard::Text { text, html, uri }) => {
-                    match native_backend()
-                        .map(|native| native.clipboard_set(peer_id, &text, html, uri))
-                    {
-                        Some(Ok(())) => ServerPayload::NativeAccepted,
-                        Some(Err(_)) => {
-                            err(ErrorCode::BackendRejected, "clipboard was not accepted")
-                        }
-                        None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
-                    }
-                }
-                Ok(WaylandClipboard::File { path, mime }) => {
-                    // clipboard_file takes ownership of the temp on every
-                    // outcome, but a missing backend never sees it.
-                    match native_backend() {
-                        None => {
-                            let _ = std::fs::remove_file(&path);
-                            err(ErrorCode::BackendUnavailable, "native backend unavailable")
-                        }
-                        Some(native) => match native.clipboard_file(peer_id, path, mime) {
-                            Ok(_) => ServerPayload::NativeAccepted,
-                            Err(_) => err(
-                                ErrorCode::BackendRejected,
-                                "clipboard file was not accepted",
-                            ),
-                        },
-                    }
-                }
-                _ => err(
-                    ErrorCode::BackendRejected,
-                    "could not read the Wayland clipboard",
-                ),
-            }
-        }
+        method @ (Method::ClipboardSend { .. }
+        | Method::ClipboardMirror { .. }
+        | Method::ClipboardMirrorStatus
+        | Method::ClipboardHistoryList
+        | Method::ClipboardHistoryPin { .. }
+        | Method::ClipboardHistorySave { .. }
+        | Method::ClipboardHistoryCopy { .. }
+        | Method::ClipboardHistoryClear { .. }
+        | Method::ClipboardSendCurrent { .. }) => handle_clipboard_method(method).await,
         Method::ContactsList => {
             write_contacts_response(writer, snapshot(state).contacts).await?;
             return Ok(true);
@@ -1234,6 +933,322 @@ fn native_device_cmd(
     with_native_peer(device_id, |id| {
         native_command_response(native_backend().map(|native| run(native, id)), label)
     })
+}
+
+async fn handle_audio_method(
+    method: Method,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    subscription: &mut Option<broadcast::Receiver<StateEvent>>,
+    flags: &mut SubscriptionFlags,
+) -> ServerPayload {
+    let audio_callback = || {
+        let audio_state = state.clone();
+        let audio_events = events.clone();
+        std::sync::Arc::new(move |event| apply_backend_event(&audio_state, &audio_events, event))
+    };
+    match method {
+        Method::PhoneAudioSubscribe => {
+            flags.phone_audio = true;
+            if subscription.is_none() {
+                *subscription = Some(events.subscribe());
+            }
+            ServerPayload::CallAudioControls {
+                controls: state
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .call_audio_controls
+                    .clone()
+                    .unwrap_or_default(),
+            }
+        }
+        Method::AudioSubscribe => {
+            flags.audio = true;
+            if subscription.is_none() {
+                *subscription = Some(events.subscribe());
+            }
+            ServerPayload::AudioStreams {
+                streams: native_backend().map_or_else(Vec::new, |native| native.audio_streams()),
+            }
+        }
+        Method::AudioList => ServerPayload::AudioStreams {
+            streams: native_backend().map_or_else(Vec::new, |native| native.audio_streams()),
+        },
+        Method::AudioControls => audio_controls_response(None, events).await,
+        Method::AudioConfigure { change } => audio_controls_response(Some(change), events).await,
+        Method::AudioProfile { device_id, profile } => {
+            let callback = audio_callback();
+            native_command_response(
+                native_backend().map(|native| {
+                    device_id
+                        .as_str()
+                        .strip_prefix("native:")
+                        .ok_or(handover_native::NativeCommandError::Offline)
+                        .and_then(|peer| native.set_audio_profile(peer, profile, callback))
+                }),
+                "audio profile",
+            )
+        }
+        Method::AudioStart { device_id } => {
+            let Some(peer) = device_id.as_str().strip_prefix("native:") else {
+                return err(ErrorCode::UnknownDevice, "audio receiver unavailable");
+            };
+            let callback = audio_callback();
+            native_command_response(
+                native_backend().map(|native| native.start_audio(peer, callback)),
+                "audio stream",
+            )
+        }
+        Method::AudioStop { device_id } => {
+            let Some(peer) = device_id.as_str().strip_prefix("native:") else {
+                return err(ErrorCode::UnknownDevice, "audio receiver unavailable");
+            };
+            let callback = audio_callback();
+            native_command_response(
+                native_backend().map(|native| native.stop_audio(peer, callback)),
+                "audio stream",
+            )
+        }
+        _ => unreachable!("audio method"),
+    }
+}
+
+fn handle_file_download(
+    device_id: DeviceId,
+    path: String,
+    kind: handover_core::FileDownloadKind,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+) -> ServerPayload {
+    let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+        return err(
+            ErrorCode::UnknownDevice,
+            "file downloads require a native phone",
+        );
+    };
+    let target = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_device(&device_id)
+        .cloned();
+    match target {
+        None => err(ErrorCode::UnknownDevice, "phone is not known"),
+        Some(device) if !device.connected || !device.paired => {
+            err(ErrorCode::DeviceDisconnected, "phone is disconnected")
+        }
+        Some(device) if !device.capabilities.contains(&Capability::FileDownload) => err(
+            ErrorCode::BackendRejected,
+            "phone does not support downloads; update the phone app",
+        ),
+        Some(_) => match native_backend().map(|native| {
+            if kind == handover_core::FileDownloadKind::File {
+                native.request_file(peer_id, path)
+            } else {
+                native.request_download(peer_id, path, kind)
+            }
+        }) {
+            Some(Ok(download)) => {
+                apply_backend_event(state, events, StateEvent::FileDownload(download.clone()));
+                ServerPayload::FileDownload { download }
+            }
+            Some(Err(error)) => err(
+                match error {
+                    handover_native::NativeCommandError::Offline => ErrorCode::DeviceDisconnected,
+                    handover_native::NativeCommandError::QueueFull
+                    | handover_native::NativeCommandError::RemoteDesktopUnavailable
+                    | handover_native::NativeCommandError::Unsupported => {
+                        ErrorCode::BackendRejected
+                    }
+                    handover_native::NativeCommandError::InvalidResource => {
+                        ErrorCode::MalformedRequest
+                    }
+                },
+                error.to_string(),
+            ),
+            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
+        },
+    }
+}
+
+fn handle_device_rename(
+    device_id: DeviceId,
+    name: String,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+) -> ServerPayload {
+    let current = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_device(&device_id)
+        .cloned();
+    let Some((_, (native, id))) = current.filter(|d| d.paired).zip(
+        device_id
+            .as_str()
+            .strip_prefix("native:")
+            .and_then(|id| native_backend().map(|n| (n, id))),
+    ) else {
+        return err(
+            ErrorCode::BackendUnavailable,
+            "This paired device cannot be renamed",
+        );
+    };
+    match native.rename_peer(id, &name) {
+        Ok(_) => {
+            // Update only the current name after persistence. A battery or
+            // connection report may have arrived while the file was saved.
+            let renamed = {
+                let mut store = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                store
+                    .get_device(&device_id)
+                    .filter(|d| d.paired)
+                    .cloned()
+                    .zip(native.device_name(id))
+                    .map(|(mut device, name)| {
+                        device.name = name;
+                        let outcome =
+                            store.apply(StateEvent::Device(DeviceEvent::Updated(device.clone())));
+                        (device, outcome)
+                    })
+            };
+            if let Some((device, outcome)) = renamed {
+                for change in outcome.changes {
+                    crate::log_change(change);
+                }
+                if outcome.changed {
+                    let _ = events.send(StateEvent::Device(DeviceEvent::Updated(device.clone())));
+                }
+                ServerPayload::DeviceUpdated { device }
+            } else {
+                err(
+                    ErrorCode::BackendRejected,
+                    "The device was removed before its name could be updated",
+                )
+            }
+        }
+        Err(handover_native::NativeError::InvalidDeviceName) => err(
+            ErrorCode::MalformedRequest,
+            "Use up to 80 characters without control characters for the device name",
+        ),
+        Err(_) => err(ErrorCode::BackendRejected, "Could not save the device name"),
+    }
+}
+
+async fn handle_clipboard_method(method: Method) -> ServerPayload {
+    match method {
+        Method::ClipboardSend {
+            device_id,
+            text,
+            html,
+            uri,
+        } => with_native_peer(&device_id, |peer_id| {
+            native_send_response(
+                native_backend().map(|native| native.clipboard_set(peer_id, &text, html, uri)),
+                "clipboard",
+            )
+        }),
+        Method::ClipboardMirror { enable } => match crate::mirror() {
+            Some(mirror) => {
+                mirror.set_enabled(enable);
+                ServerPayload::NativeAccepted
+            }
+            None => err(
+                ErrorCode::BackendUnavailable,
+                "clipboard mirroring is unavailable",
+            ),
+        },
+        Method::ClipboardMirrorStatus => ServerPayload::ClipboardMirror {
+            enabled: crate::mirror().is_some_and(|mirror| mirror.enabled()),
+        },
+        Method::ClipboardHistoryList => ServerPayload::ClipboardHistory {
+            entries: crate::clipboard_history().entries(),
+        },
+        Method::ClipboardHistoryPin { id, pinned } => {
+            match crate::clipboard_history().set_pinned(id, pinned) {
+                Ok(true) => ServerPayload::NativeAccepted,
+                Ok(false) => err(
+                    ErrorCode::ResourceNotFound,
+                    "clipboard history entry was not found",
+                ),
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history could not be saved",
+                ),
+            }
+        }
+        Method::ClipboardHistorySave { text } => {
+            match crate::clipboard_history().save_pinned(&text) {
+                Ok(()) => ServerPayload::NativeAccepted,
+                Err(error) => err(
+                    if error.kind() == std::io::ErrorKind::InvalidInput {
+                        ErrorCode::InvalidResource
+                    } else {
+                        ErrorCode::BackendRejected
+                    },
+                    error.to_string(),
+                ),
+            }
+        }
+        Method::ClipboardHistoryCopy { id } => match crate::clipboard_history().text(id) {
+            Some(text) => match crate::clipboard::apply_plain(&text) {
+                Ok(()) => ServerPayload::NativeAccepted,
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history entry could not be copied",
+                ),
+            },
+            None => err(
+                ErrorCode::ResourceNotFound,
+                "clipboard history entry was not found",
+            ),
+        },
+        Method::ClipboardHistoryClear { include_pinned } => {
+            match crate::clipboard_history().clear(include_pinned) {
+                Ok(()) => ServerPayload::NativeAccepted,
+                Err(_) => err(
+                    ErrorCode::BackendRejected,
+                    "clipboard history could not be cleared",
+                ),
+            }
+        }
+        Method::ClipboardSendCurrent { device_id } => {
+            let Some(peer_id) = device_id.as_str().strip_prefix("native:") else {
+                return err(ErrorCode::UnknownDevice, "device is not known");
+            };
+            match read_wayland_clipboard().await {
+                Ok(WaylandClipboard::Text { text, html, uri }) => {
+                    match native_backend()
+                        .map(|native| native.clipboard_set(peer_id, &text, html, uri))
+                    {
+                        Some(Ok(())) => ServerPayload::NativeAccepted,
+                        Some(Err(_)) => {
+                            err(ErrorCode::BackendRejected, "clipboard was not accepted")
+                        }
+                        None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
+                    }
+                }
+                Ok(WaylandClipboard::File { path, mime }) => match native_backend() {
+                    None => {
+                        let _ = std::fs::remove_file(&path);
+                        err(ErrorCode::BackendUnavailable, "native backend unavailable")
+                    }
+                    Some(native) => match native.clipboard_file(peer_id, path, mime) {
+                        Ok(_) => ServerPayload::NativeAccepted,
+                        Err(_) => err(
+                            ErrorCode::BackendRejected,
+                            "clipboard file was not accepted",
+                        ),
+                    },
+                },
+                _ => err(
+                    ErrorCode::BackendRejected,
+                    "could not read the Wayland clipboard",
+                ),
+            }
+        }
+        _ => unreachable!("clipboard method"),
+    }
 }
 
 async fn audio_controls_response(
