@@ -11,7 +11,7 @@ Handover connects your Android phone directly to your Linux desktop over your lo
 - **Laptop audio:** Stream your laptop's audio to your phone with low latency, including an opt-in mode during phone calls.
 - **Remote desktop & controls:** View and control your Linux screen from your phone (or view your phone screen on Linux), use your phone as a touchpad, keyboard, or presentation remote, and trigger confirmed sleep or power-off actions.
 
-Handover is pre-1.0. Some features depend on Android permissions or phone hardware; see [Known limitations](docs/KNOWN_LIMITATIONS.md).
+Handover is pre-1.0. Some features depend on Android permissions or phone hardware; see [Known limitations](docs/user-guide.md#known-limitations).
 
 ## Install
 
@@ -69,11 +69,9 @@ gh attestation verify handover-android-VERSION.apk \
 
 ## Documentation
 
-- [User guide](docs/user-guide.md) — setup, Android permissions, Google Messages, troubleshooting, and uninstall
-- [Control center guide](docs/control-center.md) & [Messages guide](docs/messages-app.md)
-- [Laptop audio guide](docs/laptop-audio.md)
-- [CLI reference](docs/cli/handoverctl.md)
+- [User guide](docs/user-guide.md) — setup, features, Google Messages, daemon options, troubleshooting, and uninstall
 - [Contributing](CONTRIBUTING.md) & [Design](DESIGN.md)
+- [IPC contract](docs/ipc.md)
 
 ## Support and license
 

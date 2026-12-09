@@ -63,4 +63,4 @@ The daemon journals text and media sends before submission in `handover/outgoing
 - On daemon restart, service disconnect, or 10 minutes without post-acceptance evidence, unresolved operations become `unknown` (never automatically retried). Late evidence can still resolve an `unknown` record.
 - Logout removes the account's outgoing records.
 
-See [message storage](message-storage.md) for cache, archive, and draft storage details.
+See the [user guide](user-guide.md#daemon-configuration-and-storage) for local cache, archive, and draft storage details.

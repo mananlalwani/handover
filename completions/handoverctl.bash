@@ -3584,21 +3584,3 @@ _handoverctl_generated_device_completion() {
 }
 eval "$(declare -f _handoverctl | sed '1s/^_handoverctl /_handoverctl_generated /')"
 _handoverctl() { _handoverctl_generated_device_completion "$@"; }
-
-
-_handoverctl_live_devices() {
-    COMPREPLY=( $(compgen -W "$(handoverctl devices 2>/dev/null | awk 'NR > 1 && NF { print $1 }')" -- "${cur}") )
-}
-_handoverctl_generated_device_completion() {
-    local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cur="${COMP_WORDS[COMP_CWORD]}"
-    case "${prev}" in
-        view|stop|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
-            _handoverctl_live_devices
-            return 0
-            ;;
-    esac
-    _handoverctl_generated "$@"
-}
-eval "$(declare -f _handoverctl | sed '1s/^_handoverctl /_handoverctl_generated /')"
-_handoverctl() { _handoverctl_generated_device_completion "$@"; }
