@@ -21,6 +21,18 @@ pub enum LiveCommand {
         add: bool,
         result: oneshot::Sender<bool>,
     },
+    DeleteMessage {
+        conversation: String,
+        message: String,
+        result: oneshot::Sender<bool>,
+    },
+    Typing {
+        conversation: String,
+    },
+    OpenConversation {
+        addresses: Vec<String>,
+        result: oneshot::Sender<bool>,
+    },
     Unpair {
         result: oneshot::Sender<bool>,
     },
@@ -133,6 +145,8 @@ impl LiveState {
                 Capability::Replies,
                 Capability::Reactions,
                 Capability::ReadReceipts,
+                Capability::TypingSend,
+                Capability::MessageDeleteOwn,
             ] {
                 record.capabilities.remove(&capability);
             }
@@ -141,11 +155,14 @@ impl LiveState {
                     Capability::Text,
                     Capability::Media,
                     Capability::ReadReceipts,
+                    Capability::MessageDeleteOwn,
                 ]);
                 if record.transport == TransportKind::Rcs {
-                    record
-                        .capabilities
-                        .extend([Capability::Replies, Capability::Reactions]);
+                    record.capabilities.extend([
+                        Capability::Replies,
+                        Capability::Reactions,
+                        Capability::TypingSend,
+                    ]);
                 }
             }
         }
@@ -342,6 +359,95 @@ impl RecoveredSession {
             (Zeroizing::new(String::new()), 0);
         Ok(())
     }
+    async fn fetch_conversation_on_stream(
+        &self,
+        http: &reqwest::Client,
+        endpoint: &str,
+        conversation: &str,
+        correlation: &std::sync::Mutex<(Zeroizing<String>, i32)>,
+        replies: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(Option<Conversation>, Zeroizing<String>), ProbeError> {
+        let id = Uuid::new_v4().to_string();
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+            (Zeroizing::new(id.clone()), 43);
+        let payload = crate::mutation::get_conversation(conversation)?;
+        let request = self.build_request(&id, 43, &payload, 2, Some(20_000_000))?;
+        self.post_request(http, endpoint, &request).await?;
+        let reply = replies.recv().await.ok_or(ProbeError::ReceiveFailed)?;
+        let plain = self
+            .pairing
+            .pairing
+            .decrypt_payload(&reply.ciphertext)
+            .map_err(|_| ProbeError::SessionProtocol(SessionError::UpdateAuthentication))?;
+        let projected =
+            crate::mutation::get_conversation_response(self.account_id(), plain.as_bytes())?;
+        let record = if let Some((record, actors)) = projected {
+            self.actors
+                .lock()
+                .map_err(|_| ProbeError::NativeError)?
+                .remember(record.id.clone(), actors);
+            Some(record)
+        } else {
+            None
+        };
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+            (Zeroizing::new(String::new()), 0);
+        Ok((record, reply.message_id))
+    }
+    async fn typing_on_stream(
+        &self,
+        http: &reqwest::Client,
+        endpoint: &str,
+        conversation: &str,
+        correlation: &std::sync::Mutex<(Zeroizing<String>, i32)>,
+        replies: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        let id = Uuid::new_v4().to_string();
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+            (Zeroizing::new(id.clone()), 12);
+        let payload = crate::mutation::typing(conversation, true)?;
+        let request = self.build_request(&id, 12, &payload, 2, Some(10_000_000))?;
+        self.post_request(http, endpoint, &request).await?;
+        let reply = replies.recv().await.ok_or(ProbeError::ReceiveFailed)?;
+        self.acknowledge(http, endpoint, reply.message_id).await?;
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+            (Zeroizing::new(String::new()), 0);
+        Ok(())
+    }
+    async fn open_conversation_on_stream(
+        &self,
+        http: &reqwest::Client,
+        endpoint: &str,
+        addresses: &[String],
+        correlation: &std::sync::Mutex<(Zeroizing<String>, i32)>,
+        replies: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(Option<Conversation>, Zeroizing<String>), ProbeError> {
+        let id = Uuid::new_v4().to_string();
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? = (Zeroizing::new(id.clone()), 9);
+        let payload = crate::mutation::open_conversation(addresses)?;
+        let request = self.build_request(&id, 9, &payload, 2, Some(20_000_000))?;
+        self.post_request(http, endpoint, &request).await?;
+        let reply = replies.recv().await.ok_or(ProbeError::ReceiveFailed)?;
+        let plain = self
+            .pairing
+            .pairing
+            .decrypt_payload(&reply.ciphertext)
+            .map_err(|_| ProbeError::SessionProtocol(SessionError::UpdateAuthentication))?;
+        let projected =
+            crate::mutation::open_conversation_response(self.account_id(), plain.as_bytes())?;
+        let record = if let Some((record, actors)) = projected {
+            self.actors
+                .lock()
+                .map_err(|_| ProbeError::NativeError)?
+                .remember(record.id.clone(), actors);
+            Some(record)
+        } else {
+            None
+        };
+        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+            (Zeroizing::new(String::new()), 0);
+        Ok((record, reply.message_id))
+    }
     pub async fn run_live(
         &self,
         commands: mpsc::Receiver<LiveCommand>,
@@ -470,7 +576,9 @@ impl RecoveredSession {
             if let Some(command) = pending.take() {
                 if matches!(
                     &command,
-                    LiveCommand::React { .. } | LiveCommand::Unpair { .. }
+                    LiveCommand::React { .. }
+                        | LiveCommand::DeleteMessage { .. }
+                        | LiveCommand::Unpair { .. }
                 ) {
                     let (action, payload, result) = match command {
                         LiveCommand::React {
@@ -497,6 +605,24 @@ impl RecoveredSession {
                                 crate::mutation::reaction(&message, &emoji, add)?,
                                 result,
                             )
+                        }
+                        LiveCommand::DeleteMessage {
+                            conversation,
+                            message,
+                            result,
+                        } => {
+                            if result.is_closed()
+                                || !state.online
+                                || !state.can_send
+                                || !state
+                                    .known
+                                    .iter()
+                                    .any(|model| model.id.local_id == conversation)
+                            {
+                                let _ = result.send(false);
+                                continue;
+                            }
+                            (23, crate::mutation::delete_message(&message)?, result)
                         }
                         LiveCommand::Unpair { result } => {
                             if result.is_closed() || !state.online {
@@ -755,26 +881,163 @@ impl RecoveredSession {
                     }
                     continue;
                 }
+                if let LiveCommand::Typing { conversation } = command {
+                    if state.online
+                        && state.can_send
+                        && state.known.iter().any(|model| {
+                            model.id.local_id == conversation
+                                && model.transport == handover_core::messaging::TransportKind::Rcs
+                        })
+                    {
+                        let outcome = {
+                            let typing = tokio::time::timeout(
+                                Duration::from_secs(10),
+                                self.typing_on_stream(
+                                    &short,
+                                    endpoint,
+                                    &conversation,
+                                    &correlation,
+                                    &mut reply_rx,
+                                ),
+                            );
+                            tokio::pin!(typing);
+                            loop {
+                                tokio::select! {
+                                    receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
+                                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
+                                    outcome = &mut typing => break outcome,
+                                    push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
+                                }
+                            }
+                        };
+                        if outcome.is_err() {
+                            *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+                                (Zeroizing::new(String::new()), 0);
+                            while reply_rx.try_recv().is_ok() {}
+                        }
+                    }
+                    continue;
+                }
+                if let LiveCommand::OpenConversation { addresses, result } = command {
+                    if result.is_closed() || !state.online || !state.can_send {
+                        let _ = result.send(false);
+                        continue;
+                    }
+                    let outcome = {
+                        let open = tokio::time::timeout(
+                            Duration::from_secs(20),
+                            self.open_conversation_on_stream(
+                                &short,
+                                endpoint,
+                                &addresses,
+                                &correlation,
+                                &mut reply_rx,
+                            ),
+                        );
+                        tokio::pin!(open);
+                        loop {
+                            tokio::select! {
+                                receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
+                                _ = &mut expiry => return Err(ProbeError::SessionExpired),
+                                outcome = &mut open => break outcome,
+                                push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
+                            }
+                        }
+                    };
+                    match outcome {
+                        Ok(Ok((Some(record), inbox_id))) => {
+                            let mut records = vec![record];
+                            state.conversations(&mut records, false)?;
+                            self.rcs.conversations(&state.known);
+                            publish(&events, LiveEvent::ConversationUpdates(records)).await?;
+                            let _ = result.send(true);
+                            self.acknowledge(&short, endpoint, inbox_id).await?;
+                        }
+                        Ok(Ok((None, inbox_id))) => {
+                            let _ = result.send(false);
+                            self.acknowledge(&short, endpoint, inbox_id).await?;
+                        }
+                        Ok(Err(error)) => return Err(error),
+                        Err(_) => {
+                            let _ = result.send(false);
+                            *correlation.lock().map_err(|_| ProbeError::NativeError)? =
+                                (Zeroizing::new(String::new()), 0);
+                            while reply_rx.try_recv().is_ok() {}
+                        }
+                    }
+                    continue;
+                }
+                if let LiveCommand::MarkRead {
+                    conversation,
+                    message,
+                } = command
+                {
+                    if !state.online
+                        || !state.can_send
+                        || !state
+                            .known
+                            .iter()
+                            .any(|model| model.id.local_id == conversation)
+                    {
+                        continue;
+                    }
+                    let mark_and_refresh = tokio::time::timeout(Duration::from_secs(30), async {
+                        self.mark_read_on_stream(
+                            &short,
+                            endpoint,
+                            &conversation,
+                            message.as_deref(),
+                            &correlation,
+                            &mut reply_rx,
+                        )
+                        .await?;
+                        self.fetch_conversation_on_stream(
+                            &short,
+                            endpoint,
+                            &conversation,
+                            &correlation,
+                            &mut reply_rx,
+                        )
+                        .await
+                    });
+                    tokio::pin!(mark_and_refresh);
+                    let (refreshed, inbox_id) = loop {
+                        tokio::select! {
+                            receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
+                            _ = &mut expiry => return Err(ProbeError::SessionExpired),
+                            outcome = &mut mark_and_refresh => break outcome.map_err(|_| ProbeError::Timeout)??,
+                            push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
+                        }
+                    };
+                    if let Some(record) = refreshed {
+                        let read_state = record.unread_count.map(|count| LiveEvent::Read {
+                            conversation: conversation.clone(),
+                            last_read_message: if count == 0 { message.clone() } else { None },
+                            unread: count > 0,
+                        });
+                        let mut records = vec![record];
+                        state.conversations(&mut records, false)?;
+                        self.rcs.conversations(&state.known);
+                        publish(&events, LiveEvent::ConversationUpdates(records)).await?;
+                        if let Some(read_state) = read_state {
+                            publish(&events, read_state).await?;
+                        }
+                    }
+                    self.acknowledge(&short, endpoint, inbox_id).await?;
+                    continue;
+                }
                 let (conversations, history, fetch_id) = match &command {
                     LiveCommand::React { .. }
+                    | LiveCommand::DeleteMessage { .. }
+                    | LiveCommand::Typing { .. }
+                    | LiveCommand::OpenConversation { .. }
+                    | LiveCommand::MarkRead { .. }
                     | LiveCommand::Unpair { .. }
                     | LiveCommand::FetchMessage { .. } => unreachable!(),
                     LiveCommand::SendText { .. } => unreachable!(),
                     LiveCommand::SendMedia { .. } => unreachable!(),
                     LiveCommand::SendingCapability => (false, None, None),
                     LiveCommand::Conversations => (true, None, None),
-                    LiveCommand::MarkRead { conversation, .. } => {
-                        if !state.online
-                            || !state.can_send
-                            || !state
-                                .known
-                                .iter()
-                                .any(|model| model.id.local_id == *conversation)
-                        {
-                            continue;
-                        }
-                        (true, None, None)
-                    }
                     LiveCommand::History {
                         conversation,
                         cursor,
@@ -800,29 +1063,8 @@ impl RecoveredSession {
                 };
                 let read_started = tokio::time::Instant::now();
                 let read = tokio::time::timeout(
-                    Duration::from_secs(
-                        if conversations && !matches!(command, LiveCommand::MarkRead { .. }) {
-                            120
-                        } else {
-                            30
-                        },
-                    ),
+                    Duration::from_secs(if conversations { 120 } else { 30 }),
                     async {
-                        if let LiveCommand::MarkRead {
-                            conversation,
-                            message,
-                        } = &command
-                        {
-                            self.mark_read_on_stream(
-                                &short,
-                                endpoint,
-                                conversation,
-                                message.as_deref(),
-                                &correlation,
-                                &mut reply_rx,
-                            )
-                            .await?;
-                        }
                         let mut result = self
                             .read_on_stream(
                                 &short,
@@ -900,34 +1142,8 @@ impl RecoveredSession {
                     ReadResult::Conversations(mut records) => {
                         state.conversations(&mut records, true)?;
                         self.rcs.conversations(&state.known);
-                        let read_state = if let LiveCommand::MarkRead {
-                            conversation,
-                            message,
-                        } = &command
-                        {
-                            records
-                                .iter()
-                                .find(|record| record.id.local_id == *conversation)
-                                .and_then(|record| record.unread_count)
-                                .map(|count| LiveEvent::Read {
-                                    conversation: conversation.clone(),
-                                    last_read_message: if count == 0 {
-                                        message.clone()
-                                    } else {
-                                        None
-                                    },
-                                    unread: count > 0,
-                                })
-                        } else {
-                            None
-                        };
                         publish(&events, LiveEvent::Conversations(records)).await?;
-                        if let Some(read_state) = read_state {
-                            publish(&events, read_state).await?;
-                        }
-                        if !matches!(command, LiveCommand::MarkRead { .. }) {
-                            pending = Some(LiveCommand::SendingCapability);
-                        }
+                        pending = Some(LiveCommand::SendingCapability);
                     }
                     ReadResult::History(mut page, reply_id) => {
                         let LiveCommand::History {

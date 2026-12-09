@@ -91,9 +91,104 @@ pub(crate) fn unpair(pairing: &str) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
         .encode_to_vec(),
     ))
 }
+pub(crate) fn delete_message(message: &str) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
+    identifier(message)?;
+    Ok(Zeroizing::new(
+        DeleteMessageRequest {
+            message: message.into(),
+        }
+        .encode_to_vec(),
+    ))
+}
+pub(crate) fn typing(conversation: &str, active: bool) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
+    identifier(conversation)?;
+    Ok(Zeroizing::new(
+        TypingEnvelope {
+            payload: Some(TypingPayload {
+                conversation: conversation.into(),
+                active,
+                conversation_ref: Some(crate::conversation::WireConversationIdRef {
+                    id: conversation.into(),
+                }),
+            }),
+        }
+        .encode_to_vec(),
+    ))
+}
+pub(crate) fn get_conversation(conversation: &str) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
+    identifier(conversation)?;
+    Ok(Zeroizing::new(
+        GetConversationRequest {
+            conversation: conversation.into(),
+            conversation_ref: Some(crate::conversation::WireConversationIdRef {
+                id: conversation.into(),
+            }),
+        }
+        .encode_to_vec(),
+    ))
+}
+pub(crate) fn get_conversation_response(
+    account: &str,
+    bytes: &[u8],
+) -> Result<Option<crate::conversation::ProjectedConversation>, ProbeError> {
+    if bytes.len() > 64 * 1024 {
+        return Err(invalid());
+    }
+    let response = GetConversationResponse::decode(bytes).map_err(|_| invalid())?;
+    if response.conversation.is_empty() {
+        return Ok(None);
+    }
+    crate::conversation::project(account, &response.conversation).map(Some)
+}
+pub(crate) fn open_conversation(addresses: &[String]) -> Result<Zeroizing<Vec<u8>>, ProbeError> {
+    if addresses.is_empty() || addresses.len() > handover_core::messaging::MAX_PARTICIPANTS {
+        return Err(invalid());
+    }
+    let mut destinations = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        let trimmed = address.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > handover_core::messaging::MAX_ID_LEN
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        destinations.push(Destination {
+            kind: 1,
+            address: trimmed.to_owned(),
+        });
+    }
+    Ok(Zeroizing::new(
+        CreateConversationRequest {
+            destinations,
+            rcs_group: false,
+        }
+        .encode_to_vec(),
+    ))
+}
+pub(crate) fn open_conversation_response(
+    account: &str,
+    bytes: &[u8],
+) -> Result<Option<crate::conversation::ProjectedConversation>, ProbeError> {
+    if bytes.len() > 64 * 1024 {
+        return Err(invalid());
+    }
+    let response = CreateConversationResponse::decode(bytes).map_err(|_| invalid())?;
+    if response.result != Some(1) || response.conversation.is_empty() {
+        return Ok(None);
+    }
+    crate::conversation::project(account, &response.conversation).map(Some)
+}
 pub(crate) fn response(action: i32, bytes: &[u8]) -> Result<bool, ProbeError> {
     if bytes.len() > 4096 {
         return Err(invalid());
+    }
+    if action == 23 {
+        let deleted = DeleteMessageResponse::decode(bytes)
+            .map_err(|_| invalid())?
+            .success
+            .unwrap_or(false);
+        return Ok(deleted);
     }
     let result = ResultCode::decode(bytes)
         .map_err(|_| invalid())?
@@ -149,6 +244,101 @@ struct ResultCode {
     #[prost(int32, optional, tag = "1")]
     result: Option<i32>,
 }
+#[derive(Message)]
+#[prost(skip_debug)]
+struct DeleteMessageRequest {
+    #[prost(string, tag = "2")]
+    message: String,
+}
+impl Drop for DeleteMessageRequest {
+    fn drop(&mut self) {
+        self.message.zeroize();
+    }
+}
+#[derive(Message)]
+struct DeleteMessageResponse {
+    #[prost(bool, optional, tag = "2")]
+    success: Option<bool>,
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct TypingEnvelope {
+    #[prost(message, optional, tag = "2")]
+    payload: Option<TypingPayload>,
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct TypingPayload {
+    #[prost(string, tag = "1")]
+    conversation: String,
+    #[prost(bool, tag = "3")]
+    active: bool,
+    #[prost(message, optional, tag = "4")]
+    conversation_ref: Option<crate::conversation::WireConversationIdRef>,
+}
+impl Drop for TypingPayload {
+    fn drop(&mut self) {
+        self.conversation.zeroize();
+    }
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct GetConversationRequest {
+    #[prost(string, tag = "1")]
+    conversation: String,
+    #[prost(message, optional, tag = "2")]
+    conversation_ref: Option<crate::conversation::WireConversationIdRef>,
+}
+impl Drop for GetConversationRequest {
+    fn drop(&mut self) {
+        self.conversation.zeroize();
+    }
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct GetConversationResponse {
+    #[prost(bytes = "vec", tag = "1")]
+    conversation: Vec<u8>,
+}
+impl Drop for GetConversationResponse {
+    fn drop(&mut self) {
+        self.conversation.zeroize();
+    }
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct Destination {
+    #[prost(int32, tag = "1")]
+    kind: i32,
+    #[prost(string, tag = "2")]
+    address: String,
+}
+impl Drop for Destination {
+    fn drop(&mut self) {
+        self.address.zeroize();
+    }
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct CreateConversationRequest {
+    #[prost(message, repeated, tag = "2")]
+    destinations: Vec<Destination>,
+    #[prost(bool, tag = "4")]
+    rcs_group: bool,
+}
+#[derive(Message)]
+#[prost(skip_debug)]
+struct CreateConversationResponse {
+    #[prost(bytes = "vec", tag = "2")]
+    conversation: Vec<u8>,
+    #[prost(int32, optional, tag = "3")]
+    result: Option<i32>,
+}
+impl Drop for CreateConversationResponse {
+    fn drop(&mut self) {
+        self.conversation.zeroize();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +378,46 @@ mod tests {
         assert!(!response(38, &[8, 2]).unwrap());
         assert!(!response(46, &[8, 0]).unwrap());
         assert!(unpair("source-not-a-pairing-attempt").is_err());
+    }
+    #[test]
+    fn delete_typing_get_and_open_conversation_wire_codecs() {
+        let del = delete_message("msg-1").unwrap();
+        assert_eq!(
+            DeleteMessageRequest::decode(del.as_slice())
+                .unwrap()
+                .message,
+            "msg-1"
+        );
+        assert!(delete_message("").is_err());
+        assert!(response(23, &[16, 1]).unwrap());
+        assert!(!response(23, &[16, 0]).unwrap());
+        assert!(!response(23, &[]).unwrap());
+
+        let typ = typing("thread-1", true).unwrap();
+        let env = TypingEnvelope::decode(typ.as_slice()).unwrap();
+        let payload = env.payload.unwrap();
+        assert_eq!(payload.conversation, "thread-1");
+        assert!(payload.active);
+        assert_eq!(payload.conversation_ref.as_ref().unwrap().id, "thread-1");
+        assert!(typing("", true).is_err());
+
+        let get = get_conversation("thread-1").unwrap();
+        let get_req = GetConversationRequest::decode(get.as_slice()).unwrap();
+        assert_eq!(get_req.conversation, "thread-1");
+        assert_eq!(get_req.conversation_ref.as_ref().unwrap().id, "thread-1");
+        assert!(get_conversation_response("acct", &[]).unwrap().is_none());
+
+        let open = open_conversation(&["+15555550100".into()]).unwrap();
+        let open_req = CreateConversationRequest::decode(open.as_slice()).unwrap();
+        assert_eq!(open_req.destinations.len(), 1);
+        assert_eq!(open_req.destinations[0].kind, 1);
+        assert_eq!(open_req.destinations[0].address, "+15555550100");
+        assert!(open_conversation(&[]).is_err());
+        assert!(open_conversation(&["\n".into()]).is_err());
+        assert!(
+            open_conversation_response("acct", &[24, 2])
+                .unwrap()
+                .is_none()
+        );
     }
 }

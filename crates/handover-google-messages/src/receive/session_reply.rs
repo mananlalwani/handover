@@ -99,10 +99,10 @@ impl ReceiveRecord {
         if response.inactive {
             return Err(ReceiveError::SessionPreempted);
         }
-        // Observed actions 10 and 36 can complete without a body. This
+        // Observed actions 10, 12, and 36 can complete without a body. This
         // attests no read effect or original content. Callers refresh inventory
         // for reads and report no original for an empty lookup.
-        let empty_completion = matches!(action, 10 | 36) && response.encrypted.is_empty();
+        let empty_completion = matches!(action, 10 | 12 | 36) && response.encrypted.is_empty();
         if !response.plaintext.is_empty()
             || !response.auxiliary.is_empty()
             || (!empty_completion && response.encrypted.len() < 48)

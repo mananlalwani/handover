@@ -66,24 +66,27 @@ Handover uploads files sequentially and constructs one send request after every
 upload succeeds. Ten attachments is Handover's limit, not an observed provider
 maximum.
 
-## Conversation creation
+## Conversation creation, deletion, typing, and single-conversation refresh
 
-The normalized `OpenConversation` command and helper IPC exist, but the native
-helper rejects the operation. The available public-client captures and observer
-output do not establish the request fields, completion semantics, or how the
-result maps to the conversation inventory. Native creation remains unavailable.
+From the same unauthenticated public `mw_conversation` module
+(`messagesweb.mw.en_US.UzOSF1rnKaM.O`):
 
-Before implementation, a first-party observation must establish:
-
-- Inputs for one-to-one and group creation, including participant address format.
-- The correlated completion, errors, and behavior when a thread already exists.
-- The resulting conversation identity and inventory reconciliation.
-- Phone capability gating and SMS/RCS selection.
-
-Record reviewed field numbers, types, lengths, and correlation facts. Do not
-retain authenticated payloads, credentials, message text, or contact details.
-Acceptance must remain distinct from a later authoritative conversation update;
-an uncertain submitted request must not be replayed.
+- **Action 9 (`CreateConversation`):** request `_.sIa` sends repeated
+  `Destination` (`field 2`, with `field 1: kind = 1` for phone addresses and
+  `field 2: address`) and `field 4: rcs_group`; response `_.xIa` returns the
+  created/existing conversation in `field 2` and result code `field 3` (`1` =
+  success).
+- **Action 12 (`Typing`):** request `_.cLa` wraps `UIa` in `field 2` with
+  `field 1: conversation_id`, `field 3: active`, and `field 4.1: conversation_id`.
+  Completes with an empty body.
+- **Action 23 (`DeleteMessage`):** request `_.yGa` sends `field 2: message_id`;
+  response `_.BGa` returns `field 2: bool success`. Gated on Action 31 send
+  capabilities (`yY`).
+- **Action 43 (`GetConversation`):** request `EHa` sends `field 1:
+  conversation_id` and `field 2.1: conversation_id`; response `FHa` returns the
+  single conversation in `field 1`. Used after Action 10 (`mark_read`) to
+  refresh the target conversation's unread count without re-fetching full
+  inventory.
 
 ## Incoming typing
 

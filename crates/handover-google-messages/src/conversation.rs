@@ -8,14 +8,13 @@ use prost::Message;
 use std::collections::BTreeSet;
 use zeroize::{Zeroize, Zeroizing};
 
+pub(crate) type ProjectedConversation = (Conversation, Zeroizing<Vec<String>>);
+
 #[cfg(test)]
 pub(crate) fn decode(account: &str, bytes: &[u8]) -> Result<Conversation, ProbeError> {
     project(account, bytes).map(|(conversation, _)| conversation)
 }
-pub(crate) fn project(
-    account: &str,
-    bytes: &[u8],
-) -> Result<(Conversation, Zeroizing<Vec<String>>), ProbeError> {
+pub(crate) fn project(account: &str, bytes: &[u8]) -> Result<ProjectedConversation, ProbeError> {
     let mut wire = WireConversation::decode(bytes)
         .map_err(|_| ProbeError::SessionProtocol(SessionError::ConversationEncoding))?;
     // A phone may repeat a local SIM identity without its self flag. Link

@@ -62,7 +62,7 @@ Environment variables for `handoverd` (set via `systemctl --user edit handoverd.
 ## Known limitations
 
 - Handover is pre-1.0; public interfaces may change.
-- **Google Messages:** requires Google Messages on your phone (not direct carrier RCS); cannot create new conversations, delete messages, or send typing indicators. Incoming typing works only in direct RCS chats with one configured RCS SIM.
+- **Google Messages:** requires Google Messages on your phone (not direct carrier RCS). Incoming typing indicators work only in direct RCS chats with one configured RCS SIM.
 - **Discovery & VPN:** automatic discovery requires multicast; enter an IP or Tailscale name otherwise. VPN-loss alerts watch `100.64.0.0/10` VPN interfaces and cannot verify Tailscale login state.
 - **MPRIS:** seeking is unavailable, and playback position reflects the latest phone report.
 - **Android:** background clipboard reads are restricted by Android; private app data and protected system files cannot be browsed; lock-screen notification actions and auth-required actions are blocked.

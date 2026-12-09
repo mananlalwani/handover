@@ -1343,6 +1343,7 @@ async fn live_session_shares_receive_with_history_and_requires_push_publication_
         let missing_response = Vec::new();
         let mark_read_reply = Vec::new(); // Observed correlated bodyless completion.
         let mut read_inventory = rcs_inventory.clone();
+        read_inventory[0] = 0x0a; // Action 43 (GetConversation) returns the conversation at field 1.
         if !unpair_ack_failure {
             read_inventory[1] -= 2;
             read_inventory.truncate(read_inventory.len() - 2); // Phone now reports the zero default.
@@ -1624,12 +1625,12 @@ async fn live_session_shares_receive_with_history_and_requires_push_publication_
                             expect_ack(&listener, "mark-read").await;
                             let (mut refresh, _) = listener.accept().await.unwrap();
                             let wrapper = rpc_request(&request(&mut refresh).await.1);
-                            assert_eq!(wrapper.action, 1);
+                            assert_eq!(wrapper.action, 43);
                             response(&mut refresh, "application/json+protobuf", b"[]").await;
                             rpc_push(
                                 &mut receive,
                                 &wrapper.request_id,
-                                1,
+                                43,
                                 read_inventory,
                                 "read-inventory",
                                 true,
@@ -1867,8 +1868,8 @@ async fn live_session_shares_receive_with_history_and_requires_push_publication_
                         .unwrap();
                     let refreshed = outgoing.recv().await.unwrap();
                     assert!(
-                        matches!(refreshed.event, LiveEvent::Conversations(..)),
-                        "mark-read must refresh attested inventory"
+                        matches!(refreshed.event, LiveEvent::ConversationUpdates(..)),
+                        "mark-read must refresh attested conversation state"
                     );
                     refreshed.accepted.send(()).unwrap();
                     let read = outgoing.recv().await.unwrap();
