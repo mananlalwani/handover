@@ -1,10 +1,8 @@
 # Native pairing and phone commands
 
-Commands under `handoverctl native` manage the native Android connection.
-Peer selection accepts a peer ID or, when unique, a device name. Pairing
-codes are compared by the operator before approval.
+Commands under `handoverctl native` manage paired Android phones. Peer selectors accept a peer ID or a unique device name.
 
-```
+```sh
 handoverctl native peers
 handoverctl native pending
 handoverctl native pair ID CODE
@@ -17,77 +15,22 @@ handoverctl native tethering DEVICE
 handoverctl native call DEVICE ACTION [ADDRESS] [--confirm]
 ```
 
-## peers
+## Pairing
 
-Lists trusted native peers: id, name, and certificate fingerprint.
-No arguments.
+- **`peers`**: lists trusted peers (ID, name, certificate fingerprint).
+- **`pending`**: lists pending pairing requests with their 8-digit verification codes.
+- **`pair ID CODE`**: approves a pending request after you verify the 8-digit code matches the phone. The phone must also confirm to complete pairing.
+- **`unpair ID`**: revokes trust on Linux (also remove the computer on the phone to prevent reconnect attempts).
 
-## pending
+## Phone actions
 
-Lists pending pairing requests: id, name, and eight-digit code. Compare
-the code shown here with the code on the phone before approving. No
-arguments.
+All phone actions queue a request; watch `handoverctl monitor` for Android's result.
 
-## pair
+- **`ping`**: sends a visible liveness ping.
+- **`ring`**: rings and vibrates the phone.
+- **`lock`**: locks the phone (requires device-admin permission on Android).
+- **`keep-awake [--release]`**: requests or releases the phone's wake lock.
+- **`tethering`**: opens tethering settings on the phone.
+- **`call DEVICE ACTION [ADDRESS] [--confirm]`**: sends a call action (`answer`, `decline`, `hangup`, `place`). `place` dials a real number and requires `--confirm` (exits `1` without it).
 
-```
-handoverctl native pair <pending-id> <eight-digit-code>
-```
-
-Approves a pending pairing request. Records the approval on Linux. The
-phone still confirms the pairing, so approval alone does not mean the
-devices are paired. Both ID and CODE are required.
-
-## unpair
-
-```
-handoverctl native unpair <peer-id>
-```
-
-Revokes a trusted native peer. Remove the connection from the phone as
-well when the peer should not reconnect.
-
-## ping
-
-Sends a user-visible liveness ping to the phone. The request is queued.
-Use `handoverctl monitor` to observe the Android result.
-
-## ring
-
-Rings and vibrates the phone. The request is queued. Use `monitor` to
-observe the Android result.
-
-## lock
-
-Locks the phone. Needs device-admin access on the phone. The request is
-queued. Use `monitor` to observe the Android result.
-
-## keep-awake
-
-Asks the phone to hold its wake lock. With `--release`, releases the
-wake lock instead. The request is queued. Use `monitor` to observe the
-Android result.
-
-## tethering
-
-Asks the phone to open its tethering settings screen. The request is
-queued. Use `monitor` to observe the Android result.
-
-## call
-
-```
-handoverctl native call DEVICE ACTION [ADDRESS] [--confirm]
-```
-
-Sends a call control action to the phone. The command is accepted, not
-confirmed. The `place` action dials a real number and requires
-`--confirm`. Without `--confirm`, `place` exits 1 and dials nothing.
-
-## calls
-
-```
-handoverctl calls DEVICE
-```
-
-Not under `native`. Prints current normalized call state for one device
-from the daemon snapshot. See the [CLI reference](handoverctl.md#calls).
+To inspect current call state, use `handoverctl calls DEVICE` (see [CLI reference](handoverctl.md#devices-notifications-calls)).

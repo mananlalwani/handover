@@ -1,18 +1,22 @@
 # Arch packages
 
-These PKGBUILDs install Handover under `/usr` and register a systemd user
-service. Build either package from its directory with `makepkg -si`.
+These PKGBUILDs install Handover under `/usr` and register the `handoverd` systemd user service. Build either package from its directory with `makepkg -si`.
 
 ## Switch from a user installation
 
-If you previously ran `make install-user`, remove its binaries and service
-before installing the Arch package:
+If you previously ran `make install-user`, remove it first:
+
+```sh
+make uninstall-user
+```
+
+Or remove the user binaries and service manually:
 
 ```sh
 systemctl --user disable --now handoverd.service
-rm -f ~/.local/bin/handoverd ~/.local/bin/handoverctl
-rm -f ~/.local/bin/handover-google-messages-helper ~/.local/bin/handover-google-messages-auth-probe
-rm -f ~/.local/bin/handover-google-messages-setup
+rm -f ~/.local/bin/handoverd ~/.local/bin/handoverctl \
+      ~/.local/bin/handover-control ~/.local/bin/handover-messages \
+      ~/.local/bin/handover-gui ~/.local/bin/handover-google-messages-setup
 rm -f ~/.local/share/systemd/user/handoverd.service
 systemctl --user daemon-reload
 ```
@@ -28,13 +32,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now handoverd.service
 ```
 
-`handover-git` builds the current Git checkout from GitHub. `handover` builds
-the `v0.4.5` source tarball. They provide and conflict with the same package,
-so choose one and remove the other package first.
+- [`handover`](handover) builds the `v0.5.0` release tarball.
+- [`handover-git`](handover-git) builds the latest commit from GitHub.
 
-Follow the [pairing instructions](../../README.md#android-and-pairing)
-to connect the phone. The Quickshell example is `/usr/share/handover/quickshell/example.qml`.
+They provide and conflict with the same package; remove one before installing the other. Both include built-in Google Messages support and the optional browser setup tool.
 
-The package files live in [`handover`](handover) and
-[`handover-git`](handover-git). Both packages include the native MIT Google
-Messages helper and optional browser setup component.
+Follow the [pairing instructions](../../README.md#android-and-pairing) to connect your phone.

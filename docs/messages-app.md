@@ -1,131 +1,54 @@
 # Native Messages app
 
-Launch `handover-messages` or Handover Messages from the application launcher.
-Source builds can use `cargo run -p handover-messages`. Install matching binaries;
-GTK 4.10 and libadwaita 1.4 or newer are required.
+Launch **Handover Messages**, `handover-messages`, or `handover-control --messages` (from source: `cargo run -p handover-control -- --messages`). Requires GTK 4.10+ and libadwaita 1.4+.
 
-## Start and use
+## Using Messages
 
-Choose an account and conversation. Offline accounts retain saved history and
-drafts; sending requires reported connectivity and capabilities. New-conversation
-creation is unavailable.
+Pick an account and conversation. Offline accounts keep saved history and drafts; sending requires an online account. Creating brand-new conversations is not currently supported.
 
-Accounts filters conversations; Details shows participants and account information.
-Right-click a message or open its actions to copy, reply, or change supported
-reactions. Hover for timestamps. Click a quote to open the original message's
-saved context, requesting it if needed.
-
-Scroll upward for older messages; your reading position stays in place. Failed
-loads offer Retry. Latest messages returns to the newest messages. Saved
-continuations let restored positions and search results load older history.
-An indicator counts new messages while reading older history; select it to jump
-to the newest. First unread and an unread divider require a saved read position.
-
-Add attachments with the button, drag and drop, or paste. Each message supports
-up to ten files of 50 MiB each, without a quoted reply. Removing files preserves
-the caption. All uploads finish before one message is submitted; a failed upload
-sends no partial group.
-
-Drafts, attachment selections, and reading position persist through the daemon.
-A revision conflict requires reloading the saved draft. Closing with unsaved
-edits offers to keep the window open or discard them. See [message storage](message-storage.md)
-for limits and disabling persistence.
-
-Pending or uncertain sends never retry automatically. Check the conversation
-before sending again. Retry a confirmed failure or choose Keep editing to recover
-the draft. Edit and resend restores failed text for review without sending it.
-
-Unread, typing, reactions, and delivery labels follow service reports. Acceptance
-is not delivery; Sent, Delivered, and Read need later evidence. Missing unread
-state may mean unknown. When supported, focusing the newest messages requests
-mark-read; reading older history does not. The unread dot changes only on a
-service report.
+- Right-click a message (or open its menu) to copy, reply, or toggle supported reactions. Hover for timestamps; click a quoted message to jump to its context.
+- Scroll up to load older messages; **Latest messages** jumps back to the newest.
+- Attach up to 10 files (50 MiB each, without a quoted reply) via the attach button, drag and drop, or paste. All uploads finish before sending so a failed upload never sends a partial batch.
+- Drafts, attachment selections, and reading position persist through the daemon (see [message storage](message-storage.md) for limits and disabling persistence).
+- Uncertain sends never retry automatically—check the conversation before resending. Confirmed failures offer **Retry** or **Edit and resend**.
+- Unread, typing, reaction, and delivery labels (`Sent`, `Delivered`, `Read`) reflect service reports rather than local guesses.
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+K | Search contacts, conversations, and saved messages |
-| Enter / Down in global search | Open / focus the first result |
-| Ctrl+Shift+M | Select messages |
-| Ctrl+A in selection mode | Select up to 100 loaded messages |
-| Escape in selection mode | Finish selection |
-| Ctrl+F | Find within the current conversation |
-| Enter / Shift+Enter in Find | Next / previous match |
-| Enter or Ctrl+Enter | Send the current draft |
-| Shift+Enter in the composer | Insert a new line |
-| Alt+Up or Alt+Down | Move between conversations |
-| Alt+Left | Return from message context |
+| `Ctrl+K` | Search contacts, conversations, and saved messages |
+| `Ctrl+F` | Find in current conversation (`Enter` / `Shift+Enter` for next/previous) |
+| `Ctrl+Shift+M` | Enter message selection mode (`Ctrl+A` selects up to 100 loaded messages; `Escape` exits) |
+| `Enter` / `Ctrl+Enter` | Send current draft (`Shift+Enter` for newline) |
+| `Alt+Up` / `Alt+Down` | Switch conversations |
+| `Alt+Left` | Return from message context |
 
-## Organizing conversations
+## Organizing and exporting
 
-Details > Only on this computer controls pinning, archiving, desktop-alert muting,
-and local unread reminders. These persist in the daemon workspace, or only for
-the daemon session when persistence is disabled. They do not change phone state.
+**Details → Only on this computer** controls pinning, archiving, desktop-alert muting, and local unread reminders. These stay local to this computer and do not modify your phone.
 
-Pins sort first. Filters offer Chats, Unread, Archived, and All conversations;
-search includes archived chats. A local unread reminder clears when you leave
-and reopen the conversation. Muting affects only Handover desktop message alerts.
+In message selection mode, you can copy up to 100 loaded messages in order or export up to 64 local attachments to a folder.
 
-Select messages from the main menu or a message's actions. Copy up to 100 loaded
-messages in conversation order, including senders, text, and attachment names.
-Changing conversations ends selection. Save files exports up to 64 local
-attachments to a chosen folder and reports saved, skipped, and failed files.
-Missing files are skipped.
+## Search, links, and media
 
-## Search, links, and saving files
+- `Ctrl+K` and `Ctrl+F` search saved history only (not unfetched messages).
+- Click HTTP(S) links to open in your browser, or use **Copy link**.
+- Click a local image to open the image viewer (`Ctrl+scroll`/pinch to zoom, drag to pan, arrows to step, `F`/`Ctrl+0` to fit, `Ctrl+S` to save, `Ctrl+O` to open externally, `Escape` to close).
+- Extra image formats depend on system pixbuf loaders (`libheif` on Arch or `heif-gdk-pixbuf` on Ubuntu for HEIC/AVIF; `webp-pixbuf-loader` for WebP; `libjxl-gdk-pixbuf` for JPEG XL). Restart after installing loaders.
+- Inline audio/video playback requires installed GTK media codecs. **Photos and files** browses the local archive only and does not fetch missing media.
 
-Ctrl+F searches the conversation's saved history. Ctrl+K searches contacts,
-conversations, participant addresses, and saved text. Results open saved context;
-Alt+Left returns to your previous position. Contact results copy an address or
-open an existing conversation. Search cannot find unfetched messages.
+## Account setup and reconnect
 
-Click HTTP/HTTPS links to open the browser, or use Copy link. Save attachment as,
-image-viewer Save as, and Photos and files save local copies. They never download
-missing media.
+Use **Connect Google Messages** from the account menu (installed with `GOOGLE_MESSAGES_SETUP=1`) and follow the [browser setup guide](user-guide.md#browser-setup).
 
-## Images, audio, video, and contact pictures
-
-Click a local image to open the viewer. Ctrl+scroll or pinch zooms; drag pans;
-arrows move between images. F or Ctrl+0 fits, Ctrl+S saves, Ctrl+O opens externally,
-and Escape closes. Unsupported local images can still be saved or opened externally.
-Animations show still previews; the raster viewer does not support SVG.
-
-Image formats depend on system loaders. HEIC/HEIF and AVIF need `libheif` on Arch,
-or `heif-gdk-pixbuf`, `libheif-plugin-libde265`, and `libheif-plugin-aomdec` on
-Ubuntu. WebP uses `webp-pixbuf-loader`; JPEG XL uses `libjxl-gdk-pixbuf` where
-available. Restart after installing loaders.
-
-Photos and files browses the local archive, not a complete provider media library.
-Audio/video needs installed codecs and an explicit Play. Contact pictures come
-from synced contacts, not fetched phone profile photos.
-
-## Account setup
-
-Use the account menu's optional setup dialog, installed with
-`make install-user GOOGLE_MESSAGES_SETUP=1`. Follow the [browser setup guide](user-guide.md#browser-setup).
-Existing accounts need no new setup for this app. Saved credentials alone do
-not confirm connectivity.
-
-After using Google Messages in a browser, close its tab and choose Reconnect
-from the top-left menu. It syncs the selected conversation's account, the account
-filter if no conversation is selected, or all known accounts for All accounts.
-Connectivity updates from daemon reports. Reconnect neither unpairs nor retries
-outgoing messages.
+If you opened Google Messages in a web browser, close that tab and choose **Reconnect** from the top-left menu to resume syncing without unpairing or retrying outgoing messages.
 
 ## Desktop alerts
 
-`handoverd` runs the desktop notification bridge automatically when a D-Bus
-session bus is available (disable with `HANDOVER_DISABLE_DESKTOP=1`).
+`handoverd` posts desktop notifications for new incoming messages automatically when a D-Bus session bus is available (set `HANDOVER_DISABLE_DESKTOP=1` to disable). Startup and recovery snapshots stay silent.
 
-New incoming messages can notify; startup and recovery snapshots remain silent.
-Open conversation and Reply open the native app without sending; Reply focuses
-the composer after loading its draft. Direct routing requires both scoped IDs:
+Clicking **Open conversation** or **Reply** opens the conversation directly (without sending). You can also route directly from the CLI:
 
 ```sh
 handover-messages --account ACCOUNT_ID --conversation CONVERSATION_ID
-# Add --reply to focus its composer without sending.
+# Add --reply to focus the composer
 ```
-
-The window title and supported LauncherEntry badges count unread conversations,
-including local reminders and muted conversations. Disconnection clears the badge;
-reconnection rebuilds it. Repeated launches route to the running app. Reconnection
-rebuilds views from daemon snapshots without replaying sends.
