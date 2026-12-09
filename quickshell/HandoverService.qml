@@ -190,10 +190,14 @@ Singleton {
             && first.local_id === second.local_id;
     }
 
+    function upsert(list, item, same) {
+        const next = list.filter(existing => !same(existing, item));
+        next.push(item);
+        return next;
+    }
+
     function replaceConversation(conversation) {
-        const next = conversations.filter(existing => !sameConversationId(existing.id, conversation.id));
-        next.push(conversation);
-        conversations = next;
+        conversations = upsert(conversations, conversation, (a, b) => sameConversationId(a.id, b.id));
     }
 
     function removeConversation(conversationId) {
@@ -287,15 +291,8 @@ Singleton {
         sendRequest("messages.conversations", { account_id: accountId });
     }
 
-    function loadOutgoingOperations() {
-        outgoingOperations = [];
-        sendRequest("messages.outgoing", null);
-    }
-
     function replaceOutgoingOperation(operation) {
-        const next = outgoingOperations.filter(existing => existing.id !== operation.id);
-        next.push(operation);
-        outgoingOperations = next;
+        outgoingOperations = upsert(outgoingOperations, operation, (a, b) => a.id === b.id);
     }
 
     function stopHistoryLoad(conversationId) {
@@ -586,14 +583,6 @@ Singleton {
         return sendShare("share.cancel", device, { transfer_id: transferId });
     }
 
-    function setScreensaver(action) {
-        if (action !== "inhibit" && action !== "release" && action !== "follow") {
-            lastError = "screensaver action must be inhibit, release, or follow";
-            return false;
-        }
-        return sendRequest("screensaver." + action, {});
-    }
-
     function setPhoneAwake(device, inhibit) {
         if (!device || !device.id) {
             lastError = "phone is unavailable";
@@ -626,14 +615,6 @@ Singleton {
         return sendRequest("clipboard.mirror", { enable: enable });
     }
 
-    function clipboardMirrorStatus() {
-        return sendRequest("clipboard.mirror_status", {});
-    }
-
-    function listPendingPeers() {
-        return sendRequest("native.pending", {});
-    }
-
     function approvePair(id, code) {
         if (!id || !code) {
             lastError = "pairing needs an id and the comparison code";
@@ -664,19 +645,6 @@ Singleton {
 
     function clearClipboardHistory(includePinned) {
         return sendRequest("clipboard.history_clear", { include_pinned: !!includePinned });
-    }
-
-    function sendPhoneNotification(device, title, body) {
-        if (!device || !device.id) {
-            lastError = "native phone is unavailable";
-            return false;
-        }
-        return sendRequest("notification.send", {
-            device_id: device.id,
-            app: "Handover",
-            title: title,
-            body: body
-        });
     }
 
     function nativeAction(device, action) {
@@ -872,9 +840,7 @@ Singleton {
     }
 
     function replaceDevice(device) {
-        const next = devices.filter(existing => existing.id !== device.id);
-        next.push(device);
-        devices = next;
+        devices = upsert(devices, device, (a, b) => a.id === b.id);
     }
 
     function removeDevice(deviceId) {
@@ -886,9 +852,7 @@ Singleton {
     }
 
     function replaceNotification(notification) {
-        const next = notifications.filter(existing => !sameNotificationId(existing.id, notification.id));
-        next.push(notification);
-        notifications = next;
+        notifications = upsert(notifications, notification, (a, b) => sameNotificationId(a.id, b.id));
     }
 
     function removeNotification(notificationId) {
@@ -900,9 +864,7 @@ Singleton {
     }
 
     function replaceMediaSession(session) {
-        const next = mediaSessions.filter(existing => !sameMediaId(existing.id, session.id));
-        next.push(session);
-        mediaSessions = next;
+        mediaSessions = upsert(mediaSessions, session, (a, b) => sameMediaId(a.id, b.id));
     }
 
     function removeMediaSession(mediaId) {
