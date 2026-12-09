@@ -83,6 +83,18 @@ class NativeTransportTest {
         assertEquals(8, NativeTransport.pairingCode(fpOf("11"), nonce, fpOf("22"), nonce).length)
     }
 
+    @Test fun pairingHexRejectsUppercaseAndSignedVariants() {
+        val lowerNonce = "00112233445566778899aabbccddeeff"
+        assertEquals(true, NativeTransport.isPairingNonce(lowerNonce))
+        assertEquals(false, NativeTransport.isPairingNonce(lowerNonce.uppercase()))
+        assertEquals(false, NativeTransport.isPairingNonce("00112233445566778899aabbccddeefF"))
+        assertEquals(false, NativeTransport.isPairingNonce("+0112233445566778899aabbccddeeff"))
+        assertEquals(false, NativeTransport.isPairingNonce("-1112233445566778899aabbccddeeff"))
+        val lowerCommit = "a8faed6abbf35c12a4b26e40f6feb19d736d90045c83b9f9a31f638d323e6811"
+        assertEquals(true, NativeTransport.isSha256Hex(lowerCommit))
+        assertEquals(false, NativeTransport.isSha256Hex(lowerCommit.uppercase()))
+    }
+
     @Test fun receivedUrlsOnlyAllowHttpAndHttps() {
         assertEquals(true, TransferHistory.isOpenableUrlValue("https"))
         assertEquals(true, TransferHistory.isOpenableUrlValue("HTTP"))

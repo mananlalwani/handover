@@ -1141,6 +1141,8 @@ where
                     while jobs.join_next().await.is_some() {}
                     return Ok(());
                 }
+                let terminated = line.last() == Some(&b'\n');
+                if terminated { line.pop(); }
                 if line.len() <= MAX_HELPER_LINE_BYTES && let Ok(control) = serde_json::from_slice::<Control>(&line) {
                     // Route by metadata without allocating a second copy of
                     // login credentials, text, or media paths.
@@ -1185,8 +1187,6 @@ where
                         }
                     }
                 }
-                let terminated = line.last() == Some(&b'\n');
-                if terminated { line.pop(); }
                 if line.len() <= MAX_HELPER_LINE_BYTES
                     && let Ok(control) = serde_json::from_slice::<Control>(&line) {
                         if control.kind == "logout"

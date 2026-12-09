@@ -1681,6 +1681,7 @@ name = "handover-gmessages"
 version = "0.4.5"
 dependencies = [
  "handover-core",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

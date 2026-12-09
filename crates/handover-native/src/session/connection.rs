@@ -19,7 +19,7 @@ use tracing::warn;
 use super::ConnectionStream;
 use crate::identity::{fingerprint, validate_peer_certificate};
 use crate::limits::*;
-use crate::pairing::{comparison_code, parse_nonce};
+use crate::pairing::{comparison_code, is_lowercase_hex, parse_nonce};
 use crate::protocol::*;
 use crate::{
     Candidate, NativeBackend, NativeError, Peer, Session, clipboard_temp_path,
@@ -152,7 +152,7 @@ impl NativeBackend {
                     inner.connecting.remove(&id);
                     return Err(NativeError::InvalidFrame);
                 };
-                if !hex::decode(&commit).is_ok_and(|bytes| bytes.len() == 32) {
+                if !is_lowercase_hex(&commit, 64) {
                     inner.connecting.remove(&id);
                     return Err(NativeError::InvalidFrame);
                 }
@@ -230,8 +230,9 @@ impl NativeBackend {
                             // displaying a code the peer did not commit to.
                             return Err(NativeError::InvalidFrame);
                         }
+                        let canonical_peer_nonce = hex::encode(bytes);
                         candidate.code =
-                            comparison_code(&self.id, &nonce_hex, &peer_fp, &peer_nonce);
+                            comparison_code(&self.id, &nonce_hex, &peer_fp, &canonical_peer_nonce);
                         opened = true;
                         drop(inner);
                         (event)(StateEvent::PairingChanged);

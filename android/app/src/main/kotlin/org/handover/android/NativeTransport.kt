@@ -1218,14 +1218,16 @@ class NativeTransport(internal val context: Context) {
         private data class Quad(val first: String, val second: String, val third: String, val fourth: String)
 
         internal fun String.hexBytes(): ByteArray {
-            check(length % 2 == 0)
+            require(length % 2 == 0 && all { it in '0'..'9' || it in 'a'..'f' }) {
+                "Expected canonical lowercase hex"
+            }
             return ByteArray(length / 2) { i -> substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }
 
         internal fun isSha256Hex(value: String) =
-            value.length == 64 && runCatching { value.hexBytes() }.isSuccess
+            value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 
         internal fun isPairingNonce(value: String) =
-            value.length == 32 && runCatching { value.hexBytes() }.isSuccess
+            value.length == 32 && value.all { it in '0'..'9' || it in 'a'..'f' }
     }
 }

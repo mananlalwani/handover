@@ -173,6 +173,10 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
         }
         "pair_open" -> {
             if (serverFingerprint != null) return
+            if (pendingCode != null) {
+                runCatching { socket?.close() }
+                return
+            }
             val commit = serverCommit
             val peer = serverId
             val nonce = ownNonce
@@ -180,7 +184,7 @@ internal fun NativeTransport.handleInbound(message: JSONObject, input: BufferedI
             if (commit == null || peer == null || nonce == null
                 || !isPairingNonce(serverNonce) || pairingCommitment(serverNonce) != commit
             ) {
-                socket?.close()
+                runCatching { socket?.close() }
                 return
             }
             val code = pairingCode(identity.deviceId, nonce, peer, serverNonce)
