@@ -550,6 +550,14 @@ impl Window {
             self.status.set_label(&self.model.borrow().notice);
             return;
         };
+        if let Some(existing) = app
+            .windows()
+            .into_iter()
+            .find(|w| w.has_css_class("handover-messages"))
+        {
+            existing.present();
+            return;
+        }
         let messages = crate::messages::ui::Window::new(&app);
         let weak = Rc::downgrade(self);
         messages.window.connect_destroy(move |_| {

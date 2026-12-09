@@ -75,10 +75,22 @@ pub(crate) fn run(args: &[String]) -> gtk::glib::ExitCode {
             (None, None) => None,
             _ => return gtk::glib::ExitCode::from(2),
         };
-        let window = controller
-            .borrow_mut()
-            .get_or_insert_with(|| ui::Window::new(app))
-            .clone();
+        let window = {
+            let mut slot = controller.borrow_mut();
+            if let Some(existing) = slot.as_ref() {
+                existing.clone()
+            } else {
+                let created = ui::Window::new(app);
+                let controller_weak = std::rc::Rc::downgrade(&controller);
+                created.window.connect_destroy(move |_| {
+                    if let Some(controller) = controller_weak.upgrade() {
+                        controller.borrow_mut().take();
+                    }
+                });
+                *slot = Some(created.clone());
+                created
+            }
+        };
         if let Some(target) = target {
             window.open(target.clone(), None);
             if reply {

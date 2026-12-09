@@ -71,10 +71,22 @@ fn main() -> gtk::glib::ExitCode {
     let controller = std::rc::Rc::new(std::cell::RefCell::new(None::<std::rc::Rc<ui::Window>>));
     let pending_send = std::rc::Rc::new(std::cell::RefCell::new(send_target));
     application.connect_activate(move |app| {
-        let window = controller
-            .borrow_mut()
-            .get_or_insert_with(|| ui::Window::new(app))
-            .clone();
+        let window = {
+            let mut slot = controller.borrow_mut();
+            if let Some(existing) = slot.as_ref() {
+                existing.clone()
+            } else {
+                let created = ui::Window::new(app);
+                let controller_weak = std::rc::Rc::downgrade(&controller);
+                created.window.connect_destroy(move |_| {
+                    if let Some(controller) = controller_weak.upgrade() {
+                        controller.borrow_mut().take();
+                    }
+                });
+                *slot = Some(created.clone());
+                created
+            }
+        };
         if let Some(resource) = pending_send.borrow_mut().take() {
             window.open_send(resource);
         }
