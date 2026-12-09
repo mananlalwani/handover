@@ -106,3 +106,17 @@ logs and committed records.
 
 See the [helper contract](../docs/gmessages-helper.md#incoming-typing) for receiver
 validation and unsupported events.
+
+## Structured conversation identifiers
+
+A public `mw_conversation` module capture on December 9, 2026 from build
+`messagesweb.mw.en_US.UzOSF1rnKaM.O` (accessed unauthenticated; no account,
+cookies, or messages accessed) shows Google Messages reading conversation IDs
+from a nested submessage (`field 1: string`) when the legacy flat string field
+is empty:
+
+- Conversations (`_.lu`): flat `field 1` falls back to `field 31.1`.
+- Messages (`_.Gu`): flat `field 7` falls back to `field 23.1`.
+
+Handover accepts both the legacy flat fields and the nested `31.1` / `23.1`
+fields when projecting conversations, history pages, and live message updates.

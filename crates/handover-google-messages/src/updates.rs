@@ -101,10 +101,11 @@ pub(crate) fn decode_with_actors(
                     return Err(invalid());
                 }
                 let thread = Thread::decode(bytes.as_slice()).map_err(|_| invalid())?;
+                let thread_id = thread.conversation_id();
                 let conversation = known
                     .iter()
                     .find(|item| {
-                        item.id.account_id.as_str() == account && item.id.local_id == thread.id
+                        item.id.account_id.as_str() == account && item.id.local_id == thread_id
                     })
                     .ok_or(ProbeError::SessionProtocol(
                         SessionError::UnknownUpdateConversation,
@@ -254,6 +255,20 @@ struct Thread {
     status: Option<Status>,
     #[prost(string, tag = "12")]
     temporary: String,
+    #[prost(message, optional, tag = "23")]
+    id_ref: Option<crate::conversation::WireConversationIdRef>,
+}
+impl Thread {
+    fn conversation_id(&self) -> &str {
+        if !self.id.is_empty() {
+            &self.id
+        } else {
+            self.id_ref
+                .as_ref()
+                .map(|reference| reference.id.as_str())
+                .unwrap_or("")
+        }
+    }
 }
 #[derive(Message)]
 struct Status {
