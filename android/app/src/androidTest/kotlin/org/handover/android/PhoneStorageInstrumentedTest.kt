@@ -87,10 +87,12 @@ class PhoneStorageInstrumentedTest {
     @Test(timeout = 60000) fun deniedPermissionRejectsListingsAndDownloads() {
         org.junit.Assume.assumeFalse(hasAllPhoneFilesAccess())
         withTransport { transport, frame, _ ->
-            transport.handleDirectoryRequest("00000000000000000000000000000001", ".")
+            transport.fileTransfers.handle(JSONObject().put("type", "filesystem_list").put("protocol", 1)
+                .put("request_id", "00000000000000000000000000000001").put("path", ".").put("paged", true))
             assertEquals("permission_required", frame().getString("reason"))
-            transport.handleFileRequest(JSONObject().put("transfer_id", "00000000000000000000000000000002")
-                .put("path", "Internal storage/Download/no-access.txt"))
+            transport.fileTransfers.handle(JSONObject().put("type", "file_open_v2").put("protocol", 1)
+                .put("transfer_id", "00000000000000000000000000000002")
+                .put("path", "Internal storage/Download/no-access.txt").put("kind", "file"))
             assertEquals("permission_required", frame().getString("reason"))
         }
     }
@@ -100,8 +102,9 @@ class PhoneStorageInstrumentedTest {
         val folderName = "handover-fixture-${UUID.randomUUID()}"
         val fixture = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), folderName)
         try {
-            withTransport { transport, frame, input ->
-                transport.handleDirectoryRequest("00000000000000000000000000000001", ".")
+            withTransport { transport, frame, _ ->
+                transport.fileTransfers.handle(JSONObject().put("type", "filesystem_list").put("protocol", 1)
+                    .put("request_id", "00000000000000000000000000000001").put("path", ".").put("paged", true))
                 val listing = frame()
                 assertEquals("filesystem_entries", listing.getString("type"))
                 assertTrue((0 until listing.getJSONArray("entries").length()).any {
@@ -112,20 +115,29 @@ class PhoneStorageInstrumentedTest {
                 File(fixture, "original.cc").writeBytes(bytes)
                 val id = "00000000000000000000000000000003"
                 val path = "Internal storage/Download/$folderName/original.cc"
-                transport.handleFileRequest(JSONObject().put("transfer_id", id).put("path", path))
-                val header = frame()
-                assertEquals("share_file", header.getString("type"))
-                assertEquals(id, header.getString("transfer_id"))
-                assertEquals("original.cc", header.getString("name"))
-                assertEquals(bytes.size.toLong(), header.getLong("size"))
-                val downloaded = ByteArray(bytes.size)
-                input.readFully(downloaded)
+                transport.fileTransfers.handle(JSONObject().put("type", "file_open_v2").put("protocol", 1)
+                    .put("transfer_id", id).put("path", path).put("kind", "file"))
+                var info = frame()
+                while (info.getString("type") == "file_preparing_v2") info = frame()
+                assertEquals("file_info_v2", info.getString("type"))
+                assertEquals(id, info.getString("transfer_id"))
+                assertEquals("original.cc", info.getString("name"))
+                assertEquals(bytes.size.toLong(), info.getLong("size"))
+                transport.fileTransfers.handle(JSONObject().put("type", "file_read_v2").put("protocol", 1)
+                    .put("transfer_id", id).put("offset", 0L).put("length", bytes.size))
+                val chunk = frame()
+                assertEquals("file_chunk_v2", chunk.getString("type"))
+                val downloaded = android.util.Base64.decode(chunk.getString("data"), android.util.Base64.DEFAULT)
                 assertArrayEquals(bytes, downloaded)
+                transport.fileTransfers.handle(JSONObject().put("type", "file_close_v2").put("protocol", 1)
+                    .put("transfer_id", id))
                 context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE).edit()
                     .putBoolean("shared_storage_all", false).commit()
-                transport.handleDirectoryRequest("00000000000000000000000000000004", ".")
+                transport.fileTransfers.handle(JSONObject().put("type", "filesystem_list").put("protocol", 1)
+                    .put("request_id", "00000000000000000000000000000004").put("path", ".").put("paged", true))
                 assertEquals("permission_required", frame().getString("reason"))
-                transport.handleFileRequest(JSONObject().put("transfer_id", "00000000000000000000000000000005").put("path", path))
+                transport.fileTransfers.handle(JSONObject().put("type", "file_open_v2").put("protocol", 1)
+                    .put("transfer_id", "00000000000000000000000000000005").put("path", path).put("kind", "file"))
                 assertEquals("permission_required", frame().getString("reason"))
             }
         } finally { fixture.deleteRecursively() }

@@ -221,13 +221,10 @@ private fun NativeTransport.handleFileAndRemoteInbound(type: String, message: JS
                     .also(::send)
                 return true
             }
-            if (message.optBoolean("paged", false)) fileTransfers.handle(message) else handleDirectoryRequest(requestId, path)
+            if (message.optBoolean("paged", false)) fileTransfers.handle(message)
         }
         "file_open_v2", "file_read_v2", "file_close_v2" -> {
             if (serverFingerprint != null) fileTransfers.handle(message)
-        }
-        "file_request" -> {
-            if (serverFingerprint != null) handleFileRequest(message)
         }
         "filesystem_entries", "filesystem_failure", "custom_command_list", "custom_command_result" -> {
             broadcast(ACTION_REMOTE_RESULT, message)

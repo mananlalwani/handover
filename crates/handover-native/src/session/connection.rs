@@ -282,9 +282,6 @@ impl SessionLoop<'_> {
         }
         self.backend.expire_volume_requests(&self.id, self.event);
         self.backend.expire_downloads_v2(&self.id, self.event);
-        for download in self.backend.expire_downloads(&self.id, Instant::now()) {
-            (self.event)(StateEvent::FileDownload(download));
-        }
         let expired = self.expire_pending_shares();
         for transfer_id in expired {
             (self.event)(StateEvent::ShareResult(ShareResult {

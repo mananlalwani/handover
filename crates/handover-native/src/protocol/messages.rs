@@ -576,16 +576,6 @@ pub(crate) enum Message {
         accepted: bool,
         failure: Option<handover_core::DeviceVolumeFailure>,
     },
-    FileRequest {
-        protocol: u32,
-        transfer_id: String,
-        path: String,
-    },
-    FileRequestFailure {
-        protocol: u32,
-        transfer_id: String,
-        reason: handover_core::FileDownloadFailure,
-    },
     FilesystemList {
         protocol: u32,
         #[serde(default)]
@@ -762,8 +752,6 @@ impl Message {
             | Self::VolumeSet { protocol, .. }
             | Self::VolumeState { protocol, .. }
             | Self::VolumeResult { protocol, .. }
-            | Self::FileRequest { protocol, .. }
-            | Self::FileRequestFailure { protocol, .. }
             | Self::FilesystemList { protocol, .. }
             | Self::FilesystemEntries { protocol, .. }
             | Self::FilesystemFailure { protocol, .. }
