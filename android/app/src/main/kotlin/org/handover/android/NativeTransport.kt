@@ -104,7 +104,6 @@ class NativeTransport(internal val context: Context) {
         return true
     }
     internal val remoteDesktop = RemoteDesktopTransport(this, context)
-    internal val laptopAudio = LaptopAudioReceiver(this)
     internal val realtimeAudio = LaptopRealtimeAudio(context,
         sendAnswer = { id, sdp -> send(JSONObject().put("type", "audio_rtc_answer")
             .put("protocol", 1).put("stream_id", id).put("sdp", sdp)) },
@@ -173,7 +172,6 @@ class NativeTransport(internal val context: Context) {
     internal fun listenDuringCall(enabled: Boolean): Boolean = realtimeAudio.listenDuringCall(enabled)
 
     internal fun stopLaptopAudio(id: String? = null) {
-        laptopAudio.stop(id)
         realtimeAudio.stop(id)
     }
     internal val identity = DeviceIdentityStore(context)

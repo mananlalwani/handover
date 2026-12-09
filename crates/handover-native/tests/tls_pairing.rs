@@ -472,6 +472,7 @@ fn local_device_name_is_preserved_by_live_updates_disconnect_and_reconnect() {
 fn audio_offers_require_readiness_and_the_paired_certificate() {
     use handover_core::AudioStreamPhase;
     let harness = harness();
+    harness.backend.use_stub_rtc_for_tests();
     let identity = test_identity();
     let mut control = connect(harness.port, &identity);
     pair_client(&harness, &identity, &mut control);
@@ -484,7 +485,7 @@ fn audio_offers_require_readiness_and_the_paired_certificate() {
     );
     send(
         &mut control,
-        serde_json::json!({"type":"audio_ready","protocol":1}),
+        serde_json::json!({"type":"audio_ready","protocol":1,"realtime":true}),
     );
     loop {
         if matches!(
@@ -504,7 +505,7 @@ fn audio_offers_require_readiness_and_the_paired_certificate() {
         serde_json::json!({"type":"pong","protocol":1}),
     );
     let offer = recv(&mut control);
-    assert_eq!(offer["type"], "audio_offer");
+    assert_eq!(offer["type"], "audio_rtc_offer");
     let old_id = offer["stream_id"].as_str().unwrap().to_owned();
     assert_eq!(
         harness.backend.audio_streams()[0].state,
@@ -515,7 +516,7 @@ fn audio_offers_require_readiness_and_the_paired_certificate() {
     let mut unauthorized = connect(harness.port, &attacker);
     send(
         &mut unauthorized,
-        serde_json::json!({"type":"audio_receive","protocol":1,"stream_id":old_id}),
+        serde_json::json!({"type":"audio_rtc_answer","protocol":1,"stream_id":old_id,"sdp":"v=0\r\n"}),
     );
     recv_err(&mut unauthorized);
     assert_eq!(
@@ -569,6 +570,7 @@ fn phone_can_start_and_pause_its_stream_without_disconnect_or_restart() {
         }
     }
     let harness = harness();
+    harness.backend.use_stub_rtc_for_tests();
     let identity = test_identity();
 
     let mut unpaired = connect(harness.port, &identity);
@@ -595,14 +597,14 @@ fn phone_can_start_and_pause_its_stream_without_disconnect_or_restart() {
 
     send(
         &mut control,
-        serde_json::json!({"type":"audio_ready","protocol":1}),
+        serde_json::json!({"type":"audio_ready","protocol":1,"realtime":true}),
     );
     send(
         &mut control,
         serde_json::json!({"type":"audio_stream_set","protocol":1,"enabled":true}),
     );
     let offer = receive_control(&mut control);
-    assert_eq!(offer["type"], "audio_offer");
+    assert_eq!(offer["type"], "audio_rtc_offer");
     let first_id = offer["stream_id"].as_str().unwrap().to_owned();
     assert_eq!(
         harness.backend.audio_streams()[0].state,
@@ -638,7 +640,7 @@ fn phone_can_start_and_pause_its_stream_without_disconnect_or_restart() {
         serde_json::json!({"type":"audio_stream_set","protocol":1,"enabled":true}),
     );
     let offer = receive_control(&mut control);
-    assert_eq!(offer["type"], "audio_offer");
+    assert_eq!(offer["type"], "audio_rtc_offer");
     assert_ne!(offer["stream_id"], first_id);
     send(
         &mut control,
@@ -670,12 +672,13 @@ fn managed_audio_reports_confirmed_state_and_cancels_recovery_after_manual_pause
         }
     }
     let harness = harness();
+    harness.backend.use_stub_rtc_for_tests();
     let identity = test_identity();
     let mut peer = connect(harness.port, &identity);
     pair_client(&harness, &identity, &mut peer);
     send(
         &mut peer,
-        serde_json::json!({"type":"audio_ready","protocol":1,"managed":true}),
+        serde_json::json!({"type":"audio_ready","protocol":1,"realtime":true,"managed":true}),
     );
     let status = receive(&mut peer, "audio_status");
     assert_eq!(status["status"]["state"], "idle");
@@ -685,7 +688,7 @@ fn managed_audio_reports_confirmed_state_and_cancels_recovery_after_manual_pause
         &mut peer,
         serde_json::json!({"type":"audio_stream_set","protocol":1,"enabled":true,"request_id":request}),
     );
-    let offer = receive(&mut peer, "audio_offer");
+    let offer = receive(&mut peer, "audio_rtc_offer");
     let stream = offer["stream_id"].as_str().unwrap();
     let result = receive(&mut peer, "audio_stream_result");
     assert_eq!(result["request_id"], request);
@@ -749,91 +752,13 @@ fn managed_audio_reports_confirmed_state_and_cancels_recovery_after_manual_pause
     loop {
         let message = recv(&mut peer);
         assert_ne!(
-            message["type"], "audio_offer",
+            message["type"], "audio_rtc_offer",
             "a manual pause must cancel the pending recovery"
         );
         if message["type"] == "pong" {
             break;
         }
     }
-}
-
-#[test]
-#[ignore = "requires parec and a live local PulseAudio or PipeWire output"]
-fn audio_stream_captures_pcm_over_a_separate_authenticated_socket() {
-    use handover_core::AudioStreamPhase;
-    let harness = harness();
-    let identity = test_identity();
-    let mut control = connect(harness.port, &identity);
-    pair_client(&harness, &identity, &mut control);
-    send(
-        &mut control,
-        serde_json::json!({"type":"audio_ready","protocol":1}),
-    );
-    loop {
-        if matches!(
-            harness.events.recv_timeout(Duration::from_secs(5)).unwrap(),
-            StateEvent::AudioStream(_)
-        ) {
-            break;
-        }
-    }
-    let (tx, rx) = mpsc::channel();
-    let event: Arc<dyn Fn(StateEvent) + Send + Sync> = Arc::new(move |ev| {
-        let _ = tx.send(ev);
-    });
-    harness
-        .backend
-        .start_audio(&identity.fingerprint, event.clone())
-        .unwrap();
-    send(
-        &mut control,
-        serde_json::json!({"type":"pong","protocol":1}),
-    );
-    let offer = recv(&mut control);
-    assert_eq!(offer["type"], "audio_offer");
-    let id = offer["stream_id"].as_str().unwrap();
-    let mut audio = connect(harness.port, &identity);
-    send(
-        &mut audio,
-        serde_json::json!({"type":"audio_receive","protocol":1,"stream_id":id}),
-    );
-    assert_eq!(recv(&mut audio)["type"], "audio_format");
-    let mut previous = 0;
-    for _ in 0..10 {
-        let mut timestamp = [0; 8];
-        audio.tls.read_exact(&mut timestamp).unwrap();
-        let timestamp = u64::from_be_bytes(timestamp);
-        assert!(timestamp >= previous);
-        previous = timestamp;
-        audio.tls.read_exact(&mut [0; 1920]).unwrap();
-    }
-    send(
-        &mut control,
-        serde_json::json!({"type":"audio_playing","protocol":1,"stream_id":id}),
-    );
-    send(
-        &mut control,
-        serde_json::json!({"type":"ping","protocol":1}),
-    );
-    assert_eq!(recv(&mut control)["type"], "pong");
-    assert_eq!(
-        harness.backend.audio_streams()[0].state,
-        AudioStreamPhase::Streaming
-    );
-    harness
-        .backend
-        .stop_audio(&identity.fingerprint, event)
-        .unwrap();
-    assert_eq!(
-        harness.backend.audio_streams()[0].state,
-        AudioStreamPhase::Idle
-    );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-        StateEvent::AudioStream(_)
-    ));
-    harness.backend.stop_all_audio();
 }
 
 #[test]

@@ -193,12 +193,6 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
                 broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject().put("snapshot", snapshot))
             }
         }
-        "audio_offer" -> {
-            if (serverFingerprint != null && serverId != null) {
-                realtimeAudio.stop()
-                laptopAudio.start(message.optString("stream_id"))
-            }
-        }
         "audio_rtc_offer" -> {
             val id = message.optString("stream_id")
             if (serverFingerprint != null && serverId != null && isTransferId(id) && (!managedAudioServer || preferences.getString("audio_pause_request", null) == null)) {

@@ -1,7 +1,5 @@
 //! Authoritative audio intent, sessions, observations, and bounded recovery.
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpStream};
-use std::process::{Command, Stdio};
+use std::net::Shutdown;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -9,22 +7,18 @@ use handover_core::{
     AudioProfile, AudioReceiverDiagnostics, AudioSenderDiagnostics, AudioStreamDiagnostics,
     AudioStreamFailure, AudioStreamPhase, AudioStreamStatus, DeviceId, StateEvent,
 };
-use openssl::ssl::SslStream;
 
-use crate::protocol::{AudioReceiverState, Message, write_frame};
-use crate::{NativeBackend, NativeCommandError, NativeError, WIRE_VERSION};
+use crate::protocol::{AudioReceiverState, Message};
+use crate::{NativeBackend, NativeCommandError, WIRE_VERSION};
 
 pub(crate) type Event = Arc<dyn Fn(StateEvent) + Send + Sync>;
-const BLOCK_BYTES: usize = 1920;
 const MAX_RETRIES: u32 = 5;
 type StartupSignal = Arc<(Mutex<bool>, std::sync::Condvar)>;
 
 pub(crate) struct AudioSession {
     id: String,
     phase: AudioStreamPhase,
-    socket: Option<TcpStream>,
     startup: Option<StartupSignal>,
-    realtime: bool,
     rtc: Option<crate::audio_rtc::RtcControl>,
     enabled: bool,
     ready: bool,
@@ -42,13 +36,11 @@ pub(crate) struct AudioSession {
     playing_since: Option<Instant>,
 }
 impl AudioSession {
-    fn new(realtime: bool, managed: bool) -> Self {
+    fn new(managed: bool) -> Self {
         Self {
             id: String::new(),
             phase: AudioStreamPhase::Idle,
-            socket: None,
             startup: None,
-            realtime,
             rtc: None,
             enabled: false,
             ready: true,
@@ -71,9 +63,6 @@ impl AudioSession {
         if let Some(rtc) = &self.rtc {
             rtc.cancel();
         }
-        if let Some(socket) = &self.socket {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
     }
     fn finish_startup(&self) {
         if let Some(signal) = &self.startup {
@@ -94,7 +83,6 @@ impl AudioSession {
         self.playing_since = None;
         self.cancel();
         self.id.clear();
-        self.socket = None;
         self.rtc = None;
         self.startup = None;
         self.transport_connected = false;
@@ -185,10 +173,14 @@ impl NativeBackend {
         }
     }
 
+    #[doc(hidden)]
+    pub fn use_stub_rtc_for_tests(&self) {
+        self.inner.lock().unwrap().stub_rtc_for_tests = true;
+    }
+
     pub(crate) fn audio_ready(
         &self,
         peer: &str,
-        realtime: bool,
         managed: bool,
         pause_pending: bool,
         event: &Event,
@@ -198,14 +190,13 @@ impl NativeBackend {
             let a = inner
                 .audio
                 .entry(peer.to_owned())
-                .or_insert_with(|| AudioSession::new(realtime, managed));
+                .or_insert_with(|| AudioSession::new(managed));
             if pause_pending {
                 a.enabled = false;
                 a.generation += 1;
                 a.retry_attempt = 0;
                 Self::clear_audio(a, AudioStreamPhase::Idle);
             }
-            a.realtime = realtime;
             a.managed = managed;
             a.ready = true;
             a.revision += 1;
@@ -244,8 +235,9 @@ impl NativeBackend {
         let id = hex::encode(nonce);
         let startup: StartupSignal = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let (rtc_control, rtc_input) = crate::audio_rtc::RtcControl::new();
-        let (realtime, profile) = {
+        let (stub_rtc, profile) = {
             let mut inner = self.inner.lock().unwrap();
+            let stub_rtc = inner.stub_rtc_for_tests;
             let a = inner.audio.get(peer).ok_or(NativeCommandError::Offline)?;
             if let Some(generation) = recovery
                 && (!a.enabled || a.generation != generation)
@@ -269,7 +261,7 @@ impl NativeBackend {
             {
                 return Ok(());
             }
-            let (realtime, profile) = (a.realtime, profile_override.unwrap_or(a.profile));
+            let profile = profile_override.unwrap_or(a.profile);
             let queue = inner.outbox.entry(peer.to_owned()).or_default();
             if queue.len() >= crate::limits::MAX_OUTBOX_PER_PEER {
                 if recovery.is_some()
@@ -280,10 +272,12 @@ impl NativeBackend {
                 }
                 return Err(NativeCommandError::QueueFull);
             }
-            if !realtime {
-                queue.push(Message::AudioOffer {
+            if stub_rtc {
+                queue.push(Message::AudioRtcOffer {
                     protocol: WIRE_VERSION,
                     stream_id: id.clone(),
+                    sdp: "v=0\r\n".into(),
+                    profile,
                 });
             }
             let a = inner.audio.get_mut(peer).unwrap();
@@ -303,13 +297,12 @@ impl NativeBackend {
             a.id.clone_from(&id);
             a.phase = AudioStreamPhase::Starting;
             a.revision += 1;
-            a.socket = None;
-            a.rtc = realtime.then_some(rtc_control);
+            a.rtc = Some(rtc_control);
             a.startup = Some(startup.clone());
-            (realtime, profile)
+            (stub_rtc, profile)
         };
         self.publish_audio(peer, &event);
-        if realtime {
+        if !stub_rtc {
             crate::audio_rtc::start(
                 self.clone(),
                 peer.to_owned(),
@@ -348,9 +341,6 @@ impl NativeBackend {
                 .audio
                 .get_mut(peer)
                 .ok_or(NativeCommandError::Offline)?;
-            if !a.realtime && profile != AudioProfile::Balanced {
-                return Err(NativeCommandError::Offline);
-            }
             if a.profile == profile {
                 drop(inner);
                 self.publish_audio(peer, &event);
@@ -472,7 +462,7 @@ impl NativeBackend {
                         | AudioStreamPhase::Suspended
                         | AudioStreamPhase::Reconnecting
                 )
-                || (a.socket.is_none() && a.rtc.is_none())
+                || a.rtc.is_none()
             {
                 return;
             }
@@ -655,7 +645,6 @@ impl NativeBackend {
     }
     fn clear_audio(a: &mut AudioSession, phase: AudioStreamPhase) {
         a.cancel();
-        a.socket = None;
         a.rtc = None;
         a.startup = None;
         a.id.clear();
@@ -672,7 +661,7 @@ impl NativeBackend {
             return;
         }
         let queue = inner.outbox.entry(peer.to_owned()).or_default();
-        queue.retain(|message| !matches!(message, Message::AudioOffer { stream_id, .. } | Message::AudioRtcOffer { stream_id, .. } if stream_id == id));
+        queue.retain(|message| !matches!(message, Message::AudioRtcOffer { stream_id, .. } if stream_id == id));
         if !id.is_empty() && queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {
             queue.push(Message::AudioStop {
                 protocol: WIRE_VERSION,
@@ -782,41 +771,6 @@ impl NativeBackend {
         }
         self.publish_audio(peer, event);
     }
-    pub(crate) fn handle_audio(
-        &self,
-        mut tls: SslStream<crate::session::ConnectionStream>,
-        peer: &str,
-        id: &str,
-        event: &Event,
-    ) -> Result<(), NativeError> {
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if !inner.active.contains_key(peer)
-                || !inner
-                    .peers
-                    .peers
-                    .get(peer)
-                    .is_some_and(|p| p.fingerprint == peer)
-            {
-                return Err(NativeError::InvalidFrame);
-            }
-            let audio = inner.audio.get_mut(peer).ok_or(NativeError::InvalidFrame)?;
-            if audio.id != id
-                || audio.phase != AudioStreamPhase::Starting
-                || audio.socket.is_some()
-                || audio.rtc.is_some()
-            {
-                return Err(NativeError::InvalidFrame);
-            }
-            audio.socket = Some(tls.get_ref().socket().try_clone()?);
-        }
-        let result = self.stream_pcm(&mut tls);
-        if let Err(error) = &result {
-            tracing::debug!(%error, "audio stream stopped");
-        }
-        self.finish_audio(peer, id, AudioStreamPhase::Failed, event);
-        result
-    }
 
     pub(crate) fn audio_rtc_answer(&self, peer: &str, id: &str, sdp: String) {
         let inner = self.inner.lock().unwrap();
@@ -868,97 +822,6 @@ impl NativeBackend {
         }
         self.audio_output.lock().unwrap().shutdown();
     }
-
-    fn stream_pcm(
-        &self,
-        tls: &mut SslStream<crate::session::ConnectionStream>,
-    ) -> Result<(), NativeError> {
-        tls.get_ref().socket().set_nodelay(true)?;
-        tls.get_ref()
-            .socket()
-            .set_write_timeout(Some(Duration::from_secs(1)))?;
-        let output = crate::audio_output::OutputRouter::acquire(&self.audio_output)?;
-        // Capture the owned phone output, independently of hardware mute.
-        let mut child = Command::new("parec")
-            .args([
-                &format!("--device={}", output.monitor),
-                "--raw",
-                "--format=s16le",
-                "--rate=48000",
-                "--channels=2",
-                "--latency-msec=10",
-                "--process-time-msec=10",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut capture = child.stdout.take().ok_or(NativeError::InvalidFrame)?;
-        // The producer always drains capture. Keep only the most recent 60 ms.
-        let blocks = Arc::new((
-            Mutex::new((std::collections::VecDeque::new(), false)),
-            std::sync::Condvar::new(),
-        ));
-        let producer_blocks = blocks.clone();
-        let started = Instant::now();
-        let producer = std::thread::spawn(move || {
-            loop {
-                let mut pcm = [0u8; BLOCK_BYTES];
-                if capture.read_exact(&mut pcm).is_err() {
-                    break;
-                }
-                let (lock, ready) = &*producer_blocks;
-                let mut queue = lock.lock().unwrap();
-                if queue.0.len() == 6 {
-                    queue.0.pop_front();
-                }
-                queue
-                    .0
-                    .push_back((started.elapsed().as_micros() as u64, pcm));
-                ready.notify_one();
-            }
-            let (lock, ready) = &*producer_blocks;
-            lock.lock().unwrap().1 = true;
-            ready.notify_one();
-        });
-        let result = (|| {
-            write_frame(
-                tls,
-                &Message::AudioFormat {
-                    protocol: WIRE_VERSION,
-                },
-            )?;
-            loop {
-                if !output.healthy() {
-                    return Err(NativeError::InvalidFrame);
-                }
-                let (lock, ready) = &*blocks;
-                let mut queue = lock.lock().unwrap();
-                while queue.0.is_empty() && !queue.1 {
-                    let (next, wait) = ready.wait_timeout(queue, Duration::from_secs(2)).unwrap();
-                    queue = next;
-                    if wait.timed_out() {
-                        return Err(NativeError::InvalidFrame);
-                    }
-                }
-                let Some((timestamp, pcm)) = queue.0.pop_front() else {
-                    return Err(NativeError::InvalidFrame);
-                };
-                drop(queue);
-                if started.elapsed().as_micros() as u64 - timestamp > 60_000 {
-                    continue;
-                }
-                let mut record = [0u8; BLOCK_BYTES + 8];
-                record[..8].copy_from_slice(&timestamp.to_be_bytes());
-                record[8..].copy_from_slice(&pcm);
-                tls.write_all(&record)?;
-                tls.flush()?;
-            }
-        })();
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = producer.join();
-        result
-    }
 }
 
 #[cfg(test)]
@@ -972,7 +835,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let captured = events.clone();
         let event: Event = Arc::new(move |event| captured.lock().unwrap().push(event));
-        backend.audio_ready("phone", true, true, false, &event);
+        backend.audio_ready("phone", true, false, &event);
         events.lock().unwrap().clear();
         backend.audio_playback_toggle("phone", "", &event);
         {
@@ -1017,8 +880,9 @@ mod tests {
     fn audio_fixture() -> (tempfile::TempDir, NativeBackend, Event) {
         let directory = tempfile::tempdir().unwrap();
         let backend = NativeBackend::open(directory.path().to_path_buf()).unwrap();
+        backend.use_stub_rtc_for_tests();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (_accepted, _) = listener.accept().unwrap();
         backend
             .inner
@@ -1027,8 +891,7 @@ mod tests {
             .active
             .insert("phone".into(), client);
         let event: Event = Arc::new(|_| {});
-        // Legacy offers avoid touching a real audio server in recovery tests.
-        backend.audio_ready("phone", false, true, false, &event);
+        backend.audio_ready("phone", true, false, &event);
         (directory, backend, event)
     }
 
@@ -1108,7 +971,7 @@ mod tests {
             .get_mut("phone")
             .unwrap()
             .disconnected();
-        backend.audio_ready("phone", false, true, false, &event);
+        backend.audio_ready("phone", true, false, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Starting);
         assert_ne!(backend.inner.lock().unwrap().audio["phone"].id, first_id);
         backend
@@ -1119,10 +982,10 @@ mod tests {
             .get_mut("phone")
             .unwrap()
             .disconnected();
-        backend.audio_ready("phone", false, true, true, &event);
+        backend.audio_ready("phone", true, true, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
         assert_eq!(backend.audio_streams()[0].enabled, Some(false));
-        backend.audio_ready("phone", false, true, false, &event);
+        backend.audio_ready("phone", true, false, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
         backend.stop_all_audio();
     }
@@ -1274,7 +1137,6 @@ mod tests {
         {
             let mut inner = backend.inner.lock().unwrap();
             let a = inner.audio.get_mut("phone").unwrap();
-            a.realtime = true;
             a.enabled = true;
             a.phase = AudioStreamPhase::Streaming;
             inner.outbox.insert(
