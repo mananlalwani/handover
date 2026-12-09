@@ -72,7 +72,6 @@ class NativeTransport(internal val context: Context) {
         realtimeAudio.setCallActive(phase in listOf("ringing", "off_hook"))
         if (callEnded) realtimeAudio.resumeAfterCall()
     }
-    @Volatile internal var managedAudioServer = false
     @Volatile internal var audioControlsServer = false
     @Volatile internal var confirmedAudioStatus: JSONObject? = null
     @Volatile internal var confirmedAudioControls: JSONObject? = null
@@ -113,14 +112,13 @@ class NativeTransport(internal val context: Context) {
         },
         stopped = { id ->
             HandoverForegroundService.audioStopped(id)
-            if (!managedAudioServer) send(JSONObject().put("type", "audio_stop").put("protocol", 1).put("stream_id", id))
         },
         stateChanged = { id, state ->
-            if (managedAudioServer) send(JSONObject().put("type", "audio_receiver_state").put("protocol", 1)
+            send(JSONObject().put("type", "audio_receiver_state").put("protocol", 1)
                 .put("stream_id", id).put("state", state))
         },
         diagnostics = { id, value ->
-            if (managedAudioServer) send(JSONObject().put("type", "audio_diagnostics").put("protocol", 1)
+            send(JSONObject().put("type", "audio_diagnostics").put("protocol", 1)
                 .put("stream_id", id).put("diagnostics", value))
         })
     internal fun setLaptopAudioStreaming(enabled: Boolean): Boolean {
@@ -145,7 +143,7 @@ class NativeTransport(internal val context: Context) {
             .put("protocol", 1).put("enabled", true).put("request_id", request))
     }
     internal fun setLaptopAudioProfile(profile: String): Boolean {
-        if (!managedAudioServer || connectionState() != "connected" || profile !in listOf("balanced", "music", "low_delay")) return false
+        if (connectionState() != "connected" || profile !in listOf("balanced", "music", "low_delay")) return false
         val request = UUID.randomUUID().toString().replace("-", "")
         lastAudioRequestId = request
         audioRequestNotice = "Preset requested; waiting for laptop confirmation."
@@ -788,7 +786,7 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("file_downloads", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
+    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
         .put("id", identity.deviceId).put("name", Build.MODEL ?: "Android device")
         .apply {
             serverFingerprint?.let { put("trusted_server_id", it) }
@@ -967,7 +965,6 @@ class NativeTransport(internal val context: Context) {
         if (action == ACTION_CONNECTION_STATE) {
             connectionStatus = payload.optString("state", "offline")
             if (connectionStatus != "connected") {
-                managedAudioServer = false
                 audioControlsServer = false
                 confirmedAudioStatus = null
                 confirmedAudioControls = null

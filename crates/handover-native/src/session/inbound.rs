@@ -1008,7 +1008,6 @@ impl SessionLoop<'_> {
             Message::AudioReady {
                 silence_standby,
                 realtime,
-                managed,
                 pause_request,
                 ..
             } => {
@@ -1022,7 +1021,7 @@ impl SessionLoop<'_> {
                     return Ok(false);
                 }
                 self.backend
-                    .audio_ready(&self.id, managed, pause_request.is_some(), self.event);
+                    .audio_ready(&self.id, pause_request.is_some(), self.event);
                 self.backend
                     .set_silence_standby_support(&self.id, silence_standby);
                 if let Some(request_id) = pause_request {

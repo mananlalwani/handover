@@ -127,7 +127,6 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
         "revoke" -> {
             stopLaptopAudio()
             clearPairing()
-            managedAudioServer = false
             audioControlsServer = false
             confirmedAudioStatus = null
             confirmedAudioControls = null
@@ -154,7 +153,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
             }
         }
         "audio_standby" -> {
-            if (serverFingerprint == null || !managedAudioServer) return true
+            if (serverFingerprint == null) return true
             val id = message.optString("stream_id")
             if (NativeTransport.isTransferId(id)) realtimeAudio.setStandby(id, message.optBoolean("standby", false))
         }
@@ -164,7 +163,6 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
             if (status.optLong("revision", -1) < 0) return true
             val previous = confirmedAudioStatus?.optLong("revision", -1) ?: -1
             if (status.optLong("revision") < previous) return true
-            managedAudioServer = true
             audioControlsServer = message.optBoolean("controls", false)
             confirmedAudioStatus = JSONObject(status.toString())
             if (!status.optBoolean("enabled", false)) {
@@ -178,7 +176,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
             }
         }
         "audio_controls_result" -> {
-            if (serverFingerprint == null || !managedAudioServer) return true
+            if (serverFingerprint == null) return true
             val snapshot = message.optJSONObject("snapshot")
             val cachedSnapshot = snapshot?.takeIf { cacheAudioControls(it) }
             broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject()
@@ -187,7 +185,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
                 .put("failure", message.optString("failure").takeIf { it.isNotBlank() }))
         }
         "audio_controls_updated" -> {
-            if (serverFingerprint == null || !managedAudioServer) return true
+            if (serverFingerprint == null) return true
             val snapshot = message.optJSONObject("snapshot") ?: return true
             if (cacheAudioControls(snapshot)) {
                 broadcast(NativeTransport.ACTION_AUDIO_CONTROLS, JSONObject().put("snapshot", snapshot))
@@ -195,7 +193,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
         }
         "audio_rtc_offer" -> {
             val id = message.optString("stream_id")
-            if (serverFingerprint != null && serverId != null && isTransferId(id) && (!managedAudioServer || preferences.getString("audio_pause_request", null) == null)) {
+            if (serverFingerprint != null && serverId != null && isTransferId(id) && preferences.getString("audio_pause_request", null) == null) {
                 stopLaptopAudio()
                 realtimeAudio.acceptOffer(id, message.optString("sdp"), message.optString("profile", "balanced"))
             }

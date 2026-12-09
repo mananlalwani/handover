@@ -149,7 +149,7 @@ impl NativeBackend {
         let peers: Vec<_> = inner
             .active
             .keys()
-            .filter(|peer| inner.audio.get(*peer).is_some_and(|audio| audio.managed))
+            .filter(|peer| inner.audio.contains_key(*peer))
             .cloned()
             .collect();
         for peer in peers {

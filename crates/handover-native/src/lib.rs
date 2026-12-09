@@ -64,8 +64,6 @@ pub struct Peer {
     pub nickname: Option<String>,
     /// Negotiated for this connection only; never restored from persisted trust.
     #[serde(skip)]
-    pub file_downloads: bool,
-    #[serde(skip)]
     pub files_v2: bool,
     #[serde(skip)]
     pub volume_control: bool,
@@ -1398,10 +1396,8 @@ pub(crate) fn device(
     media_supported: bool,
 ) -> Device {
     let mut capabilities = BTreeSet::from([Capability::Battery, Capability::FileTransfer]);
-    if connected && peer.file_downloads {
-        capabilities.insert(Capability::FileDownload);
-    }
     if connected && peer.files_v2 {
+        capabilities.insert(Capability::FileDownload);
         capabilities.insert(Capability::FileManagement);
     }
     if connected && peer.volume_control {
@@ -1700,7 +1696,6 @@ mod tests {
             name: "Phone".into(),
             fingerprint: "phone".into(),
             nickname: None,
-            file_downloads: false,
             files_v2: false,
             volume_control: false,
             screen_capture: false,
@@ -2098,7 +2093,6 @@ mod tests {
             name: "Pixel Test".into(),
             fingerprint: "fingerprint".into(),
             nickname: None,
-            file_downloads: false,
             files_v2: false,
             volume_control: false,
             screen_capture: false,
@@ -2167,7 +2161,6 @@ mod tests {
             name: "Pixel Test".into(),
             fingerprint: "fingerprint".into(),
             nickname: None,
-            file_downloads: false,
             files_v2: false,
             volume_control: false,
             screen_capture: false,

@@ -563,7 +563,9 @@ fn phone_can_start_and_pause_its_stream_without_disconnect_or_restart() {
         loop {
             let message = recv(peer);
             match message["type"].as_str() {
-                Some("notifications_request" | "media_request" | "contacts_request") => {}
+                Some(
+                    "notifications_request" | "media_request" | "contacts_request" | "audio_status",
+                ) => {}
                 Some("ping") => send(peer, serde_json::json!({"type":"pong","protocol":1})),
                 _ => return message,
             }

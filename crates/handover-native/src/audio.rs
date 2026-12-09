@@ -22,7 +22,6 @@ pub(crate) struct AudioSession {
     rtc: Option<crate::audio_rtc::RtcControl>,
     enabled: bool,
     ready: bool,
-    pub(crate) managed: bool,
     pub(crate) silence_standby: bool,
     profile: AudioProfile,
     retry_attempt: u32,
@@ -36,7 +35,7 @@ pub(crate) struct AudioSession {
     playing_since: Option<Instant>,
 }
 impl AudioSession {
-    fn new(managed: bool) -> Self {
+    fn new() -> Self {
         Self {
             id: String::new(),
             phase: AudioStreamPhase::Idle,
@@ -44,7 +43,6 @@ impl AudioSession {
             rtc: None,
             enabled: false,
             ready: true,
-            managed,
             silence_standby: false,
             profile: AudioProfile::Balanced,
             retry_attempt: 0,
@@ -142,7 +140,7 @@ impl NativeBackend {
                 return;
             };
             let status = audio.status(peer, audio.phase);
-            if audio.managed && inner.active.contains_key(peer) {
+            if inner.active.contains_key(peer) {
                 let queue = inner.outbox.entry(peer.to_owned()).or_default();
                 queue.retain(|m| !matches!(m, Message::AudioStatus { .. }));
                 if queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {
@@ -178,26 +176,19 @@ impl NativeBackend {
         self.inner.lock().unwrap().stub_rtc_for_tests = true;
     }
 
-    pub(crate) fn audio_ready(
-        &self,
-        peer: &str,
-        managed: bool,
-        pause_pending: bool,
-        event: &Event,
-    ) {
+    pub(crate) fn audio_ready(&self, peer: &str, pause_pending: bool, event: &Event) {
         let resume = {
             let mut inner = self.inner.lock().unwrap();
             let a = inner
                 .audio
                 .entry(peer.to_owned())
-                .or_insert_with(|| AudioSession::new(managed));
+                .or_insert_with(AudioSession::new);
             if pause_pending {
                 a.enabled = false;
                 a.generation += 1;
                 a.retry_attempt = 0;
                 Self::clear_audio(a, AudioStreamPhase::Idle);
             }
-            a.managed = managed;
             a.ready = true;
             a.revision += 1;
             (a.enabled && a.retry_attempt < MAX_RETRIES).then_some(a.generation)
@@ -754,7 +745,7 @@ impl NativeBackend {
             let Some(a) = inner.audio.get_mut(peer) else {
                 return;
             };
-            if a.id != id || id.is_empty() || !a.enabled || !a.managed {
+            if a.id != id || id.is_empty() || !a.enabled {
                 return;
             }
             if diagnostics.round_trip_ms.is_some_and(|v| v > 60_000)
@@ -835,7 +826,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let captured = events.clone();
         let event: Event = Arc::new(move |event| captured.lock().unwrap().push(event));
-        backend.audio_ready("phone", true, false, &event);
+        backend.audio_ready("phone", false, &event);
         events.lock().unwrap().clear();
         backend.audio_playback_toggle("phone", "", &event);
         {
@@ -891,7 +882,7 @@ mod tests {
             .active
             .insert("phone".into(), client);
         let event: Event = Arc::new(|_| {});
-        backend.audio_ready("phone", true, false, &event);
+        backend.audio_ready("phone", false, &event);
         (directory, backend, event)
     }
 
@@ -971,7 +962,7 @@ mod tests {
             .get_mut("phone")
             .unwrap()
             .disconnected();
-        backend.audio_ready("phone", true, false, &event);
+        backend.audio_ready("phone", false, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Starting);
         assert_ne!(backend.inner.lock().unwrap().audio["phone"].id, first_id);
         backend
@@ -982,10 +973,10 @@ mod tests {
             .get_mut("phone")
             .unwrap()
             .disconnected();
-        backend.audio_ready("phone", true, true, &event);
+        backend.audio_ready("phone", true, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
         assert_eq!(backend.audio_streams()[0].enabled, Some(false));
-        backend.audio_ready("phone", true, false, &event);
+        backend.audio_ready("phone", false, &event);
         assert_eq!(backend.audio_streams()[0].state, AudioStreamPhase::Idle);
         backend.stop_all_audio();
     }
