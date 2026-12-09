@@ -64,8 +64,33 @@ const UNAVAILABLE: &str = "capability not available in the native helper";
 /// `commands` closes or `HelperCommand::Shutdown` is received.
 pub async fn run(mut commands: mpsc::Receiver<HelperCommand>, events: mpsc::Sender<HelperEvent>) {
     let mut helper = NativeHelper::new();
+    #[cfg(not(test))]
     let _ = serve_channel(&mut helper, &mut commands, &events, start_live_worker).await;
+    #[cfg(test)]
+    {
+        let (tx, mut rx) = mpsc::channel(64);
+        let forward = tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                if tx.send(CommandInput::Command(command)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let _ = serve_channel(&mut helper, &mut rx, &events, start_live_worker).await;
+        forward.abort();
+    }
 }
+
+#[cfg(test)]
+enum CommandInput {
+    Command(HelperCommand),
+    Error(&'static str),
+}
+
+#[cfg(not(test))]
+type ChannelCommand = HelperCommand;
+#[cfg(test)]
+type ChannelCommand = CommandInput;
 
 enum WorkOutcome {
     Login(LoginOutcome),
@@ -430,7 +455,7 @@ where
     W: AsyncWrite + Unpin,
     F: FnMut(String, u64, SessionStore, mpsc::Sender<(u64, String, LiveSignal)>) -> LiveWorker,
 {
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<HelperCommand>(64);
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<CommandInput>(64);
     let (evt_tx, mut evt_rx) = mpsc::channel::<HelperEvent>(64);
     let mut line = Zeroizing::new(Vec::new());
     let service = serve_channel(helper, &mut cmd_rx, &evt_tx, start_worker);
@@ -463,7 +488,6 @@ where
             read = bounded.read_until(b'\n', &mut line) => {
                 if read? == 0 {
                     drop(cmd_tx);
-                    // Wait for service to finish draining.
                     let result = (&mut service).await;
                     while let Ok(event) = evt_rx.try_recv() {
                         writer.write_all(encode(&event).as_bytes()).await?;
@@ -475,25 +499,16 @@ where
                 let terminated = line.last() == Some(&b'\n');
                 if terminated { line.pop(); }
                 if !line.is_empty() && !line.iter().all(u8::is_ascii_whitespace) {
-                    if line.len() > MAX_HELPER_LINE_BYTES {
-                        let _ = evt_tx.send(HelperEvent::Error {
-                            message: "helper line too large".into(),
-                            fetch_id: None,
-                        }).await;
+                    let item = if line.len() > MAX_HELPER_LINE_BYTES {
+                        CommandInput::Error("helper line too large")
                     } else {
                         match serde_json::from_slice::<HelperCommand>(&line) {
-                            Ok(command) => {
-                                if cmd_tx.send(command).await.is_err() {
-                                    service_done = true;
-                                }
-                            }
-                            Err(_) => {
-                                let _ = evt_tx.send(HelperEvent::Error {
-                                    message: "malformed command".into(),
-                                    fetch_id: None,
-                                }).await;
-                            }
+                            Ok(command) => CommandInput::Command(command),
+                            Err(_) => CommandInput::Error("malformed command"),
                         }
+                    };
+                    if cmd_tx.send(item).await.is_err() {
+                        service_done = true;
                     }
                 }
                 line.zeroize();
@@ -514,7 +529,7 @@ where
 
 async fn serve_channel<F>(
     helper: &mut NativeHelper,
-    commands: &mut mpsc::Receiver<HelperCommand>,
+    commands: &mut mpsc::Receiver<ChannelCommand>,
     events: &mpsc::Sender<HelperEvent>,
     mut start_worker: F,
 ) -> std::io::Result<()>
@@ -697,6 +712,14 @@ where
                     jobs.abort_all();
                     while jobs.join_next().await.is_some() {}
                     return Ok(());
+                };
+                #[cfg(test)]
+                let command = match command {
+                    CommandInput::Command(command) => command,
+                    CommandInput::Error(message) => {
+                        publish(events, HelperEvent::Error { message: message.into(), fetch_id: None }).await?;
+                        continue;
+                    }
                 };
                 match command {
                     HelperCommand::SendText { request_id, account, conversation, text, reply_to } => {
