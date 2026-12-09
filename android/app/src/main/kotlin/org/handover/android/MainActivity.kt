@@ -815,8 +815,58 @@ class MainActivity : android.app.Activity() {
         transferStatus = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         capabilitiesStatus = bodyText()
         updateStatus = bodyText()
-        val start = actionButton("Enable Handover connection", primary = true) { startHandoverConnection() }
         homeConnect = actionButton("Connect / Pair desktop", primary = true) { startHandoverConnection() }
+
+        val connectionPage = buildConnectionPage()
+        homeConnect.setOnClickListener {
+            if (NativeTransport.trustedPeerFingerprint(this) == null) {
+                startActivity(Intent(this, PairingActivity::class.java))
+            } else {
+                showPage(connectionPage)
+                if (connectionState != "connected") startHandoverConnection()
+            }
+        }
+        val permissionsPage = buildPermissionsPage()
+        val activityPage = buildActivityPage()
+        val presentationPage = buildPresentationPage()
+        val diagnosticsPage = buildDiagnosticsPage()
+        val updatesPage = buildUpdatesPage()
+        val remoteInputPage = buildRemoteInputPage()
+        val remotePage = buildRemoteDesktopPage()
+        val laptopAudioPage = buildLaptopAudioPage()
+        val volumePage = buildVolumePage()
+        val contactsPage = buildContactsPage()
+        val home = buildHomePage(
+            contactsPage = contactsPage,
+            activityPage = activityPage,
+            remoteInputPage = remoteInputPage,
+            presentationPage = presentationPage,
+            remotePage = remotePage,
+            laptopAudioPage = laptopAudioPage,
+            volumePage = volumePage,
+            connectionPage = connectionPage,
+            permissionsPage = permissionsPage,
+            updatesPage = updatesPage,
+            diagnosticsPage = diagnosticsPage,
+        )
+        homePage = home
+        registerPage("home", home)
+        pageHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
+            setPadding(dp(20), dp(20), dp(20), dp(32))
+        }
+        if (restoredPageKey == "feature:Notifications") openNotificationForwarding()
+        val initialPage = restoredPageKey?.let(pagesByKey::get) ?: home
+        if (initialPage !== home && restoredPageScrollY > 0) {
+            pagePositions[initialPage] = restoredPageScrollY
+        }
+        showPage(initialPage)
+        setupWindowAndInsets(savedInstanceState)
+    }
+
+    private fun buildConnectionPage(): View {
+        val start = actionButton("Enable Handover connection", primary = true) { startHandoverConnection() }
         val revoke = actionButton("Unpair this desktop") {
             startService(Intent(this, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE))
         }
@@ -831,6 +881,16 @@ class MainActivity : android.app.Activity() {
                 .putExtra(HandoverForegroundService.EXTRA_ADDRESS, address.text.toString().trim())
             startForegroundService(service)
         }
+        return featurePage(
+            "Connection",
+            "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address or MagicDNS name. The port is optional. 3. Compare the pairing code on both screens and approve on each device.",
+            panel(sectionTitle("Handover service"), start),
+            panel(sectionTitle("Manual connection"), address, manualConnect),
+            panel(sectionTitle("Pairing details"), connectionDetails, revoke),
+        )
+    }
+
+    private fun buildPermissionsPage(): View {
         val notificationAccess = actionButton("Enable notification access") {
             val component = ComponentName(this, HandoverNotificationService::class.java)
             val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
@@ -885,11 +945,6 @@ class MainActivity : android.app.Activity() {
                 .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                     "Handover uses this permission only to lock the phone from a trusted paired desktop."))
         }
-        val postTest = actionButton("Post test notification") { postTestNotification(false) }
-        val updateTest = actionButton("Update test notification") { postTestNotification(true) }
-        val removeTest = actionButton("Remove test notification") { TestNotifications.remove(this) }
-        val startTestMedia = actionButton("Start test media") { TestMediaSession.start(this); refreshStatus() }
-        val stopTestMedia = actionButton("Stop test media") { TestMediaSession.stop(); refreshStatus() }
         permissionButtons += notificationAccess to {
             HandoverNotificationService.isEnabled(this@MainActivity)
         }
@@ -912,24 +967,10 @@ class MainActivity : android.app.Activity() {
         }
         refreshPermissionButtons()
 
-        val connectionPage = featurePage(
-            "Connection", "1. Start the connection below. 2. If discovery cannot find your laptop, enter its IP address or MagicDNS name. The port is optional. 3. Compare the pairing code on both screens and approve on each device.",
-            panel(sectionTitle("Handover service"), start),
-            panel(sectionTitle("Manual connection"), address, manualConnect),
-            panel(sectionTitle("Pairing details"), connectionDetails, revoke),
-        )
-        homeConnect.setOnClickListener {
-            if (NativeTransport.trustedPeerFingerprint(this) == null) {
-                startActivity(Intent(this, PairingActivity::class.java))
-            } else {
-                showPage(connectionPage)
-                if (connectionState != "connected") startHandoverConnection()
-            }
-        }
         val permissionDetails = panel(sectionTitle("Current access"), capabilitiesStatus).apply {
             visibility = View.GONE
         }
-        val permissionsPage = featurePage(
+        return featurePage(
             "Permissions", "Enable only the capabilities you want Handover to provide.",
             panel(sectionTitle("Notifications"), notificationAccess, appNotificationAccess,
                 actionButton("Choose apps to forward") { openNotificationForwarding() }),
@@ -967,26 +1008,40 @@ class MainActivity : android.app.Activity() {
             },
             permissionDetails,
         )
-        val activityPage = featurePage(
-            "Activity", "Current phone-side Handover activity.",
-            panel(sectionTitle("Notifications"), notificationStatus),
-            panel(sectionTitle("Stay awake"), awakeStatus, Switch(this).apply {
-                text = "Ask the desktop to stay awake"
-                isChecked = HandoverForegroundService.desktopAwakeRequested()
-                setOnCheckedChangeListener { _, enabled ->
-                    HandoverForegroundService.requestDesktopAwake(enabled)
-                    refreshStatus()
-                }
-            }.also { awakeSwitch = it }),
-            panel(sectionTitle("Recent transfers"), transferStatus,
-                actionButton("Clear all") { TransferHistory.clear(this); refreshStatus() }),
-        )
-        val presentationPage = buildPresentationPage()
-        val diagnosticsPage = featurePage(
-            "Diagnostics", "Local test tools. These do not contact anyone.",
-            panel(sectionTitle("Notification test"), postTest, updateTest, removeTest),
-            panel(sectionTitle("Media test"), mediaStatus, startTestMedia, stopTestMedia),
-        )
+    }
+
+    private fun buildActivityPage(): View = featurePage(
+        "Activity", "Current phone-side Handover activity.",
+        panel(sectionTitle("Notifications"), notificationStatus),
+        panel(sectionTitle("Stay awake"), awakeStatus, Switch(this).apply {
+            text = "Ask the desktop to stay awake"
+            isChecked = HandoverForegroundService.desktopAwakeRequested()
+            setOnCheckedChangeListener { _, enabled ->
+                HandoverForegroundService.requestDesktopAwake(enabled)
+                refreshStatus()
+            }
+        }.also { awakeSwitch = it }),
+        panel(sectionTitle("Recent transfers"), transferStatus,
+            actionButton("Clear all") { TransferHistory.clear(this); refreshStatus() }),
+    )
+
+    private fun buildDiagnosticsPage(): View = featurePage(
+        "Diagnostics", "Local test tools. These do not contact anyone.",
+        panel(
+            sectionTitle("Notification test"),
+            actionButton("Post test notification") { postTestNotification(false) },
+            actionButton("Update test notification") { postTestNotification(true) },
+            actionButton("Remove test notification") { TestNotifications.remove(this) },
+        ),
+        panel(
+            sectionTitle("Media test"),
+            mediaStatus,
+            actionButton("Start test media") { TestMediaSession.start(this); refreshStatus() },
+            actionButton("Stop test media") { TestMediaSession.stop(); refreshStatus() },
+        ),
+    )
+
+    private fun buildUpdatesPage(): View {
         val installUpdate = actionButton("Install downloaded update", primary = true) {
             val update = AppUpdater.pending(this)
             if (update == null) toast("No verified update is ready", long = true)
@@ -996,169 +1051,166 @@ class MainActivity : android.app.Activity() {
         val checkGitHub = actionButton(
             if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases",
         ) { button -> checkGitHubUpdates(button) }
-        val updatesPage = featurePage(
-            "Updates", if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
-                else "Download a signed GitHub release or install an APK received from your desktop.",
+        return featurePage(
+            "Updates",
+            if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
+            else "Download a signed GitHub release or install an APK received from your desktop.",
             panel(sectionTitle("App version"), updateStatus, checkGitHub, scanUpdates, installUpdate),
             panel(sectionTitle("Security"), bodyText("Only a newer Handover APK signed by the same certificate is accepted. Android always asks before installing it.")),
         )
-        val remoteInputPage = buildRemoteInputPage()
-        val remotePage = buildRemoteDesktopPage()
-        val laptopAudioPage = featurePage(
-            "Laptop audio", "Control the audio stream and the laptop player separately.",
-            panel(sectionTitle("Laptop status"), bodyText("Reading laptop audio status…").also { laptopAudioStatus = it }),
-            panel(sectionTitle("Audio routing"), LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                laptopAudioControls = this
-            }),
-            panel(sectionTitle("Stream to this phone"),
-                bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
-                        addView(actionButton(label) {
-                            val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
-                            toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
-                        }, LinearLayout.LayoutParams(0, -2, 1f))
-                    }
-                }),
-            panel(sectionTitle("During a phone call"),
-                bodyText("Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."),
-                actionButton("Try listening during this call") {
-                    val queued = HandoverForegroundService.listenDuringCall(true)
-                    toast(if (queued) "Listening requested. Android may still mute audio."
-                        else "Start a stream during a phone call first. Check Phone permission.", long = true)
-                },
-                actionButton("Use normal call audio handling") {
-                    val queued = HandoverForegroundService.listenDuringCall(false)
-                    toast(if (queued) "Normal audio focus handling restored" else "No active audio stream")
-                }),
-            panel(sectionTitle("Streaming preset"),
-                bodyText("Choose a preset. The confirmed preset changes after the laptop reports it."),
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
-                        val button = actionButton(label) {
-                            val queued = HandoverForegroundService.setLaptopAudioProfile(value)
-                            toast(if (queued) "Preset request queued for laptop" else "Connect to your laptop first")
-                        }
-                        laptopAudioProfileButtons[value] = button
-                        addView(button, LinearLayout.LayoutParams(0, -2, 1f))
-                    }
-                }),
-            panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
-                val queued = HandoverForegroundService.toggleLaptopPlayback()
-                toast(if (queued) "Playback request queued for laptop"
-                    else "Connect to your laptop and start audio streaming first")
-            }),
-        )
-        val volumePage = featurePage(
-            "System volume", "Control the default Linux audio output.",
-            panel(sectionTitle("Volume"), LinearLayout(this).apply {
+    }
+
+    private fun buildLaptopAudioPage(): View = featurePage(
+        "Laptop audio", "Control the audio stream and the laptop player separately.",
+        panel(sectionTitle("Laptop status"), bodyText("Reading laptop audio status…").also { laptopAudioStatus = it }),
+        panel(sectionTitle("Audio routing"), LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            laptopAudioControls = this
+        }),
+        panel(sectionTitle("Stream to this phone"),
+            bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
+            LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                listOf("− 5%" to "down", "+ 5%" to "up", "Mute" to "toggle_mute").forEach { (label, op) ->
-                    addView(actionButton(label) { HandoverForegroundService.volume(op) }, LinearLayout.LayoutParams(0, -2, 1f))
+                listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
+                    addView(actionButton(label) {
+                        val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
+                        toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
                 }
             }),
-        )
-        val contactsPage = featurePage(
-            "Contacts", "Send a fresh, on-demand contacts snapshot to Linux.",
-            panel(sectionTitle("Privacy"),
-                bodyText("Contacts are read only when you request a sync and are not retained in phone-side history."),
-                actionButton("Allow contacts access") {
+        panel(sectionTitle("During a phone call"),
+            bodyText("Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."),
+            actionButton("Try listening during this call") {
+                val queued = HandoverForegroundService.listenDuringCall(true)
+                toast(if (queued) "Listening requested. Android may still mute audio."
+                    else "Start a stream during a phone call first. Check Phone permission.", long = true)
+            },
+            actionButton("Use normal call audio handling") {
+                val queued = HandoverForegroundService.listenDuringCall(false)
+                toast(if (queued) "Normal audio focus handling restored" else "No active audio stream")
+            }),
+        panel(sectionTitle("Streaming preset"),
+            bodyText("Choose a preset. The confirmed preset changes after the laptop reports it."),
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
+                    val button = actionButton(label) {
+                        val queued = HandoverForegroundService.setLaptopAudioProfile(value)
+                        toast(if (queued) "Preset request queued for laptop" else "Connect to your laptop first")
+                    }
+                    laptopAudioProfileButtons[value] = button
+                    addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            }),
+        panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
+            val queued = HandoverForegroundService.toggleLaptopPlayback()
+            toast(if (queued) "Playback request queued for laptop"
+                else "Connect to your laptop and start audio streaming first")
+        }),
+    )
+
+    private fun buildVolumePage(): View = featurePage(
+        "System volume", "Control the default Linux audio output.",
+        panel(sectionTitle("Volume"), LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            listOf("− 5%" to "down", "+ 5%" to "up", "Mute" to "toggle_mute").forEach { (label, op) ->
+                addView(actionButton(label) { HandoverForegroundService.volume(op) }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+        }),
+    )
+
+    private fun buildContactsPage(): View = featurePage(
+        "Contacts", "Send a fresh, on-demand contacts snapshot to Linux.",
+        panel(sectionTitle("Privacy"),
+            bodyText("Contacts are read only when you request a sync and are not retained in phone-side history."),
+            actionButton("Allow contacts access") {
+                requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
+            },
+            actionButton("Sync contacts now") {
+                if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    HandoverForegroundService.syncContacts()
+                } else {
                     requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
-                },
-                actionButton("Sync contacts now") {
-                    if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                        HandoverForegroundService.syncContacts()
-                    } else {
-                        requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
-                    }
-                },
-                actionButton("Export provider diagnostic") { button ->
-                    button.isEnabled = false
-                    Thread({
-                        val uri = ContactsDump.export(applicationContext)
-                        runOnUiThread {
-                            button.isEnabled = true
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            if (uri == null) {
-                                toast("Could not export contact provider data", long = true)
-                            } else {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }, "Share contact provider diagnostic"))
-                            }
+                }
+            },
+            actionButton("Export provider diagnostic") { button ->
+                button.isEnabled = false
+                Thread({
+                    val uri = ContactsDump.export(applicationContext)
+                    runOnUiThread {
+                        button.isEnabled = true
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (uri == null) {
+                            toast("Could not export contact provider data", long = true)
+                        } else {
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }, "Share contact provider diagnostic"))
                         }
-                    }, "handover-contacts-dump").apply { isDaemon = true }.start()
-                },
-                actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() }),
-        )
-
-        val home = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.app_name)
-                textSize = 34f
-                setTextColor(Color.rgb(24, 30, 44))
-                setTypeface(typeface, Typeface.BOLD)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Your phone, available on Linux"
-                textSize = 16f
-                setTextColor(Color.rgb(92, 99, 116))
-                setPadding(0, dp(2), 0, dp(16))
-            })
-            addView(panel(sectionTitle("Status"), status, homeConnect), LinearLayout.LayoutParams(-1, -2))
-            addView(panel(
-                sectionTitle("Send to desktop"),
-                primary(Button(this@MainActivity).apply {
-                    text = "Send files to desktop"
-                    setOnClickListener {
-                        if (!canSendToDesktop()) return@setOnClickListener
-                        startActivityForResult(DesktopShare.filePickerIntent(), pickFileRequest)
                     }
-                }),
-                secondary(Button(this@MainActivity).apply {
-                    text = "Send current clipboard to Linux"
-                    setOnClickListener { HandoverForegroundService.sendClipboard() }
-                }),
-            ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(navigationGroup("Phone sharing",
-                menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
-                menuButton("Contacts", "Share contacts with your desktop") { showPage(contactsPage) },
-                menuButton("Activity", "Transfers and service status") { showPage(activityPage) },
-            ))
-            addView(navigationGroup("Control your laptop",
-                menuButton("Remote desktop", "Screen, mouse and keyboard") { showPage(remoteInputPage) },
-                menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
-                menuButton("Files, power & commands", "Browse files, sleep or power off your laptop") { showPage(remotePage) },
-                menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
-                menuButton("System volume", "Audio output level") { showPage(volumePage) },
-            ))
-            addView(navigationGroup("Settings",
-                menuButton("Connection", "Pairing and network settings") { showPage(connectionPage) },
-                menuButton("Permissions", "Choose what Handover can access") { showPage(permissionsPage) },
-                menuButton("Updates", "App version and downloads") { showPage(updatesPage) },
-                menuButton("Diagnostics", "Notification and media test tools") { showPage(diagnosticsPage) },
-            ))
-        }
-        homePage = home
-        registerPage("home", home)
-        pageHost = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            isFocusableInTouchMode = true
-            setPadding(dp(20), dp(20), dp(20), dp(32))
-        }
-        if (restoredPageKey == "feature:Notifications") openNotificationForwarding()
-        val initialPage = restoredPageKey?.let(pagesByKey::get) ?: home
-        if (initialPage !== home && restoredPageScrollY > 0) {
-            pagePositions[initialPage] = restoredPageScrollY
-        }
-        showPage(initialPage)
+                }, "handover-contacts-dump").apply { isDaemon = true }.start()
+            },
+            actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() }),
+    )
 
+    private fun buildHomePage(
+        contactsPage: View,
+        activityPage: View,
+        remoteInputPage: View,
+        presentationPage: View,
+        remotePage: View,
+        laptopAudioPage: View,
+        volumePage: View,
+        connectionPage: View,
+        permissionsPage: View,
+        updatesPage: View,
+        diagnosticsPage: View,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(TextView(this@MainActivity).apply {
+            text = getString(R.string.app_name)
+            textSize = 34f
+            setTextColor(Color.rgb(24, 30, 44))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = "Your phone, available on Linux"
+            textSize = 16f
+            setTextColor(Color.rgb(92, 99, 116))
+            setPadding(0, dp(2), 0, dp(16))
+        })
+        addView(panel(sectionTitle("Status"), status, homeConnect), LinearLayout.LayoutParams(-1, -2))
+        addView(panel(
+            sectionTitle("Send to desktop"),
+            actionButton("Send files to desktop", primary = true) {
+                if (!canSendToDesktop()) return@actionButton
+                startActivityForResult(DesktopShare.filePickerIntent(), pickFileRequest)
+            },
+            actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() },
+        ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        addView(navigationGroup("Phone sharing",
+            menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
+            menuButton("Contacts", "Share contacts with your desktop") { showPage(contactsPage) },
+            menuButton("Activity", "Transfers and service status") { showPage(activityPage) },
+        ))
+        addView(navigationGroup("Control your laptop",
+            menuButton("Remote desktop", "Screen, mouse and keyboard") { showPage(remoteInputPage) },
+            menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
+            menuButton("Files, power & commands", "Browse files, sleep or power off your laptop") { showPage(remotePage) },
+            menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
+            menuButton("System volume", "Audio output level") { showPage(volumePage) },
+        ))
+        addView(navigationGroup("Settings",
+            menuButton("Connection", "Pairing and network settings") { showPage(connectionPage) },
+            menuButton("Permissions", "Choose what Handover can access") { showPage(permissionsPage) },
+            menuButton("Updates", "App version and downloads") { showPage(updatesPage) },
+            menuButton("Diagnostics", "Notification and media test tools") { showPage(diagnosticsPage) },
+        ))
+    }
+
+    private fun setupWindowAndInsets(savedInstanceState: Bundle?) {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
             View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
