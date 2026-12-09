@@ -1,9 +1,7 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use handover_core::{MediaCommand, MediaControl, MediaSession, PlaybackState};
-use handover_ipc::Client;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use zbus::{
@@ -12,6 +10,7 @@ use zbus::{
 };
 
 use super::CALL_TIMEOUT;
+use super::host::DesktopHost;
 
 pub(crate) const PATH: &str = "/org/mpris/MediaPlayer2";
 pub(crate) const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
@@ -123,7 +122,7 @@ impl Root {
 
 pub(crate) struct Player {
     pub state: Arc<RwLock<State>>,
-    pub socket: PathBuf,
+    pub host: DesktopHost,
     pub commands: Arc<Semaphore>,
 }
 
@@ -158,16 +157,7 @@ impl Player {
                 _ => return Err(unsupported("Seeking is unavailable")),
             }
         };
-        // An IPC reply confirms admission only. Never mutate playback here or
-        // retry a command whose eventual effect may be unknown.
-        match timeout(CALL_TIMEOUT, async {
-            Client::connect_to(self.socket.clone())
-                .await?
-                .media_command(command)
-                .await
-        })
-        .await
-        {
+        match timeout(CALL_TIMEOUT, self.host.execute_media(command)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err(fdo::Error::Failed(
                 "Daemon did not accept the media command".into(),

@@ -1,27 +1,29 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use handover_core::{Capability, Device, DeviceId, MediaSession, MediaSessionId, PlaybackState};
-use handover_ipc::{Client, ServerPayload};
-use tokio::sync::{Semaphore, mpsc, watch};
+use handover_core::{
+    Capability, Device, DeviceEvent, DeviceId, MediaEvent, MediaSession, MediaSessionId,
+    PlaybackState, StateEvent,
+};
+use tokio::sync::{Semaphore, broadcast, watch};
 use tokio::time::timeout;
 use tracing::warn;
 use zbus::{Connection, zvariant::Value};
 
+use super::host::DesktopHost;
 use super::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
-use super::{CALL_TIMEOUT, Error, Reader};
+use super::{CALL_TIMEOUT, Error};
 
 const MAX_PLAYERS: usize = 32;
 const MAX_DEVICES: usize = 64;
 
 /// Export phone media on the supplied session bus, independently of notifications.
-pub async fn run(path: PathBuf, address: String, mut shutdown: watch::Receiver<bool>) {
+pub(crate) async fn run(host: DesktopHost, address: String, mut shutdown: watch::Receiver<bool>) {
     let mut serial = 0u64;
     while !*shutdown.borrow() {
-        if session(path.clone(), &address, &mut shutdown, &mut serial)
+        if session(host.clone(), &address, &mut shutdown, &mut serial)
             .await
             .is_err()
         {
@@ -141,7 +143,7 @@ impl Drop for Export {
 }
 
 struct Registry {
-    path: PathBuf,
+    host: DesktopHost,
     address: String,
     devices: BTreeMap<DeviceId, Device>,
     sessions: BTreeMap<MediaSessionId, MediaSession>,
@@ -207,7 +209,7 @@ impl Registry {
                 }));
                 let player = Player {
                     state: Arc::clone(&state),
-                    socket: self.path.clone(),
+                    host: self.host.clone(),
                     commands: Arc::clone(&self.commands),
                 };
                 let connection = timeout(
@@ -245,81 +247,75 @@ impl Registry {
 }
 
 async fn session(
-    path: PathBuf,
+    host: DesktopHost,
     address: &str,
     shutdown: &mut watch::Receiver<bool>,
     serial: &mut u64,
 ) -> Result<(), Error> {
-    let mut subscription = timeout(CALL_TIMEOUT, async {
-        Client::connect_to(path.clone())
-            .await?
-            .subscribe_media()
-            .await
-    })
-    .await??;
-    let (sender, mut receiver) = mpsc::channel(8);
-    let initial = ServerPayload::Snapshot {
-        devices: std::mem::take(&mut subscription.devices),
-        notifications: vec![],
-        media_sessions: std::mem::take(&mut subscription.media_sessions),
-        calls: vec![],
-        messaging_accounts: vec![],
-        conversations: vec![],
-        typing_states: vec![],
-        read_states: vec![],
-    };
-    let _reader = Reader(tokio::spawn(async move {
-        let mut subscription = subscription;
-        if sender.send(initial).await.is_err() {
-            return;
-        }
-        while let Ok(message) = subscription.next_message().await {
-            if matches!(
-                message.payload,
-                ServerPayload::Snapshot { .. }
-                    | ServerPayload::MediaAdded { .. }
-                    | ServerPayload::MediaUpdated { .. }
-                    | ServerPayload::MediaRemoved { .. }
-                    | ServerPayload::DeviceAdded { .. }
-                    | ServerPayload::DeviceUpdated { .. }
-                    | ServerPayload::DeviceRemoved { .. }
-            ) && sender.send(message.payload).await.is_err()
-            {
-                return;
-            }
-        }
-    }));
+    let mut events = host.subscribe();
     let mut registry = Registry {
-        path,
+        host: host.clone(),
         address: address.into(),
         devices: BTreeMap::new(),
         sessions: BTreeMap::new(),
         exports: BTreeMap::new(),
         commands: Arc::new(Semaphore::new(1)),
     };
+    let apply_snapshot = |registry: &mut Registry, snapshot: crate::state::StateSnapshot| {
+        registry.devices = snapshot
+            .devices
+            .into_iter()
+            .take(MAX_DEVICES)
+            .map(|device| (device.id.clone(), device))
+            .collect();
+        registry.sessions = snapshot
+            .media_sessions
+            .into_iter()
+            .take(MAX_PLAYERS)
+            .map(|session| (session.id.clone(), session))
+            .collect();
+    };
     let outcome = async {
+        apply_snapshot(&mut registry, host.snapshot());
+        timeout(CALL_TIMEOUT, registry.refresh(serial)).await??;
         loop {
             tokio::select! {
-                update = receiver.recv() => {
-                    match update.ok_or("daemon disconnected")? {
-                        ServerPayload::Snapshot { devices, media_sessions, .. } => {
-                            registry.devices = devices.into_iter().take(MAX_DEVICES).map(|device| (device.id.clone(), device)).collect();
-                            registry.sessions = media_sessions.into_iter().take(MAX_PLAYERS).map(|session| (session.id.clone(), session)).collect();
+                event = events.recv() => {
+                    let changed = match event {
+                        Ok(StateEvent::Device(DeviceEvent::Added(device) | DeviceEvent::Updated(device))) => {
+                            if registry.devices.contains_key(&device.id) || registry.devices.len() < MAX_DEVICES {
+                                registry.devices.insert(device.id.clone(), device);
+                            }
+                            true
                         }
-                        ServerPayload::DeviceAdded { device } | ServerPayload::DeviceUpdated { device } => {
-                            if registry.devices.contains_key(&device.id) || registry.devices.len() < MAX_DEVICES { registry.devices.insert(device.id.clone(), device); }
-                        }
-                        ServerPayload::DeviceRemoved { device_id } => {
+                        Ok(StateEvent::Device(DeviceEvent::Removed(device_id))) => {
                             registry.devices.remove(&device_id);
                             registry.sessions.retain(|id, _| id.device_id != device_id);
+                            true
                         }
-                        ServerPayload::MediaAdded { media_session } | ServerPayload::MediaUpdated { media_session } => {
-                            if registry.sessions.contains_key(&media_session.id) || registry.sessions.len() < MAX_PLAYERS { registry.sessions.insert(media_session.id.clone(), media_session); }
+                        Ok(StateEvent::Media(MediaEvent::Added(media_session) | MediaEvent::Updated(media_session))) => {
+                            if registry.sessions.contains_key(&media_session.id) || registry.sessions.len() < MAX_PLAYERS {
+                                registry.sessions.insert(media_session.id.clone(), media_session);
+                            }
+                            true
                         }
-                        ServerPayload::MediaRemoved { media_session_id } => { registry.sessions.remove(&media_session_id); }
-                        _ => {}
+                        Ok(StateEvent::Media(MediaEvent::Removed(media_session_id))) => {
+                            registry.sessions.remove(&media_session_id);
+                            true
+                        }
+                        Ok(_) => false,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            events = host.subscribe();
+                            apply_snapshot(&mut registry, host.snapshot());
+                            true
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            return Err::<(), Error>("daemon event bus closed".into());
+                        }
+                    };
+                    if changed {
+                        timeout(CALL_TIMEOUT, registry.refresh(serial)).await??;
                     }
-                    timeout(CALL_TIMEOUT, registry.refresh(serial)).await??;
                 }
                 changed = shutdown.changed() => { if changed.is_err() || *shutdown.borrow() { return Ok::<(), Error>(()); } }
             }

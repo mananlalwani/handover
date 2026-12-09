@@ -25,13 +25,15 @@ fn fixture_state(playback: PlaybackState, controls: &[MediaControl]) -> State {
 }
 
 fn fixture_player(state: State) -> Player {
-    fixture_player_at(state, PathBuf::from("/this/path/must/not/be/used"))
+    let store = Arc::new(RwLock::new(crate::state::StateStore::default()));
+    let (events, _) = tokio::sync::broadcast::channel(8);
+    fixture_player_with_host(state, DesktopHost::new(store, events))
 }
 
-fn fixture_player_at(state: State, socket: PathBuf) -> Player {
+fn fixture_player_with_host(state: State, host: DesktopHost) -> Player {
     Player {
         state: Arc::new(RwLock::new(state)),
-        socket,
+        host,
         commands: Arc::new(Semaphore::new(1)),
     }
 }
@@ -216,45 +218,48 @@ async fn unsupported_controls_and_position_methods_fail_without_ipc() {
 
 #[tokio::test]
 async fn pending_media_command_is_not_retried_or_falsely_applied() {
-    let directory = tempfile::tempdir().unwrap();
-    let socket = directory.path().join("daemon.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let player = Arc::new(fixture_player_at(
+    let store = Arc::new(RwLock::new(crate::state::StateStore::default()));
+    let (events, _) = tokio::sync::broadcast::channel(8);
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(4);
+    let host = DesktopHost::with_hooks(
+        store,
+        events,
+        crate::desktop::host::TestHooks {
+            on_media: Some(Arc::new(move |command| {
+                let cmd_tx = cmd_tx.clone();
+                Box::pin(async move {
+                    let _ = cmd_tx.send(command).await;
+                    std::future::pending::<Result<(), crate::desktop::Error>>().await
+                })
+            })),
+            ..Default::default()
+        },
+    );
+    let player = Arc::new(fixture_player_with_host(
         fixture_state(
             PlaybackState::Playing,
             &[MediaControl::Pause, MediaControl::Next],
         ),
-        socket,
+        host,
     ));
 
     let pending_player = Arc::clone(&player);
     let pause = tokio::spawn(async move { pending_player.pause().await });
-    let (mut command_socket, _) =
-        tokio::time::timeout(std::time::Duration::from_secs(1), listener.accept())
-            .await
-            .expect("pause command should connect")
-            .unwrap();
-    let request: handover_ipc::Request =
-        handover_ipc::read_json_line(&mut tokio::io::BufReader::new(&mut command_socket))
-            .await
-            .unwrap()
-            .unwrap();
-    assert!(matches!(
-        request.method,
-        handover_ipc::Method::MediaControl {
-            command: MediaCommand::Pause { .. }
-        }
-    ));
+    let command = tokio::time::timeout(std::time::Duration::from_secs(1), cmd_rx.recv())
+        .await
+        .expect("pause command should reach host")
+        .unwrap();
+    assert!(matches!(command, MediaCommand::Pause { .. }));
 
     assert!(matches!(
         player.next().await,
         Err(fdo::Error::LimitsExceeded(_))
     ));
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept(),)
+        tokio::time::timeout(std::time::Duration::from_millis(150), cmd_rx.recv())
             .await
             .is_err(),
-        "second control must not open another IPC connection"
+        "second control must not invoke host while another command is pending"
     );
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(4), pause)
@@ -268,7 +273,7 @@ async fn pending_media_command_is_not_retried_or_falsely_applied() {
         "accepted command timeout must not mutate observed playback state"
     );
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept(),)
+        tokio::time::timeout(std::time::Duration::from_millis(150), cmd_rx.recv())
             .await
             .is_err(),
         "ambiguous command must not be retried"

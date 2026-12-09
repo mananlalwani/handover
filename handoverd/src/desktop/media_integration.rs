@@ -1,20 +1,17 @@
+use super::host::{DesktopHost, TestHooks};
 use super::media_player::{PATH, PLAYER, Player, ROOT, Root, State};
 use super::{CALL_TIMEOUT, integration::private_bus, run_media};
+use crate::state::StateStore;
 use futures_util::StreamExt;
 use handover_core::{
-    Capability, Device, DeviceId, MediaCommand, MediaControl, MediaSession, MediaSessionId,
-    PlaybackState,
-};
-use handover_ipc::{
-    Method, Request, ServerMessage, ServerPayload, read_json_line, write_json_line,
+    Capability, Device, DeviceEvent, DeviceId, MediaCommand, MediaControl, MediaEvent,
+    MediaSession, MediaSessionId, PlaybackState, StateEvent,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tokio::io::BufReader;
-use tokio::net::{UnixListener, UnixStream};
 use tokio::process::Command;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 use tokio::time::timeout;
 use zbus::{Connection, Proxy, proxy::SignalStream, zvariant::OwnedValue};
 
@@ -50,44 +47,49 @@ fn session() -> MediaSession {
     }
 }
 
-async fn send(socket: &mut UnixStream, payload: ServerPayload) {
-    write_json_line(socket, &ServerMessage::new(payload))
-        .await
-        .unwrap();
+fn test_host(
+    devices: Vec<Device>,
+    media: Vec<MediaSession>,
+) -> (
+    DesktopHost,
+    Arc<RwLock<StateStore>>,
+    broadcast::Sender<StateEvent>,
+    mpsc::Receiver<MediaCommand>,
+) {
+    let mut store = StateStore::default();
+    for item in devices {
+        store.apply(StateEvent::Device(DeviceEvent::Added(item)));
+    }
+    for item in media {
+        store.apply(StateEvent::Media(MediaEvent::Added(item)));
+    }
+    let state = Arc::new(RwLock::new(store));
+    let (events, _) = broadcast::channel(64);
+    let (cmd_tx, cmd_rx) = mpsc::channel(16);
+    let host = DesktopHost::with_hooks(
+        Arc::clone(&state),
+        events.clone(),
+        TestHooks {
+            on_media: Some(Arc::new(move |command| {
+                let cmd_tx = cmd_tx.clone();
+                Box::pin(async move {
+                    let _ = cmd_tx.send(command).await;
+                    Ok(())
+                })
+            })),
+            ..Default::default()
+        },
+    );
+    (host, state, events, cmd_rx)
 }
 
-async fn subscribe(listener: &UnixListener, media: Vec<MediaSession>) -> UnixStream {
-    let (mut stream, _) = timeout(Duration::from_secs(6), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let request: Request = read_json_line(&mut BufReader::new(&mut stream))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        request.method,
-        Method::Subscribe {
-            shares: false,
-            media: true,
-            messages: false
-        }
-    );
-    send(
-        &mut stream,
-        ServerPayload::Subscribed {
-            devices: vec![device()],
-            notifications: vec![],
-            media_sessions: media,
-            calls: vec![],
-            messaging_accounts: vec![],
-            conversations: vec![],
-            typing_states: vec![],
-            read_states: vec![],
-        },
-    )
-    .await;
-    stream
+fn emit(
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    event: StateEvent,
+) {
+    state.write().unwrap().apply(event.clone());
+    let _ = events.send(event);
 }
 
 async fn owner(stream: &mut SignalStream<'_>, expected: &str, present: bool) {
@@ -104,28 +106,12 @@ async fn owner(stream: &mut SignalStream<'_>, expected: &str, present: bool) {
     .unwrap();
 }
 
-async fn command(listener: &UnixListener, expected: MediaCommand) {
-    let (mut stream, _) = timeout(CALL_TIMEOUT, listener.accept())
+async fn command(commands: &mut mpsc::Receiver<MediaCommand>, expected: MediaCommand) {
+    let actual = timeout(CALL_TIMEOUT, commands.recv())
         .await
         .unwrap()
         .unwrap();
-    let request: Request = read_json_line(&mut BufReader::new(&mut stream))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        request.method,
-        Method::MediaControl {
-            command: expected.clone()
-        }
-    );
-    send(
-        &mut stream,
-        ServerPayload::MediaAccepted {
-            id: expected.id().clone(),
-        },
-    )
-    .await;
+    assert_eq!(actual, expected);
 }
 
 async fn client(address: &str) -> Connection {
@@ -149,20 +135,17 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     .await
     .unwrap();
     let mut owners = bus.receive_signal("NameOwnerChanged").await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("daemon.sock");
-    let listener = UnixListener::bind(&path).unwrap();
+    let initial = session();
+    let (host, state, bus_events, mut commands) = test_host(vec![device()], vec![initial.clone()]);
     let (shutdown, receiver) = watch::channel(false);
     // The notification service is deliberately absent. Its independent runner
     // must neither hold up the media subscription nor prevent clean shutdown.
     let notification_worker = tokio::spawn(super::run(
-        path.clone(),
+        host.clone(),
         connection.clone(),
         receiver.clone(),
     ));
-    let worker = tokio::spawn(run_media(path, address.clone(), receiver));
-    let initial = session();
-    let mut daemon = subscribe(&listener, vec![initial.clone()]).await;
+    let worker = tokio::spawn(run_media(host, address.clone(), receiver));
     let name = "org.mpris.MediaPlayer2.handover.player1";
     owner(&mut owners, name, true).await;
     let proxy = Proxy::new(&connection, name, PATH, PLAYER).await.unwrap();
@@ -200,7 +183,7 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     let (result, ()) = tokio::join!(
         proxy.call::<_, _, ()>("Pause", &()),
         command(
-            &listener,
+            &mut commands,
             MediaCommand::Pause {
                 id: initial.id.clone()
             }
@@ -217,13 +200,11 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     let mut paused = initial.clone();
     paused.playback = PlaybackState::Paused;
     paused.title = Some("Next track".into());
-    send(
-        &mut daemon,
-        ServerPayload::MediaUpdated {
-            media_session: paused.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Media(MediaEvent::Updated(paused.clone())),
+    );
     let update = timeout(CALL_TIMEOUT, changed.next())
         .await
         .unwrap()
@@ -255,30 +236,26 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     );
     assert!(proxy.set_property("Volume", 0.5f64).await.is_err());
     assert!(
-        timeout(Duration::from_millis(80), listener.accept())
+        timeout(Duration::from_millis(80), commands.recv())
             .await
             .is_err(),
-        "unsupported commands must not reach IPC"
+        "unsupported commands must not reach host"
     );
 
     // Position samples must remain queryable without false metadata or status
     // changes. A subsequent capability update provides an event barrier.
     paused.position_ms = Some(5000);
-    send(
-        &mut daemon,
-        ServerPayload::MediaUpdated {
-            media_session: paused.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Media(MediaEvent::Updated(paused.clone())),
+    );
     paused.controls.insert(MediaControl::Previous);
-    send(
-        &mut daemon,
-        ServerPayload::MediaUpdated {
-            media_session: paused.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Media(MediaEvent::Updated(paused.clone())),
+    );
     let update = timeout(CALL_TIMEOUT, changed.next())
         .await
         .unwrap()
@@ -314,45 +291,36 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
     // Unknown state cannot be projected as Playing, Paused, or Stopped.
     let mut unknown = paused.clone();
     unknown.playback = PlaybackState::Unknown;
-    send(
-        &mut daemon,
-        ServerPayload::MediaUpdated {
-            media_session: unknown,
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Media(MediaEvent::Updated(unknown)),
+    );
     owner(&mut owners, name, false).await;
-    send(
-        &mut daemon,
-        ServerPayload::MediaUpdated {
-            media_session: paused.clone(),
-        },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Media(MediaEvent::Updated(paused.clone())),
+    );
     let second = "org.mpris.MediaPlayer2.handover.player2";
     owner(&mut owners, second, true).await;
     let mut offline = device();
     offline.connected = false;
-    send(
-        &mut daemon,
-        ServerPayload::DeviceUpdated { device: offline },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Device(DeviceEvent::Updated(offline)),
+    );
     owner(&mut owners, second, false).await;
-    send(
-        &mut daemon,
-        ServerPayload::DeviceUpdated { device: device() },
-    )
-    .await;
+    emit(
+        &state,
+        &bus_events,
+        StateEvent::Device(DeviceEvent::Updated(device())),
+    );
     let third = "org.mpris.MediaPlayer2.handover.player3";
     owner(&mut owners, third, true).await;
-    drop(daemon);
-    owner(&mut owners, third, false).await;
-    let _recovered = subscribe(&listener, vec![paused]).await;
-    let fourth = "org.mpris.MediaPlayer2.handover.player4";
-    owner(&mut owners, fourth, true).await;
     shutdown.send(true).unwrap();
-    owner(&mut owners, fourth, false).await;
+    owner(&mut owners, third, false).await;
     timeout(CALL_TIMEOUT, worker).await.unwrap().unwrap();
     timeout(CALL_TIMEOUT, notification_worker)
         .await
@@ -363,9 +331,7 @@ async fn mpris_discovery_commands_updates_and_recovery_use_reported_state() {
 #[tokio::test]
 async fn playerctl_pause_excludes_the_handover_namespace() {
     let (_bus, address) = private_bus().await;
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("daemon.sock");
-    let listener = UnixListener::bind(&path).unwrap();
+    let (host, _state, _bus_events, mut commands) = test_host(vec![device()], vec![session()]);
     let (shutdown, receiver) = watch::channel(false);
     let connection = client(&address).await;
     let bus = Proxy::new(
@@ -377,10 +343,9 @@ async fn playerctl_pause_excludes_the_handover_namespace() {
     .await
     .unwrap();
     let mut owners = bus.receive_signal("NameOwnerChanged").await.unwrap();
-    let worker = tokio::spawn(run_media(path.clone(), address.clone(), receiver));
-    let _daemon = subscribe(&listener, vec![session()]).await;
+    let worker = tokio::spawn(run_media(host.clone(), address.clone(), receiver));
     owner(&mut owners, "org.mpris.MediaPlayer2.handover.player1", true).await;
-    // A normal Linux player shares the test IPC sink, making the selected
+    // A normal Linux player shares the test command sink, making the selected
     // target observable without launching or controlling a real player.
     let mut local = session();
     local.id.device_id = DeviceId::new("linux-fixture");
@@ -400,7 +365,7 @@ async fn playerctl_pause_excludes_the_handover_namespace() {
             PATH,
             Player {
                 state,
-                socket: path,
+                host,
                 commands: Arc::new(Semaphore::new(1)),
             },
         )
@@ -413,7 +378,7 @@ async fn playerctl_pause_excludes_the_handover_namespace() {
             .env("DBUS_SESSION_BUS_ADDRESS", &address)
             .args(["--all-players", "--ignore-player=handover", "pause"])
             .output(),
-        command(&listener, MediaCommand::Pause { id: local.id }),
+        command(&mut commands, MediaCommand::Pause { id: local.id }),
     );
     let output = output.expect("playerctl is required for MPRIS integration tests");
     assert!(
@@ -422,7 +387,7 @@ async fn playerctl_pause_excludes_the_handover_namespace() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        timeout(Duration::from_millis(80), listener.accept())
+        timeout(Duration::from_millis(80), commands.recv())
             .await
             .is_err(),
         "the phone player must not be paused"
