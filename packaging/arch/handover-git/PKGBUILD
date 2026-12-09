@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Android and Linux continuity daemon and CLI'
 arch=('x86_64' 'aarch64')
 url='https://github.com/mananlalwani/handover'
-license=('MIT')
+license=('MIT' 'Apache-2.0')
 depends=('gcc-libs' 'glibc' 'openssl' 'dbus' 'gtk4' 'libadwaita' 'libheif')
 makedepends=('git' 'rust' 'cargo' 'cmake')
 optdepends=(
@@ -47,6 +47,7 @@ package() {
   make PREFIX=/usr DESTDIR="$pkgdir" \
     GOOGLE_MESSAGES_SETUP=1 \
     USER_DATA_HOME=/usr/share \
+    LICENSE_DIR="$pkgdir/usr/share/licenses/$pkgname" \
     USER_UNIT_DIR="$pkgdir/usr/lib/systemd/user" \
     UNIT_SRC=packaging/systemd/handoverd.service \
     DESKTOP_UNIT_SRC=packaging/systemd/handover-desktop.service \

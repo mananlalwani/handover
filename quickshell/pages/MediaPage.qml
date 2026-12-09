@@ -203,7 +203,8 @@ Rectangle {
                         onActivated: {
                             const selected = currentIndex;
                             const offset = playerUnavailable() ? 1 : 0;
-                            const confirmedIndex = playerUnavailable() ? 0 : audioSnapshot.settings.playback.kind === "player" ? audioSnapshot.players.findIndex((p) => p.id === audioSnapshot.settings.playback.id) + 1 + offset : offset;
+                            const playback = audioSnapshot && audioSnapshot.settings ? audioSnapshot.settings.playback : null;
+                            const confirmedIndex = playerUnavailable() ? 0 : (playback && playback.kind === "player" ? audioSnapshot.players.findIndex((p) => p.id === playback.id) + 1 + offset : offset);
                             currentIndex = confirmedIndex;
                             if (selected === offset) HandoverService.configureAudioRouting({ playback: { kind: "automatic" } });
                             else {
@@ -250,7 +251,7 @@ Rectangle {
                     Timer {
                         interval: 1000
                         repeat: true
-                        running: true
+                        running: window.page === "media"
                         onTriggered: parent.currentTimeMs = Date.now()
                     }
 

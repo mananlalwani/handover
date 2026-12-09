@@ -80,6 +80,8 @@ Singleton {
     }
 
     function contactLabel(participant) {
+        if (!participant)
+            return "";
         if (participant.is_self)
             return "You";
         const contact = contactForParticipant(participant);
@@ -459,8 +461,11 @@ Singleton {
             for (const previous of activeRequests.slice()) {
                 if (previous.method === method && !previous.owner
                         && previous.fields.account_id === (fields || {}).account_id
-                        && previous.fields.limit_mib === undefined)
+                        && previous.fields.limit_mib === undefined) {
                     finishRequest(previous);
+                    if (method === "messages.archive_settings")
+                        archiveSettingsFinished(false, false, "");
+                }
             }
         }
         if (activeRequests.length >= maxRequests) {
@@ -1296,6 +1301,8 @@ Singleton {
             }
             break;
         case "accounts":
+            if (Array.isArray(message.accounts))
+                messagingAccounts = message.accounts;
             break;
         case "conversations":
             for (const conversation of message.conversations || [])

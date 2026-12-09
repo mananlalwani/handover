@@ -114,6 +114,18 @@ Rectangle {
 
                 }
 
+                Connections {
+                    target: HandoverService
+                    function onCommandFinished(method, notificationId, success, error) {
+                        if (method === "notification.reply" && success
+                                && notificationId && note && note.id
+                                && notificationId.device_id === note.id.device_id
+                                && notificationId.local_id === note.id.local_id) {
+                            itemReply.text = "";
+                        }
+                    }
+                }
+
             }
 
         }
@@ -124,22 +136,6 @@ Rectangle {
             text: "No active notifications"
         }
 
-        InputField {
-            id: replyField
-
-            visible: false
-        }
-
-    }
-
-    Connections {
-        function onCommandFinished(method, notificationId, success, error) {
-            if (method === "notification.reply" && success)
-                replyField.text = "";
-
-        }
-
-        target: HandoverService
     }
 
 }
