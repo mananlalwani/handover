@@ -813,43 +813,47 @@ impl Window {
         self.request(Request::DeleteConversation(id.clone()));
         self.render_status();
     }
-    pub(super) fn open_new_conversation_dialog(self: &Rc<Self>) {
-        let (online_accounts, contacts) = {
-            let model = self.model.borrow();
-            if !model.connected {
-                return;
-            }
-            let online = model
-                .accounts
-                .iter()
-                .filter(|account| account.connected && account.authenticated)
-                .map(|account| (account.id.clone(), account.label.clone()))
-                .collect::<Vec<_>>();
-            let mut entries = Vec::new();
-            let mut seen = BTreeSet::new();
-            for contact in &model.contacts {
-                for phone in &contact.phones {
-                    let trimmed = phone.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let dedupe = crate::messages::contact_photos::key(trimmed)
-                        .unwrap_or_else(|| trimmed.to_owned());
-                    if seen.insert(dedupe) {
-                        entries.push((contact.display_name.clone(), trimmed.to_owned()));
-                    }
+    fn collect_new_conversation_targets(
+        &self,
+    ) -> Option<(Vec<OnlineAccount>, Vec<RecipientChoice>)> {
+        let model = self.model.borrow();
+        if !model.connected {
+            return None;
+        }
+        let online = model
+            .accounts
+            .iter()
+            .filter(|account| account.connected && account.authenticated)
+            .map(|account| (account.id.clone(), account.label.clone()))
+            .collect::<Vec<_>>();
+        if online.is_empty() {
+            return None;
+        }
+        let mut entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        for contact in &model.contacts {
+            for phone in &contact.phones {
+                let trimmed = phone.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if seen.insert(new_conversation_address_key(trimmed)) {
+                    entries.push((contact.display_name.clone(), trimmed.to_owned()));
                 }
             }
-            entries.sort_by(|a, b| {
-                a.0.to_lowercase()
-                    .cmp(&b.0.to_lowercase())
-                    .then_with(|| a.1.cmp(&b.1))
-            });
-            (online, entries)
-        };
-        if online_accounts.is_empty() {
-            return;
         }
+        entries.sort_by(|a, b| {
+            a.0.to_lowercase()
+                .cmp(&b.0.to_lowercase())
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        Some((online, entries))
+    }
+
+    pub(super) fn open_new_conversation_dialog(self: &Rc<Self>) {
+        let Some((online_accounts, contacts)) = self.collect_new_conversation_targets() else {
+            return;
+        };
         let dialog = gtk::Window::builder()
             .title("New conversation")
             .transient_for(&self.window)
@@ -939,23 +943,6 @@ impl Window {
         let visible_contacts: Rc<RefCell<Vec<(String, String)>>> =
             Rc::new(RefCell::new(Vec::new()));
 
-        let address_key = |value: &str| -> String {
-            crate::messages::contact_photos::key(value).unwrap_or_else(|| value.trim().to_owned())
-        };
-        let parse_phone_addresses = |raw: &str| -> Vec<String> {
-            raw.split([',', ';'])
-                .map(str::trim)
-                .filter(|item| {
-                    !item.is_empty()
-                        && item.chars().any(|c| c.is_ascii_digit())
-                        && item
-                            .chars()
-                            .all(|c| c.is_ascii_digit() || c.is_whitespace() || "+()-.".contains(c))
-                })
-                .map(str::to_string)
-                .collect()
-        };
-
         let update_start: Rc<dyn Fn()> = {
             let selected = selected.clone();
             let entry_weak = entry.downgrade();
@@ -983,67 +970,12 @@ impl Window {
                 let Some(list) = list_weak.upgrade() else {
                     return;
                 };
-                while let Some(child) = list.first_child() {
-                    list.remove(&child);
-                }
                 let query = entry_weak
                     .upgrade()
                     .map(|entry| entry.text().to_string())
                     .unwrap_or_default();
-                let selected_keys = selected
-                    .borrow()
-                    .iter()
-                    .map(|(_, phone)| address_key(phone))
-                    .collect::<BTreeSet<_>>();
-                let terms = query
-                    .split_whitespace()
-                    .map(str::to_lowercase)
-                    .collect::<Vec<_>>();
-                let mut shown = Vec::new();
-                for (name, phone) in contacts.iter() {
-                    if selected_keys.contains(&address_key(phone)) {
-                        continue;
-                    }
-                    let name_lower = name.to_lowercase();
-                    let phone_lower = phone.to_lowercase();
-                    let phone_digits = phone
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .collect::<String>();
-                    let matched = terms.iter().all(|term| {
-                        let digits = term
-                            .chars()
-                            .filter(char::is_ascii_digit)
-                            .collect::<String>();
-                        name_lower.contains(term)
-                            || phone_lower.contains(term)
-                            || (!digits.is_empty() && phone_digits.contains(&digits))
-                    });
-                    if !matched {
-                        continue;
-                    }
-                    let row_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                    row_box.set_margin_top(6);
-                    row_box.set_margin_bottom(6);
-                    row_box.set_margin_start(10);
-                    row_box.set_margin_end(10);
-                    let name_label = gtk::Label::new(Some(name));
-                    name_label.set_xalign(0.0);
-                    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    let phone_label = gtk::Label::new(Some(phone));
-                    phone_label.set_xalign(0.0);
-                    phone_label.add_css_class("dim-label");
-                    phone_label.add_css_class("caption");
-                    row_box.append(&name_label);
-                    row_box.append(&phone_label);
-                    let row = gtk::ListBoxRow::new();
-                    row.set_child(Some(&row_box));
-                    list.append(&row);
-                    shown.push((name.clone(), phone.clone()));
-                    if shown.len() >= 40 {
-                        break;
-                    }
-                }
+                let shown =
+                    rebuild_contact_picker_list(&list, &contacts, &selected.borrow(), &query);
                 if let Some(scroll) = scroll_weak.upgrade() {
                     scroll.set_visible(!shown.is_empty());
                 }
@@ -1051,8 +983,7 @@ impl Window {
             })
         };
 
-        type CallbackSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
-        let rebuild_chips: CallbackSlot = Rc::new(RefCell::new(None));
+        let rebuild_chips: Rc<CallbackSlot> = Rc::new(RefCell::new(None));
         {
             let selected = selected.clone();
             let chips_weak = chips.downgrade();
@@ -1063,38 +994,13 @@ impl Window {
                 let Some(chips) = chips_weak.upgrade() else {
                     return;
                 };
-                while let Some(child) = chips.first_child() {
-                    chips.remove(&child);
-                }
-                let items = selected.borrow().clone();
-                chips.set_visible(!items.is_empty());
-                for (index, (label, phone)) in items.into_iter().enumerate() {
-                    let text = if label.is_empty() {
-                        format!("{phone} ×")
-                    } else {
-                        format!("{label} ×")
-                    };
-                    let pill = gtk::Button::with_label(&text);
-                    pill.set_tooltip_text(Some(&format!("Remove {phone}")));
-                    pill.add_css_class("pill");
-                    let selected = selected.clone();
-                    let self_slot = self_slot.clone();
-                    let update_start = update_start.clone();
-                    let rebuild_list = rebuild_list.clone();
-                    pill.connect_clicked(move |_| {
-                        if index < selected.borrow().len() {
-                            selected.borrow_mut().remove(index);
-                        }
-                        if let Some(slot) = self_slot.upgrade()
-                            && let Some(refresh) = slot.borrow().as_ref().cloned()
-                        {
-                            refresh();
-                        }
-                        rebuild_list();
-                        update_start();
-                    });
-                    chips.insert(&pill, -1);
-                }
+                rebuild_recipient_chips(
+                    &chips,
+                    &selected,
+                    &self_slot,
+                    &rebuild_list,
+                    &update_start,
+                );
             }));
         }
 
@@ -1112,13 +1018,13 @@ impl Window {
                 if index < 0 {
                     return;
                 }
-                let picked = visible_contacts.borrow().get(index as usize).cloned();
-                if let Some((name, phone)) = picked {
-                    let key = address_key(&phone);
+                if let Some((name, phone)) = visible_contacts.borrow().get(index as usize).cloned()
+                {
+                    let key = new_conversation_address_key(&phone);
                     if !selected
                         .borrow()
                         .iter()
-                        .any(|(_, existing)| address_key(existing) == key)
+                        .any(|(_, existing)| new_conversation_address_key(existing) == key)
                     {
                         selected.borrow_mut().push((name, phone));
                     }
@@ -1163,13 +1069,13 @@ impl Window {
             let mut addresses = Vec::new();
             let mut seen = BTreeSet::new();
             for (_, phone) in selected.borrow().iter() {
-                if seen.insert(address_key(phone)) {
+                if seen.insert(new_conversation_address_key(phone)) {
                     addresses.push(phone.clone());
                 }
             }
             if let Some(entry) = entry_weak.upgrade() {
                 for phone in parse_phone_addresses(entry.text().as_str()) {
-                    if seen.insert(address_key(&phone)) {
+                    if seen.insert(new_conversation_address_key(&phone)) {
                         addresses.push(phone);
                     }
                 }
@@ -1483,5 +1389,133 @@ impl Window {
             }
             index += direction;
         }
+    }
+}
+
+type OnlineAccount = (MessagingAccountId, String);
+type RecipientChoice = (String, String);
+type CallbackSlot = RefCell<Option<Rc<dyn Fn()>>>;
+
+fn new_conversation_address_key(value: &str) -> String {
+    crate::messages::contact_photos::key(value).unwrap_or_else(|| value.trim().to_owned())
+}
+
+fn parse_phone_addresses(raw: &str) -> Vec<String> {
+    raw.split([',', ';'])
+        .map(str::trim)
+        .filter(|item| {
+            !item.is_empty()
+                && item.chars().any(|c| c.is_ascii_digit())
+                && item
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c.is_whitespace() || "+()-.".contains(c))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn rebuild_contact_picker_list(
+    list: &gtk::ListBox,
+    contacts: &[(String, String)],
+    selected: &[(String, String)],
+    query: &str,
+) -> Vec<(String, String)> {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    let selected_keys = selected
+        .iter()
+        .map(|(_, phone)| new_conversation_address_key(phone))
+        .collect::<BTreeSet<_>>();
+    let terms = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    let mut shown = Vec::new();
+    for (name, phone) in contacts {
+        if selected_keys.contains(&new_conversation_address_key(phone)) {
+            continue;
+        }
+        let name_lower = name.to_lowercase();
+        let phone_lower = phone.to_lowercase();
+        let phone_digits = phone
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>();
+        let matched = terms.iter().all(|term| {
+            let digits = term
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>();
+            name_lower.contains(term)
+                || phone_lower.contains(term)
+                || (!digits.is_empty() && phone_digits.contains(&digits))
+        });
+        if !matched {
+            continue;
+        }
+        let row_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        row_box.set_margin_top(6);
+        row_box.set_margin_bottom(6);
+        row_box.set_margin_start(10);
+        row_box.set_margin_end(10);
+        let name_label = gtk::Label::new(Some(name));
+        name_label.set_xalign(0.0);
+        name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let phone_label = gtk::Label::new(Some(phone));
+        phone_label.set_xalign(0.0);
+        phone_label.add_css_class("dim-label");
+        phone_label.add_css_class("caption");
+        row_box.append(&name_label);
+        row_box.append(&phone_label);
+        let row = gtk::ListBoxRow::new();
+        row.set_child(Some(&row_box));
+        list.append(&row);
+        shown.push((name.clone(), phone.clone()));
+        if shown.len() >= 40 {
+            break;
+        }
+    }
+    shown
+}
+
+fn rebuild_recipient_chips(
+    chips: &gtk::FlowBox,
+    selected: &Rc<RefCell<Vec<RecipientChoice>>>,
+    self_slot: &std::rc::Weak<CallbackSlot>,
+    rebuild_list: &Rc<dyn Fn()>,
+    update_start: &Rc<dyn Fn()>,
+) {
+    while let Some(child) = chips.first_child() {
+        chips.remove(&child);
+    }
+    let items = selected.borrow().clone();
+    chips.set_visible(!items.is_empty());
+    for (index, (label, phone)) in items.into_iter().enumerate() {
+        let text = if label.is_empty() {
+            format!("{phone} ×")
+        } else {
+            format!("{label} ×")
+        };
+        let pill = gtk::Button::with_label(&text);
+        pill.set_tooltip_text(Some(&format!("Remove {phone}")));
+        pill.add_css_class("pill");
+        let selected = selected.clone();
+        let self_slot = self_slot.clone();
+        let update_start = update_start.clone();
+        let rebuild_list = rebuild_list.clone();
+        pill.connect_clicked(move |_| {
+            if index < selected.borrow().len() {
+                selected.borrow_mut().remove(index);
+            }
+            if let Some(slot) = self_slot.upgrade()
+                && let Some(refresh) = slot.borrow().as_ref().cloned()
+            {
+                refresh();
+            }
+            rebuild_list();
+            update_start();
+        });
+        chips.insert(&pill, -1);
     }
 }

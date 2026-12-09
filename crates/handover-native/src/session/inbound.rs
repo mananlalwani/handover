@@ -109,6 +109,128 @@ impl SessionLoop<'_> {
         }
     }
 
+    fn handle_share_file(
+        &mut self,
+        transfer_id: String,
+        name: String,
+        size: u64,
+    ) -> Result<(), NativeError> {
+        let rejected =
+            if !valid_transfer_id(&transfer_id) || !safe_share_name(&name) || name.len() > 255 {
+                Some(ShareFailure::InvalidResource)
+            } else if size > MAX_SHARE_SIZE {
+                Some(ShareFailure::SizeLimit)
+            } else {
+                None
+            };
+        if let Some(reason) = rejected {
+            let _ = write_frame(
+                self.tls,
+                &Message::ShareResult {
+                    protocol: WIRE_VERSION,
+                    transfer_id,
+                    status: ShareStatus::Failed,
+                    reason: Some(reason),
+                },
+            );
+            return Err(NativeError::InvalidFrame);
+        }
+        let deadline = Instant::now() + INBOUND_TRANSFER_DEADLINE;
+        let path = match self
+            .backend
+            .receive_share_file_until(self.tls, &name, size, deadline)
+        {
+            Ok(path) => path,
+            Err(error) => {
+                let reason = match &error {
+                    NativeError::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        ShareFailure::Interrupted
+                    }
+                    NativeError::Io(io)
+                        if matches!(
+                            io.kind(),
+                            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        ShareFailure::TimedOut
+                    }
+                    _ => ShareFailure::Storage,
+                };
+                let _ = write_frame(
+                    self.tls,
+                    &Message::ShareResult {
+                        protocol: WIRE_VERSION,
+                        transfer_id,
+                        status: ShareStatus::Failed,
+                        reason: Some(reason),
+                    },
+                );
+                return Err(error);
+            }
+        };
+        (self.event)(StateEvent::ShareReceived(ReceivedShare {
+            device_id: DeviceId::new(format!("native:{}", self.id)),
+            resource: SharedResource::File {
+                path: path.to_string_lossy().into_owned(),
+            },
+        }));
+        write_frame(
+            self.tls,
+            &Message::ShareResult {
+                protocol: WIRE_VERSION,
+                transfer_id,
+                status: ShareStatus::Completed,
+                reason: None,
+            },
+        )
+    }
+
+    fn handle_filesystem_list(
+        &mut self,
+        request_id: String,
+        path: String,
+    ) -> Result<(), NativeError> {
+        if !valid_transfer_id(&request_id) {
+            return Err(NativeError::InvalidFrame);
+        }
+        let response = match list_local_directory(&self.id, &path) {
+            Ok(mut entries) => {
+                let mut response = Message::FilesystemEntries {
+                    protocol: WIRE_VERSION,
+                    request_id: request_id.clone(),
+                    path: path.clone(),
+                    entries: Vec::new(),
+                    cursor_next: None,
+                };
+                while !entries.is_empty() {
+                    let candidate = Message::FilesystemEntries {
+                        protocol: WIRE_VERSION,
+                        request_id: request_id.clone(),
+                        path: path.clone(),
+                        entries: entries.clone(),
+                        cursor_next: None,
+                    };
+                    if serde_json::to_vec(&candidate)
+                        .is_ok_and(|encoded| encoded.len() <= MAX_FRAME)
+                    {
+                        response = candidate;
+                        break;
+                    }
+                    let next_len = (entries.len() / 2).max(entries.len() - 1);
+                    entries.truncate(next_len);
+                }
+                response
+            }
+            Err(_) => Message::FilesystemFailure {
+                protocol: WIRE_VERSION,
+                request_id,
+                reason: "unavailable".into(),
+                path: Some(path),
+            },
+        };
+        write_frame(self.tls, &response)
+    }
+
     fn handle_share_or_file(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
             Message::ShareUrl {
@@ -148,80 +270,7 @@ impl SessionLoop<'_> {
                 name,
                 size,
                 ..
-            } => {
-                let rejected = if !valid_transfer_id(&transfer_id)
-                    || !safe_share_name(&name)
-                    || name.len() > 255
-                {
-                    Some(ShareFailure::InvalidResource)
-                } else if size > MAX_SHARE_SIZE {
-                    Some(ShareFailure::SizeLimit)
-                } else {
-                    None
-                };
-                if let Some(reason) = rejected {
-                    let _ = write_frame(
-                        self.tls,
-                        &Message::ShareResult {
-                            protocol: WIRE_VERSION,
-                            transfer_id,
-                            status: ShareStatus::Failed,
-                            reason: Some(reason),
-                        },
-                    );
-                    return Err(NativeError::InvalidFrame);
-                }
-                let deadline = Instant::now() + INBOUND_TRANSFER_DEADLINE;
-                let path = match self
-                    .backend
-                    .receive_share_file_until(self.tls, &name, size, deadline)
-                {
-                    Ok(path) => path,
-                    Err(error) => {
-                        let reason = match &error {
-                            NativeError::Io(io)
-                                if io.kind() == std::io::ErrorKind::UnexpectedEof =>
-                            {
-                                ShareFailure::Interrupted
-                            }
-                            NativeError::Io(io)
-                                if matches!(
-                                    io.kind(),
-                                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                                ) =>
-                            {
-                                ShareFailure::TimedOut
-                            }
-                            _ => ShareFailure::Storage,
-                        };
-                        let _ = write_frame(
-                            self.tls,
-                            &Message::ShareResult {
-                                protocol: WIRE_VERSION,
-                                transfer_id,
-                                status: ShareStatus::Failed,
-                                reason: Some(reason),
-                            },
-                        );
-                        return Err(error);
-                    }
-                };
-                (self.event)(StateEvent::ShareReceived(ReceivedShare {
-                    device_id: DeviceId::new(format!("native:{}", self.id)),
-                    resource: SharedResource::File {
-                        path: path.to_string_lossy().into_owned(),
-                    },
-                }));
-                write_frame(
-                    self.tls,
-                    &Message::ShareResult {
-                        protocol: WIRE_VERSION,
-                        transfer_id,
-                        status: ShareStatus::Completed,
-                        reason: None,
-                    },
-                )?;
-            }
+            } => self.handle_share_file(transfer_id, name, size)?,
             Message::ShareResult {
                 protocol: WIRE_VERSION,
                 transfer_id,
@@ -236,9 +285,7 @@ impl SessionLoop<'_> {
                 }
                 let was_pending = self
                     .backend
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lock_inner()
                     .pending_shares
                     .entry(self.id.clone())
                     .or_default()
@@ -265,47 +312,7 @@ impl SessionLoop<'_> {
                 request_id,
                 path,
                 ..
-            } => {
-                if !valid_transfer_id(&request_id) {
-                    return Err(NativeError::InvalidFrame);
-                }
-                let response = match list_local_directory(&self.id, &path) {
-                    Ok(mut entries) => {
-                        let mut response = Message::FilesystemEntries {
-                            protocol: WIRE_VERSION,
-                            request_id: request_id.clone(),
-                            path: path.clone(),
-                            entries: Vec::new(),
-                            cursor_next: None,
-                        };
-                        while !entries.is_empty() {
-                            let candidate = Message::FilesystemEntries {
-                                protocol: WIRE_VERSION,
-                                request_id: request_id.clone(),
-                                path: path.clone(),
-                                entries: entries.clone(),
-                                cursor_next: None,
-                            };
-                            if serde_json::to_vec(&candidate)
-                                .is_ok_and(|encoded| encoded.len() <= MAX_FRAME)
-                            {
-                                response = candidate;
-                                break;
-                            }
-                            let next_len = (entries.len() / 2).max(entries.len() - 1);
-                            entries.truncate(next_len);
-                        }
-                        response
-                    }
-                    Err(_) => Message::FilesystemFailure {
-                        protocol: WIRE_VERSION,
-                        request_id,
-                        reason: "unavailable".into(),
-                        path: Some(path),
-                    },
-                };
-                write_frame(self.tls, &response)?;
-            }
+            } => self.handle_filesystem_list(request_id, path)?,
             Message::FilesystemEntries {
                 protocol: WIRE_VERSION,
                 request_id,
@@ -397,6 +404,40 @@ impl SessionLoop<'_> {
         Ok(true)
     }
 
+    fn emit_device_telemetry(
+        &mut self,
+        battery: Option<BatteryState>,
+        connectivity: Option<ConnectivityState>,
+    ) -> bool {
+        let updated = {
+            let mut inner = self.backend.lock_inner();
+            if !inner.peers.peers.contains_key(&self.id) {
+                return false;
+            }
+            if let Some(battery) = battery {
+                inner.batteries.insert(self.id.clone(), battery);
+            }
+            if let Some(connectivity) = connectivity {
+                inner.connectivity.insert(self.id.clone(), connectivity);
+            }
+            let mut updated = device(
+                &self.peer,
+                true,
+                inner.batteries.get(&self.id).cloned(),
+                inner.notif_enabled.get(&self.id).copied().unwrap_or(false),
+                inner.media_enabled.get(&self.id).copied().unwrap_or(false),
+            );
+            updated.connectivity = inner.connectivity.get(&self.id).copied();
+            if updated.connectivity.is_some() {
+                updated.capabilities.insert(Capability::Connectivity);
+            }
+            updated
+        };
+        // Emit without the lock held: callbacks may call back into the backend.
+        (self.event)(StateEvent::Device(DeviceEvent::Updated(updated)));
+        true
+    }
+
     fn handle_device_or_call(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
             Message::VolumeState {
@@ -418,9 +459,7 @@ impl SessionLoop<'_> {
                     streams,
                 };
                 self.backend
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lock_inner()
                     .volume_states
                     .insert(self.id.clone(), state.clone());
                 (self.event)(StateEvent::DeviceVolume(state));
@@ -436,9 +475,7 @@ impl SessionLoop<'_> {
                 }
                 if self
                     .backend
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lock_inner()
                     .volume_requests
                     .entry(self.id.clone())
                     .or_default()
@@ -554,32 +591,9 @@ impl SessionLoop<'_> {
             } => {
                 let battery = BatteryState::new(percentage, charging)
                     .map_err(|_| NativeError::InvalidFrame)?;
-                let updated = {
-                    let mut inner = self.backend.lock_inner();
-                    if !inner.peers.peers.contains_key(&self.id) {
-                        return Ok(false);
-                    }
-                    inner.batteries.insert(self.id.clone(), battery);
-                    let notifications_supported =
-                        inner.notif_enabled.get(&self.id).copied().unwrap_or(false);
-                    let media_supported =
-                        inner.media_enabled.get(&self.id).copied().unwrap_or(false);
-                    let mut updated = device(
-                        &self.peer,
-                        true,
-                        Some(battery),
-                        notifications_supported,
-                        media_supported,
-                    );
-                    updated.connectivity = inner.connectivity.get(&self.id).copied();
-                    if updated.connectivity.is_some() {
-                        updated.capabilities.insert(Capability::Connectivity);
-                    }
-                    updated
-                };
-                // Emit without the lock held: callbacks may call back
-                // into the backend.
-                (self.event)(StateEvent::Device(DeviceEvent::Updated(updated)));
+                if !self.emit_device_telemetry(Some(battery), None) {
+                    return Ok(false);
+                }
             }
             Message::Connectivity {
                 protocol: WIRE_VERSION,
@@ -592,26 +606,9 @@ impl SessionLoop<'_> {
                     validated,
                     metered,
                 };
-                let updated = {
-                    let mut inner = self.backend.lock_inner();
-                    if !inner.peers.peers.contains_key(&self.id) {
-                        return Ok(false);
-                    }
-                    inner.connectivity.insert(self.id.clone(), connectivity);
-                    let mut updated = device(
-                        &self.peer,
-                        true,
-                        inner.batteries.get(&self.id).cloned(),
-                        inner.notif_enabled.get(&self.id).copied().unwrap_or(false),
-                        inner.media_enabled.get(&self.id).copied().unwrap_or(false),
-                    );
-                    updated.connectivity = Some(connectivity);
-                    updated.capabilities.insert(Capability::Connectivity);
-                    updated
-                };
-                // Emit without the lock held: callbacks may call back
-                // into the backend.
-                (self.event)(StateEvent::Device(DeviceEvent::Updated(updated)));
+                if !self.emit_device_telemetry(None, Some(connectivity)) {
+                    return Ok(false);
+                }
             }
             Message::CallState {
                 protocol: WIRE_VERSION,
@@ -623,9 +620,7 @@ impl SessionLoop<'_> {
                 // guess: storing the received value keeps stamps and the
                 // phone's execution check in one sequence.
                 self.backend
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lock_inner()
                     .call_generations
                     .insert(self.id.clone(), generation);
                 (self.event)(StateEvent::Call(CallEvent::Updated(CallState {
@@ -644,9 +639,7 @@ impl SessionLoop<'_> {
             } => {
                 let pending_action = self
                     .backend
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lock_inner()
                     .pending_call_results
                     .entry(self.id.clone())
                     .or_default()

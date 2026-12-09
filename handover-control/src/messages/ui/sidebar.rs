@@ -106,16 +106,7 @@ impl Window {
         ));
     }
 
-    pub(super) fn render_sidebar(&self) {
-        if let Some(timer) = self.sidebar_timer.borrow_mut().take() {
-            timer.remove();
-        }
-        self.updating.set(true);
-        let selected = self
-            .list
-            .selected_row()
-            .and_then(|row| self.rows.borrow().get(row.index() as usize).cloned());
-        let model = self.model.borrow();
+    fn sync_account_dropdown(&self, model: &Model) {
         let mut labels = vec!["All accounts".to_string()];
         labels.extend(model.accounts.iter().map(|account| {
             format!(
@@ -152,6 +143,102 @@ impl Window {
         if self.accounts.selected() != desired_account {
             self.accounts.set_selected(desired_account);
         }
+    }
+
+    fn conversation_preview_text(&self, model: &Model, conversation: &Conversation) -> String {
+        self.send_draft_preview(model, &conversation.id)
+            .unwrap_or_else(|| {
+                if self.attachments.borrow().contains_key(&conversation.id) {
+                    "Attachment draft".into()
+                } else if model.drafted.contains(&conversation.id) {
+                    "Draft saved".into()
+                } else if let Some(message) =
+                    model.previews.get(&conversation.id).filter(|message| {
+                        conversation
+                            .latest_message_id
+                            .as_ref()
+                            .is_none_or(|latest| latest == &message.id)
+                    })
+                {
+                    if message.deleted {
+                        "Message deleted".into()
+                    } else {
+                        let text = message
+                            .text
+                            .clone()
+                            .filter(|text| !text.is_empty())
+                            .unwrap_or_else(|| {
+                                if message.attachments.is_empty() {
+                                    "Message".into()
+                                } else {
+                                    "Attachment".into()
+                                }
+                            });
+                        if message.sender.is_self {
+                            format!("You: {text}")
+                        } else {
+                            text
+                        }
+                    }
+                } else {
+                    match conversation.transport {
+                        TransportKind::Rcs => "RCS conversation",
+                        TransportKind::Sms => "SMS conversation",
+                        TransportKind::Mms => "MMS conversation",
+                        _ => "Conversation",
+                    }
+                    .into()
+                }
+            })
+    }
+
+    fn set_sidebar_placeholder(&self, model: &Model, query_empty: bool) {
+        let placeholder = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        placeholder.set_margin_top(36);
+        placeholder.set_margin_start(24);
+        placeholder.set_margin_end(24);
+        let icon = gtk::Image::from_icon_name(if query_empty {
+            "chat-message-new-symbolic"
+        } else {
+            "edit-find-symbolic"
+        });
+        icon.set_pixel_size(32);
+        icon.add_css_class("dim-label");
+        placeholder.append(&icon);
+        let title = gtk::Label::new(Some(if model.accounts.is_empty() {
+            "No messaging accounts"
+        } else if query_empty {
+            "No conversations yet"
+        } else {
+            "No saved matches"
+        }));
+        title.add_css_class("heading");
+        title.set_wrap(true);
+        placeholder.append(&title);
+        let description = gtk::Label::new(Some(if model.accounts.is_empty() {
+            "Connect an account from the menu to get started."
+        } else {
+            "Only history saved on this computer is searched."
+        }));
+        description.set_wrap(true);
+        description.set_justify(gtk::Justification::Center);
+        description.add_css_class("dim-label");
+        description.add_css_class("caption");
+        placeholder.append(&description);
+        self.list.set_placeholder(Some(&placeholder));
+    }
+
+    pub(super) fn render_sidebar(&self) {
+        if let Some(timer) = self.sidebar_timer.borrow_mut().take() {
+            timer.remove();
+        }
+        self.updating.set(true);
+        let selected = self
+            .list
+            .selected_row()
+            .and_then(|row| self.rows.borrow().get(row.index() as usize).cloned());
+        let model = self.model.borrow();
+        self.sync_account_dropdown(&model);
         self.sidebar_previews.borrow_mut().clear();
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
@@ -208,51 +295,7 @@ impl Window {
                 conversation_heading = true;
             }
             conversation_matches += 1;
-            let preview = self
-                .send_draft_preview(&model, &conversation.id)
-                .unwrap_or_else(|| {
-                    if self.attachments.borrow().contains_key(&conversation.id) {
-                        "Attachment draft".into()
-                    } else if model.drafted.contains(&conversation.id) {
-                        "Draft saved".into()
-                    } else if let Some(message) =
-                        model.previews.get(&conversation.id).filter(|message| {
-                            conversation
-                                .latest_message_id
-                                .as_ref()
-                                .is_none_or(|latest| latest == &message.id)
-                        })
-                    {
-                        if message.deleted {
-                            "Message deleted".into()
-                        } else {
-                            let text = message
-                                .text
-                                .clone()
-                                .filter(|text| !text.is_empty())
-                                .unwrap_or_else(|| {
-                                    if message.attachments.is_empty() {
-                                        "Message".into()
-                                    } else {
-                                        "Attachment".into()
-                                    }
-                                });
-                            if message.sender.is_self {
-                                format!("You: {text}")
-                            } else {
-                                text
-                            }
-                        }
-                    } else {
-                        match conversation.transport {
-                            TransportKind::Rcs => "RCS conversation",
-                            TransportKind::Sms => "SMS conversation",
-                            TransportKind::Mms => "MMS conversation",
-                            _ => "Conversation",
-                        }
-                        .into()
-                    }
-                });
+            let preview = self.conversation_preview_text(&model, conversation);
             let label = self.add_row(
                 &title,
                 &preview,
@@ -348,39 +391,7 @@ impl Window {
             )));
         }
         if rows.is_empty() {
-            let placeholder = gtk::Box::new(gtk::Orientation::Vertical, 10);
-            placeholder.set_margin_top(36);
-            placeholder.set_margin_start(24);
-            placeholder.set_margin_end(24);
-            let icon = gtk::Image::from_icon_name(if query.is_empty() {
-                "chat-message-new-symbolic"
-            } else {
-                "edit-find-symbolic"
-            });
-            icon.set_pixel_size(32);
-            icon.add_css_class("dim-label");
-            placeholder.append(&icon);
-            let title = gtk::Label::new(Some(if model.accounts.is_empty() {
-                "No messaging accounts"
-            } else if query.is_empty() {
-                "No conversations yet"
-            } else {
-                "No saved matches"
-            }));
-            title.add_css_class("heading");
-            title.set_wrap(true);
-            placeholder.append(&title);
-            let description = gtk::Label::new(Some(if model.accounts.is_empty() {
-                "Connect an account from the menu to get started."
-            } else {
-                "Only history saved on this computer is searched."
-            }));
-            description.set_wrap(true);
-            description.set_justify(gtk::Justification::Center);
-            description.add_css_class("dim-label");
-            description.add_css_class("caption");
-            placeholder.append(&description);
-            self.list.set_placeholder(Some(&placeholder));
+            self.set_sidebar_placeholder(&model, query.is_empty());
         }
         let selected = selected.or_else(|| {
             model
@@ -517,118 +528,19 @@ impl Window {
             }
         }
     }
-    pub(super) fn render_status(&self) {
-        {
-            let model = self.model.borrow();
-            for preview in self.sidebar_previews.borrow_mut().iter_mut() {
-                if let Some(text) = self.send_draft_preview(&model, &preview.conversation) {
-                    preview.text = text;
-                }
-            }
-        }
-        self.render_typing();
-        let model = self.model.borrow();
-        if let Some(action) = self
-            .window
-            .lookup_action("reconnect")
-            .and_downcast::<gio::SimpleAction>()
-        {
-            action.set_enabled(
-                model.connected
-                    && !model.accounts.is_empty()
-                    && !self
-                        .pending
-                        .borrow()
-                        .values()
-                        .any(|request| matches!(request, Request::Sync(_))),
-            );
-        }
-        self.new_conversation.set_sensitive(
-            model.connected
-                && model
-                    .accounts
-                    .iter()
-                    .any(|account| account.connected && account.authenticated),
-        );
-        self.banner.set_revealed(!model.connected);
-        self.stack
-            .set_visible_child_name(if model.selected.is_some() {
-                "thread"
-            } else {
-                "empty"
-            });
-        let title = model
-            .selected
-            .as_ref()
-            .map(|id| self.conversation_label(&model, id))
-            .unwrap_or_else(|| "Messages".into());
-        self.title.set_label(&title);
-        let unread = model
-            .conversations
-            .iter()
-            .filter(|conversation| model.unread_marker(&conversation.id))
-            .count();
-        self.window.set_title(Some(&if unread == 0 {
-            "Handover Messages".into()
-        } else {
-            format!("Handover Messages · {unread} unread conversations")
-        }));
-        let conversation = model.selected.as_ref().and_then(|id| {
-            model
-                .conversations
-                .iter()
-                .find(|conversation| &conversation.id == id)
-        });
-        style_avatar(
-            &self.avatar,
-            &title,
-            conversation.is_some_and(|conversation| conversation.kind == ConversationKind::Group),
-        );
-        self.avatar.set_visible(model.selected.is_some());
-        let photos = conversation
-            .map(|conversation| self.photos.borrow().conversation_photos(conversation))
-            .unwrap_or_default();
-        self.media.avatar_photos(&self.avatar, photos);
-        self.media.schedule(&self.window);
-        let account = model.selected.as_ref().and_then(|id| {
-            model
-                .accounts
-                .iter()
-                .find(|account| account.id == id.account_id)
-        });
-        let connected = model.connected
-            && account.is_some_and(|account| account.connected && account.authenticated);
-        let transport = conversation
-            .map(|conversation| match conversation.transport {
-                TransportKind::Rcs => "RCS",
-                TransportKind::Sms => "SMS",
-                TransportKind::Mms => "MMS",
-                _ => "Messages",
-            })
-            .unwrap_or("");
-        self.subtitle.set_label(if connected {
-            transport
-        } else if model.selected.is_some() {
-            "Offline"
-        } else {
-            ""
-        });
-        self.connection_status.set_visible(model.selected.is_some());
-        self.connection_status
-            .remove_css_class(if connected { "offline" } else { "connected" });
-        self.connection_status
-            .add_css_class(if connected { "connected" } else { "offline" });
-        self.connection_status.set_tooltip_text(Some(if connected {
-            "Account connected"
-        } else {
-            "Account offline. You can still write a draft."
-        }));
+    fn render_conversation_details(
+        &self,
+        model: &Model,
+        title: &str,
+        conversation: Option<&Conversation>,
+        account: Option<&MessagingAccount>,
+    ) {
         let detail = gtk::Box::new(gtk::Orientation::Vertical, 10);
         detail.set_margin_top(16);
         detail.set_margin_bottom(16);
         detail.set_margin_start(16);
         detail.set_margin_end(16);
-        let detail_title = gtk::Label::new(Some(&title));
+        let detail_title = gtk::Label::new(Some(title));
         detail_title.add_css_class("heading");
         detail_title.set_wrap(true);
         detail_title.set_max_width_chars(28);
@@ -694,6 +606,9 @@ impl Window {
         }
         self.details.set_child(Some(&detail));
         self.render_organization();
+    }
+
+    fn render_composer_status(&self, model: &Model) {
         let pending = self.pending.borrow().values().any(|request| match request {
             Request::Send(draft) => Some(&draft.conversation_id) == model.selected.as_ref(),
             Request::Attachment(draft, ..) => {
@@ -832,6 +747,116 @@ impl Window {
                 && status != "Viewing saved message context"
                 && status != "Loading messages…",
         );
+    }
+
+    pub(super) fn render_status(&self) {
+        {
+            let model = self.model.borrow();
+            for preview in self.sidebar_previews.borrow_mut().iter_mut() {
+                if let Some(text) = self.send_draft_preview(&model, &preview.conversation) {
+                    preview.text = text;
+                }
+            }
+        }
+        self.render_typing();
+        let model = self.model.borrow();
+        if let Some(action) = self
+            .window
+            .lookup_action("reconnect")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(
+                model.connected
+                    && !model.accounts.is_empty()
+                    && !self
+                        .pending
+                        .borrow()
+                        .values()
+                        .any(|request| matches!(request, Request::Sync(_))),
+            );
+        }
+        self.new_conversation.set_sensitive(
+            model.connected
+                && model
+                    .accounts
+                    .iter()
+                    .any(|account| account.connected && account.authenticated),
+        );
+        self.banner.set_revealed(!model.connected);
+        self.stack
+            .set_visible_child_name(if model.selected.is_some() {
+                "thread"
+            } else {
+                "empty"
+            });
+        let title = model
+            .selected
+            .as_ref()
+            .map(|id| self.conversation_label(&model, id))
+            .unwrap_or_else(|| "Messages".into());
+        self.title.set_label(&title);
+        let unread = model
+            .conversations
+            .iter()
+            .filter(|conversation| model.unread_marker(&conversation.id))
+            .count();
+        self.window.set_title(Some(&if unread == 0 {
+            "Handover Messages".into()
+        } else {
+            format!("Handover Messages · {unread} unread conversations")
+        }));
+        let conversation = model.selected.as_ref().and_then(|id| {
+            model
+                .conversations
+                .iter()
+                .find(|conversation| &conversation.id == id)
+        });
+        style_avatar(
+            &self.avatar,
+            &title,
+            conversation.is_some_and(|conversation| conversation.kind == ConversationKind::Group),
+        );
+        self.avatar.set_visible(model.selected.is_some());
+        let photos = conversation
+            .map(|conversation| self.photos.borrow().conversation_photos(conversation))
+            .unwrap_or_default();
+        self.media.avatar_photos(&self.avatar, photos);
+        self.media.schedule(&self.window);
+        let account = model.selected.as_ref().and_then(|id| {
+            model
+                .accounts
+                .iter()
+                .find(|account| account.id == id.account_id)
+        });
+        let connected = model.connected
+            && account.is_some_and(|account| account.connected && account.authenticated);
+        let transport = conversation
+            .map(|conversation| match conversation.transport {
+                TransportKind::Rcs => "RCS",
+                TransportKind::Sms => "SMS",
+                TransportKind::Mms => "MMS",
+                _ => "Messages",
+            })
+            .unwrap_or("");
+        self.subtitle.set_label(if connected {
+            transport
+        } else if model.selected.is_some() {
+            "Offline"
+        } else {
+            ""
+        });
+        self.connection_status.set_visible(model.selected.is_some());
+        self.connection_status
+            .remove_css_class(if connected { "offline" } else { "connected" });
+        self.connection_status
+            .add_css_class(if connected { "connected" } else { "offline" });
+        self.connection_status.set_tooltip_text(Some(if connected {
+            "Account connected"
+        } else {
+            "Account offline. You can still write a draft."
+        }));
+        self.render_conversation_details(&model, &title, conversation, account);
+        self.render_composer_status(&model);
     }
     pub(super) fn render_history_status(&self) {
         self.unread_button
