@@ -49,7 +49,7 @@ impl NativeBackend {
         peer: &str,
     ) -> Result<handover_core::RemoteDesktopSession, NativeCommandError> {
         let compatible = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.lock_inner();
             if !inner.active.contains_key(peer) {
                 return Err(NativeCommandError::Offline);
             }

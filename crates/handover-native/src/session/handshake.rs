@@ -53,7 +53,7 @@ impl NativeBackend {
         peer_fp: &str,
         pair_commit: Option<String>,
     ) -> Result<bool, NativeError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if inner.active.contains_key(&peer.id) || !inner.connecting.insert(peer.id.clone()) {
             // A live session for this peer must not be overwritten by a
             // second concurrent connection with the same identity.
@@ -104,7 +104,7 @@ impl NativeBackend {
         let deadline = self
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending
             .get(&peer.id)
             .ok_or(NativeError::InvalidFrame)?
@@ -133,7 +133,7 @@ impl NativeBackend {
                         return Err(NativeError::InvalidFrame);
                     }
                     let bytes = parse_nonce(&peer_nonce).ok_or(NativeError::InvalidFrame)?;
-                    let mut inner = self.inner.lock().unwrap();
+                    let mut inner = self.lock_inner();
                     let candidate = inner
                         .pending
                         .get_mut(&peer.id)
@@ -155,7 +155,7 @@ impl NativeBackend {
                     let expected = self
                         .inner
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .pending
                         .get(&peer.id)
                         .map_or(String::new(), |candidate| candidate.code.clone());
@@ -177,7 +177,7 @@ impl NativeBackend {
                         || e.kind() == std::io::ErrorKind::TimedOut => {}
                 _ => return Err(NativeError::InvalidFrame),
             }
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             if phone_confirmed && inner.pending.get(&peer.id).is_some_and(|p| p.approved) {
                 tls.get_mut().finish_setup()?;
                 let mut peers = inner.peers.clone();

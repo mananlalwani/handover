@@ -69,7 +69,7 @@ impl NativeBackend {
             commit,
             built_at,
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if inner.active.contains_key(peer) {
             let queue = inner.outbox.entry(peer.to_owned()).or_default();
             if queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {

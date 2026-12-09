@@ -65,13 +65,7 @@ class NativeTransport(internal val context: Context) {
         handleAudioCallPhase(frame.optString("phase"))
         if (serverFingerprint != null) send(frame)
     }
-    private var previousAudioCallPhase = "unknown"
-    private fun handleAudioCallPhase(phase: String) {
-        val callEnded = phase == "idle" && previousAudioCallPhase in listOf("ringing", "off_hook")
-        previousAudioCallPhase = phase
-        realtimeAudio.setCallActive(phase in listOf("ringing", "off_hook"))
-        if (callEnded) realtimeAudio.resumeAfterCall()
-    }
+    internal var previousAudioCallPhase = "unknown"
     @Volatile internal var audioControlsServer = false
     @Volatile internal var confirmedAudioStatus: JSONObject? = null
     @Volatile internal var confirmedAudioControls: JSONObject? = null
@@ -81,27 +75,6 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var remoteDesktopHostSupported = false
     @Volatile internal var devUpdateRequestId: String? = null
     @Volatile internal var devUpdateNotice = ""
-    internal fun requestDevUpdate(): Boolean {
-        if (BuildConfig.BUILD_TYPE != "dev" || serverFingerprint == null || devUpdateRequestId != null) return false
-        val expected = pairedOutput() ?: return false
-        @Suppress("DEPRECATION")
-        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
-        val code = if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
-        val id = java.util.UUID.randomUUID().toString().replace("-", "")
-        devUpdateRequestId = id
-        devUpdateNotice = "Requesting the latest Dev build from your laptop…"
-        val queued = sendTo(expected, JSONObject().put("type", "dev_update_request").put("protocol", 1)
-            .put("request_id", id).put("installed_version", code))
-        if (!queued) { devUpdateRequestId = null; return false }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (devUpdateRequestId == id) {
-                devUpdateRequestId = null
-                devUpdateNotice = "No Dev build response. Check the laptop connection."
-                broadcast(ACTION_DEV_UPDATE, JSONObject())
-            }
-        }, 30_000)
-        return true
-    }
     internal val remoteDesktop = RemoteDesktopTransport(this, context)
     internal val realtimeAudio = LaptopRealtimeAudio(context,
         sendAnswer = { id, sdp -> send(JSONObject().put("type", "audio_rtc_answer")
@@ -121,57 +94,6 @@ class NativeTransport(internal val context: Context) {
             send(JSONObject().put("type", "audio_diagnostics").put("protocol", 1)
                 .put("stream_id", id).put("diagnostics", value))
         })
-    internal fun setLaptopAudioStreaming(enabled: Boolean): Boolean {
-        if (!enabled) {
-            // One durable pending stop, including when the control link is down.
-            val request = UUID.randomUUID().toString().replace("-", "")
-            lastAudioRequestId = request
-            audioRequestNotice = "Stop requested; waiting for laptop confirmation."
-            preferences.edit().putString("audio_pause_request", request).commit()
-            stopLaptopAudio()
-            if (connectionState() == "connected" && serverFingerprint != null) {
-                send(JSONObject().put("type", "audio_stream_set").put("protocol", 1).put("enabled", false).put("request_id", request))
-            }
-            return true
-        }
-        if (connectionState() != "connected" || serverFingerprint == null) return false
-        preferences.edit().remove("audio_pause_request").apply()
-        val request = UUID.randomUUID().toString().replace("-", "")
-        lastAudioRequestId = request
-        audioRequestNotice = "Start requested; waiting for laptop confirmation."
-        return send(JSONObject().put("type", "audio_stream_set")
-            .put("protocol", 1).put("enabled", true).put("request_id", request))
-    }
-    internal fun setLaptopAudioProfile(profile: String): Boolean {
-        if (connectionState() != "connected" || profile !in listOf("balanced", "music", "low_delay")) return false
-        val request = UUID.randomUUID().toString().replace("-", "")
-        lastAudioRequestId = request
-        audioRequestNotice = "Preset requested; waiting for laptop confirmation."
-        return send(JSONObject().put("type", "audio_profile_set").put("protocol", 1).put("profile", profile).put("request_id", request))
-    }
-    internal fun laptopAudioStatus(): JSONObject? = confirmedAudioStatus?.let { JSONObject(it.toString()).put("request_notice", audioRequestNotice) }
-
-    internal fun laptopAudioControls(): JSONObject? = confirmedAudioControls?.let { JSONObject(it.toString()) }
-
-    internal fun requestLaptopAudioControls(change: JSONObject? = null): Boolean {
-        if (connectionState() != "connected" || serverFingerprint == null || !audioControlsServer) return false
-        val requestId = UUID.randomUUID().toString().replace("-", "")
-        val message = JSONObject().put("type", "audio_controls_request").put("protocol", 1)
-            .put("request_id", requestId)
-        change?.let { message.put("change", JSONObject(it.toString())) }
-        return send(message)
-    }
-
-    internal fun toggleLaptopPlayback(id: String): Boolean {
-        if (connectionState() != "connected" || serverFingerprint == null || !isTransferId(id)) return false
-        return send(JSONObject().put("type", "audio_playback_toggle")
-            .put("protocol", 1).put("stream_id", id))
-    }
-    internal fun listenDuringCall(enabled: Boolean): Boolean = realtimeAudio.listenDuringCall(enabled)
-
-    internal fun stopLaptopAudio(id: String? = null) {
-        realtimeAudio.stop(id)
-    }
     internal val identity = DeviceIdentityStore(context)
     internal val nsd = context.getSystemService(NsdManager::class.java)
     internal val multicastLock = context.getSystemService(WifiManager::class.java)
@@ -186,7 +108,7 @@ class NativeTransport(internal val context: Context) {
         ArrayBlockingQueue(8), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     internal val fileRequestAborts = java.util.concurrent.ConcurrentHashMap.newKeySet<java.io.Closeable>()
     internal val fileRequestTimeout = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "handover-file-timeout").apply { isDaemon = true } }
-    private val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
+    internal val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "handover-connection-timeout").apply { isDaemon = true }
     }.apply { removeOnCancelPolicy = true }
     internal val transferExpiry = Executors.newSingleThreadScheduledExecutor()
@@ -203,7 +125,7 @@ class NativeTransport(internal val context: Context) {
     ) {
         val closing = AtomicBoolean()
     }
-    @Volatile private var outputSession: OutputSession? = null
+    @Volatile internal var outputSession: OutputSession? = null
     internal val contactsBatchQueued = AtomicBoolean(false)
     @Volatile internal var serverId: String? = null
     @Volatile internal var serverFingerprint: String? = null
@@ -213,15 +135,15 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var ownNonce: String? = null
     @Volatile internal var serverCommit: String? = null
     internal val pairingLock = Any()
-    private val connectionGeneration = java.util.concurrent.atomic.AtomicLong()
+    internal val connectionGeneration = java.util.concurrent.atomic.AtomicLong()
     internal val nearby = NearbyDesktops(this)
     @Volatile internal var qrFingerprint: String? = null
-    private val targets = ConnectionTargets<android.net.Network>()
-    private val reconnectSignal = Object()
-    private var networkRevision = 0L
-    @Volatile private var attemptSocket: Socket? = null
-    @Volatile private var connectionNetwork: android.net.Network? = null
-    @Volatile private var activeTarget: ConnectionTargets.Target<android.net.Network>? = null
+    internal val targets = ConnectionTargets<android.net.Network>()
+    internal val reconnectSignal = Object()
+    internal var networkRevision = 0L
+    @Volatile internal var attemptSocket: Socket? = null
+    @Volatile internal var connectionNetwork: android.net.Network? = null
+    @Volatile internal var activeTarget: ConnectionTargets.Target<android.net.Network>? = null
     @Volatile internal var endpoint: Pair<InetAddress, Int>? = null
     @Volatile internal var workerStarted = false
     @Volatile internal var remoteClipboardHash: String? = null
@@ -460,7 +382,7 @@ class NativeTransport(internal val context: Context) {
         wakeReconnect()
     }
 
-    private fun awaitReconnect(revision: Long) = synchronized(reconnectSignal) {
+    internal fun awaitReconnect(revision: Long) = synchronized(reconnectSignal) {
         if (running && networkRevision == revision) reconnectSignal.wait(RECONNECT_DELAY_MS)
     }
 
@@ -622,148 +544,6 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun connectionLoop() {
-        broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "reconnecting"))
-        while (running) {
-            contactsChunkedSupported = false
-            val revision = synchronized(reconnectSignal) { networkRevision }
-            val generation = connectionGeneration.get()
-            val target = targets.next()
-            var connectingSocket: Socket? = null
-            var setupDeadline: ConnectionSetupDeadline? = null
-            try {
-                if (target == null) {
-                    if (serverFingerprint == null) releaseConnectionWakeLock()
-                    awaitReconnect(revision)
-                    continue
-                }
-                holdConnectionWakeLock()
-                pendingCode = null
-                preferences.edit().remove(PENDING_CODE_KEY).apply()
-                approvalGranted = false
-                serverId = null
-                ownNonce = generatePairingNonce()
-                serverCommit = null
-                runCatching { socket?.close() }
-                connectionNetwork = target.network ?: context.getSystemService(ConnectivityManager::class.java).activeNetwork
-                val connected = connectEndpoint(target.address,
-                    resolve = { host -> target.network?.getAllByName(host) ?: InetAddress.getAllByName(host) },
-                    createSocket = { target.network?.socketFactory?.createSocket() ?: Socket() },
-                    checkActive = { check(running && generation == connectionGeneration.get()) { "Connection cancelled" } },
-                    trackSocket = { attemptSocket = it },
-                )
-                connectingSocket = connected
-                setupDeadline = ConnectionSetupDeadline(connected, connectionTimeout, if (serverFingerprint != null) 15_000 else PAIRING_TIMEOUT_MS)
-                val ssl = sslContext().socketFactory.createSocket(connected, target.address.host, target.address.port, true) as SSLSocket
-                connectingSocket = ssl
-                ssl.enabledProtocols = arrayOf("TLSv1.3")
-                ssl.tcpNoDelay = true
-                ssl.soTimeout = SOCKET_READ_TIMEOUT_MS.toInt()
-                ssl.startHandshake()
-                val certificate = ssl.session.peerCertificates.firstOrNull() as? X509Certificate
-                    ?: throw IOException("Missing peer identity")
-                val stream = BufferedOutputStream(ssl.outputStream)
-                check(generation == connectionGeneration.get()) { "Connection cancelled" }
-                write(stream, hello())
-                val session = synchronized(pairingLock) {
-                    check(generation == connectionGeneration.get()) { "Connection cancelled" }
-                    val attached = attachOutput(ssl, stream, certificate.fingerprint())
-                    attemptSocket = null
-                    endpoint = connected.inetAddress to target.address.port
-                    activeTarget = target
-                    attached
-                }
-                broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
-                if (serverFingerprint != null) nearby.stop()
-                val input = BufferedInputStream(ssl.inputStream)
-                var missedPongs = 0
-                while (!ssl.isClosed) {
-                    val message = try { read(input) } catch (_: SocketTimeoutException) {
-                        if (++missedPongs > 1) break
-                        sendPairing(JSONObject().put("type", "ping").put("protocol", 1))
-                        continue
-                    } ?: break
-                    missedPongs = 0
-                    val type = message.optString("type")
-                    if (!ownsOutput(session, requirePaired = false)) break
-                    if (type in setOf("hello", "pair_open", "paired")) {
-                        synchronized(pairingLock) {
-                            if (ownsOutput(session, requirePaired = false)) {
-                                if (type == "paired" && message.optInt("protocol", -1) == 1 &&
-                                    (approvalGranted || serverFingerprint != null)
-                                ) setupDeadline.complete()
-                                handle(message, input)
-                            }
-                        }
-                    } else if (type in setOf("ping", "pong") || ownsOutput(session)) {
-                        handle(message, input)
-                    }
-                    if (generation != connectionGeneration.get()) break
-                }
-            } catch (error: Exception) {
-                Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
-                synchronized(pairingLock) {
-                    if (generation == connectionGeneration.get()) {
-                        broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
-                    }
-                }
-            } finally {
-                setupDeadline?.close()
-                runCatching { connectingSocket?.close() }
-                attemptSocket = null
-                activeTarget = null
-                connectionNetwork = null
-                devUpdateRequestId = null
-                remoteDesktop.close()
-                RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
-                fileTransfers.closeSession(socket)
-                volumeControlServer = false
-                stopLaptopAudio()
-                contactsChunkedSupported = false
-                broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "offline"))
-                failPendingTransfers(TRANSFER_DISCONNECTED)
-                outputSession = null
-                output = null
-                runCatching { socket?.close() }
-                socket = null
-                pendingCode = null
-                preferences.edit().remove(PENDING_CODE_KEY).apply()
-                approvalGranted = false
-                serverId = null
-                ownNonce = null
-                serverCommit = null
-                if (running) nearby.start()
-                if (serverFingerprint == null) releaseConnectionWakeLock()
-            }
-            if (running) try { awaitReconnect(revision) } catch (_: InterruptedException) { return }
-        }
-    }
-
-    internal fun rememberConnectedEndpoint() {
-        activeTarget?.let { target ->
-            targets.succeeded(target)
-            preferences.edit().putString(LAST_ENDPOINT_KEY, target.address.toString()).apply()
-            persistEndpoints()
-        }
-    }
-
-    @Synchronized
-    internal fun holdConnectionWakeLock() {
-        if (connectionWakeLock?.isHeld == true) return
-        connectionWakeLock = context.getSystemService(android.os.PowerManager::class.java)
-            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Handover:connection")
-            .apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-    }
-
-    @Synchronized
-    internal fun releaseConnectionWakeLock() {
-        runCatching { if (connectionWakeLock?.isHeld == true) connectionWakeLock?.release() }
-        connectionWakeLock = null
-    }
-
     internal fun handle(message: JSONObject, input: BufferedInputStream) {
         handleInbound(message, input)
     }
@@ -920,47 +700,6 @@ class NativeTransport(internal val context: Context) {
         }
     }
 
-    internal fun sslContext(pin: String? = synchronized(pairingLock) { serverFingerprint ?: qrFingerprint }): SSLContext {
-        val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(identity.keyStore(), null)
-        }.keyManagers
-        val trust = pinnedTrustManager(pin)
-        return SSLContext.getInstance("TLSv1.3").apply { init(keyManagers, arrayOf(trust), SecureRandom()) }
-    }
-
-    internal fun pinnedTrustManager(pin: String?): X509TrustManager =
-        // This is deliberately custom: the first pairing handshake has no CA
-        // trust anchor. It accepts only a non-empty, currently valid leaf for
-        // the user-visible pairing ceremony; every subsequent handshake is
-        // restricted to the stored certificate fingerprint. It never accepts
-        // an empty chain and never disables TLS verification for a paired peer.
-        PinnedIdentityTrustManager(pin)
-
-    internal fun peerFingerprint(): String? = (socket?.session?.peerCertificates?.firstOrNull() as? X509Certificate)?.fingerprint()
-
-    internal fun write(output: BufferedOutputStream, message: JSONObject) {
-        val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= MAX_FRAME)
-        output.write(ByteBuffer.allocate(4).putInt(bytes.size).array())
-        output.write(bytes)
-        output.flush()
-    }
-
-    internal fun read(input: BufferedInputStream): JSONObject? {
-        val data = DataInputStream(input)
-        val header = ByteArray(4)
-        val first = input.read()
-        if (first < 0) return null
-        header[0] = first.toByte()
-        try { data.readFully(header, 1, 3) } catch (_: EOFException) { return null }
-        val size = ByteBuffer.wrap(header).int
-        if (size !in 1..MAX_FRAME) return null
-        val payload = ByteArray(size)
-        try { data.readFully(payload) } catch (_: EOFException) { return null }
-        if (!jsonNestingWithin(payload)) return null
-        return runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull()
-    }
-
     internal fun broadcast(action: String, payload: JSONObject) {
         if (action == ACTION_CONNECTION_STATE) {
             connectionStatus = payload.optString("state", "offline")
@@ -1079,13 +818,13 @@ class NativeTransport(internal val context: Context) {
         internal const val PIN_KEY = "server_cert_sha256"
         internal const val PENDING_CODE_KEY = "pending_pair_code"
         private const val MANUAL_ENDPOINT_KEY = "manual_endpoint"
-        private const val LAST_ENDPOINT_KEY = "last_endpoint"
+        internal const val LAST_ENDPOINT_KEY = "last_endpoint"
 
 
 
         fun shouldAutoStartService(pairedFingerprint: String?): Boolean =
             !pairedFingerprint.isNullOrEmpty()
-        private const val MAX_FRAME = 64 * 1024
+        internal const val MAX_FRAME = 64 * 1024
         // Bounded snapshot contract: the whole contacts list must fit
         // one frame with envelope headroom. Per-field caps keep one
         // pathological record from eating the budget.

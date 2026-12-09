@@ -51,7 +51,7 @@ impl NativeBackend {
         change: Option<AudioRoutingChange>,
     ) -> Result<AudioControlsSnapshot, AudioControlFailure> {
         let players = players();
-        let mut router = self.audio_output.lock().unwrap();
+        let mut router = self.lock_audio_output();
         let applications = router.applications();
         if let Some(change) = change {
             let mut settings = router.settings.clone();
@@ -134,7 +134,7 @@ impl NativeBackend {
             .strip_prefix("native:")
             .ok_or(AudioControlFailure::Unavailable)?;
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.lock_inner();
             if !inner.active.contains_key(peer) || !inner.peers.peers.contains_key(peer) {
                 return Err(AudioControlFailure::Unavailable);
             }
@@ -142,10 +142,10 @@ impl NativeBackend {
         self.audio_controls(change)
     }
     pub fn cached_audio_controls(&self) -> Option<AudioControlsSnapshot> {
-        self.audio_output.lock().unwrap().cached.clone()
+        self.lock_audio_output().cached.clone()
     }
     pub fn publish_audio_controls(&self, snapshot: AudioControlsSnapshot, event: &Event) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let peers: Vec<_> = inner
             .active
             .keys()
@@ -184,7 +184,7 @@ impl NativeBackend {
             Ok(snapshot) => (Some(snapshot), None),
             Err(failure) => (None, Some(failure)),
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer) {
             return;
         }

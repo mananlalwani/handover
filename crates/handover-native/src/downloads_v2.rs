@@ -434,14 +434,7 @@ impl DownloadManager {
 
 impl NativeBackend {
     fn lock_downloads(&self) -> std::sync::MutexGuard<'_, DownloadManager> {
-        self.downloads_v2
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Runtime> {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.downloads_v2)
     }
     fn prepare_download_manager(&self) -> Result<(), NativeError> {
         let peers = self.lock_inner().peers.peers.keys().cloned().collect();

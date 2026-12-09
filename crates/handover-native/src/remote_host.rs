@@ -90,7 +90,7 @@ async fn run(
     let name = backend
         .inner
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .peers
         .peers
         .get(peer)

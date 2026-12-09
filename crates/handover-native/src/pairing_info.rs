@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 
 impl NativeBackend {
     pub fn pairing_endpoints(&self) -> Vec<String> {
-        let Some(port) = self.inner.lock().unwrap().listen_port else {
+        let Some(port) = self.lock_inner().listen_port else {
             return Vec::new();
         };
         let mut head = std::ptr::null_mut();

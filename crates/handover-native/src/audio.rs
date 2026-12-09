@@ -64,7 +64,10 @@ impl AudioSession {
     }
     fn finish_startup(&self) {
         if let Some(signal) = &self.startup {
-            *signal.0.lock().unwrap() = true;
+            *signal
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
             signal.1.notify_one();
         }
     }
@@ -125,9 +128,7 @@ impl AudioSession {
 
 impl NativeBackend {
     pub fn audio_streams(&self) -> Vec<AudioStreamStatus> {
-        self.inner
-            .lock()
-            .unwrap()
+        self.lock_inner()
             .audio
             .iter()
             .map(|(peer, a)| a.status(peer, a.phase))
@@ -135,7 +136,7 @@ impl NativeBackend {
     }
     fn publish_audio(&self, peer: &str, event: &Event) {
         let status = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let Some(audio) = inner.audio.get(peer) else {
                 return;
             };
@@ -158,7 +159,7 @@ impl NativeBackend {
         event(StateEvent::AudioStream(status));
     }
     pub(crate) fn audio_stream_result(&self, peer: &str, request_id: String, accepted: bool) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let queue = inner.outbox.entry(peer.to_owned()).or_default();
         if queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {
             queue.push(Message::AudioStreamResult {
@@ -173,12 +174,12 @@ impl NativeBackend {
 
     #[doc(hidden)]
     pub fn use_stub_rtc_for_tests(&self) {
-        self.inner.lock().unwrap().stub_rtc_for_tests = true;
+        self.lock_inner().stub_rtc_for_tests = true;
     }
 
     pub(crate) fn audio_ready(&self, peer: &str, pause_pending: bool, event: &Event) {
         let resume = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let a = inner
                 .audio
                 .entry(peer.to_owned())
@@ -227,7 +228,7 @@ impl NativeBackend {
         let startup: StartupSignal = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let (rtc_control, rtc_input) = crate::audio_rtc::RtcControl::new();
         let (stub_rtc, profile) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let stub_rtc = inner.stub_rtc_for_tests;
             let a = inner.audio.get(peer).ok_or(NativeCommandError::Offline)?;
             if let Some(generation) = recovery
@@ -308,9 +309,14 @@ impl NativeBackend {
         std::thread::spawn(move || {
             let (done, _) = startup
                 .1
-                .wait_timeout_while(startup.0.lock().unwrap(), Duration::from_secs(10), |done| {
-                    !*done
-                })
+                .wait_timeout_while(
+                    startup
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    Duration::from_secs(10),
+                    |done| !*done,
+                )
                 .unwrap();
             if *done {
                 return;
@@ -327,7 +333,7 @@ impl NativeBackend {
         event: Event,
     ) -> Result<(), NativeCommandError> {
         let restart = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let a = inner
                 .audio
                 .get_mut(peer)
@@ -354,7 +360,7 @@ impl NativeBackend {
     }
     pub fn stop_audio(&self, peer: &str, event: Event) -> Result<(), NativeCommandError> {
         let id = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.lock_inner();
             let a = inner
                 .audio
                 .get_mut(peer)
@@ -368,7 +374,7 @@ impl NativeBackend {
         Ok(())
     }
     pub fn audio_stream_is_playing(&self, peer: &str, id: &str) -> bool {
-        self.inner.lock().unwrap().audio.get(peer).is_some_and(|a| {
+        self.lock_inner().audio.get(peer).is_some_and(|a| {
             !id.is_empty()
                 && a.id == id
                 && matches!(

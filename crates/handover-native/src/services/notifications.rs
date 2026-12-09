@@ -65,7 +65,7 @@ impl NativeBackend {
         event: &Arc<dyn Fn(StateEvent) + Send + Sync>,
     ) -> Result<(), NativeError> {
         let notification = normalize_native_notification(peer, &wire)?;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
             return Err(NativeError::InvalidFrame);
         }
@@ -108,7 +108,7 @@ impl NativeBackend {
         {
             return Err(NativeError::InvalidFrame);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         let known = inner
             .notif_keys
             .get_mut(&peer.id)
@@ -143,7 +143,7 @@ impl NativeBackend {
         if !enabled && !notifications.is_empty() {
             return Err(NativeError::InvalidFrame);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
             return Err(NativeError::InvalidFrame);
         }

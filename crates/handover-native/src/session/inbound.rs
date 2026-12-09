@@ -238,7 +238,7 @@ impl SessionLoop<'_> {
                     .backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_shares
                     .entry(self.id.clone())
                     .or_default()
@@ -420,7 +420,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .volume_states
                     .insert(self.id.clone(), state.clone());
                 (self.event)(StateEvent::DeviceVolume(state));
@@ -438,7 +438,7 @@ impl SessionLoop<'_> {
                     .backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .volume_requests
                     .entry(self.id.clone())
                     .or_default()
@@ -532,7 +532,7 @@ impl SessionLoop<'_> {
                 // The phone only requests; the daemon owns the inhibitor.
                 // A release from a peer that never requested is still
                 // accepted so both sides converge on awake policy.
-                let mut inner = self.backend.inner.lock().unwrap();
+                let mut inner = self.backend.lock_inner();
                 if inhibit {
                     inner.screensaver_requests.insert(self.id.clone());
                 } else {
@@ -555,7 +555,7 @@ impl SessionLoop<'_> {
                 let battery = BatteryState::new(percentage, charging)
                     .map_err(|_| NativeError::InvalidFrame)?;
                 let updated = {
-                    let mut inner = self.backend.inner.lock().unwrap();
+                    let mut inner = self.backend.lock_inner();
                     if !inner.peers.peers.contains_key(&self.id) {
                         return Ok(false);
                     }
@@ -593,7 +593,7 @@ impl SessionLoop<'_> {
                     metered,
                 };
                 let updated = {
-                    let mut inner = self.backend.inner.lock().unwrap();
+                    let mut inner = self.backend.lock_inner();
                     if !inner.peers.peers.contains_key(&self.id) {
                         return Ok(false);
                     }
@@ -625,7 +625,7 @@ impl SessionLoop<'_> {
                 self.backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .call_generations
                     .insert(self.id.clone(), generation);
                 (self.event)(StateEvent::Call(CallEvent::Updated(CallState {
@@ -646,7 +646,7 @@ impl SessionLoop<'_> {
                     .backend
                     .inner
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .pending_call_results
                     .entry(self.id.clone())
                     .or_default()
