@@ -19,7 +19,6 @@ BINARIES = (
     "handoverctl",
     "handover-control",
     "handover-messages",
-    "handover-google-messages-helper",
     "handover-google-messages-auth-probe",
 )
 
@@ -47,9 +46,6 @@ def environment():
         env[f"XDG_{name}_HOME"] = str(base / "handover-dev/profile")
     env["PATH"] = str(DATA / "current/bin") + os.pathsep + env.get("PATH", "")
     env["HANDOVER_DEV_BUILD_DIR"] = str(DATA / "current")
-    env["HANDOVER_GMESSAGES_HELPER"] = str(
-        DATA / "current/bin/handover-google-messages-helper"
-    )
     return env
 
 

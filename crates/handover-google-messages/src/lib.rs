@@ -5,6 +5,7 @@
 //! receiver with bounded text sends. Network effects are explicit.
 
 mod actor_identities;
+pub mod contract;
 mod conversation;
 pub mod credential_store;
 pub mod history;
@@ -12,16 +13,23 @@ pub mod login;
 pub mod media;
 mod mutation;
 pub mod native;
+pub mod normalize;
 pub mod pairing;
 mod rcs;
 pub mod receive;
 pub mod registration;
+pub mod secrets;
 mod send;
+pub mod service;
 pub mod session;
 pub mod session_store;
 pub mod setup;
 pub mod sources;
+pub mod staging;
 pub mod updates;
+
+pub use contract::{HELPER_PROTOCOL, HelperCommand, HelperEvent, MAX_BUNDLE_BYTES};
+pub use normalize::{normalize_account, normalize_conversation, normalize_message};
 
 use reqwest::{
     Client,

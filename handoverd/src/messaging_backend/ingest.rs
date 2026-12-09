@@ -289,7 +289,7 @@ async fn ingest_conversations(
     events: &broadcast::Sender<StateEvent>,
     hub: &MessagingHub,
     account: String,
-    conversations: Vec<handover_gmessages::contract::WireConversation>,
+    conversations: Vec<handover_google_messages::contract::WireConversation>,
     full: bool,
     generation: Option<u64>,
 ) {

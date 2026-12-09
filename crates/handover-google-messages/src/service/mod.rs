@@ -4,7 +4,7 @@
 //! License boundary: this binary is MIT and first-party. It contains no
 //! AGPL source, no `mautrix-gmessages` code, and no generated Google protobuf
 //! definitions. It speaks the coarse normalized contract from
-//! [`handover_gmessages::contract`] on stdin/stdout and keeps its own secrets
+//! [`crate::contract`] on stdin/stdout and keeps its own secrets
 //! below that boundary. See `docs/gmessages-helper.md`.
 //!
 //! Scope: this is the process seam, not a finished client. It owns the
@@ -26,18 +26,18 @@ use wire::*;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[cfg(test)]
-use base64::Engine as _;
-use handover_core::messaging::check_account_id;
-use handover_gmessages::contract::{
+use crate::contract::{
     HELPER_PROTOCOL, HelperCommand, HelperEvent, MAX_BUNDLE_BYTES, MAX_HELPER_LINE_BYTES,
     NATIVE_GOOGLE_MESSAGES_HELPER_NAME,
 };
-use handover_google_messages::session_store::SessionStore;
-use handover_google_messages::{
+use crate::session_store::SessionStore;
+use crate::{
     login::{ConfirmedPairing, LoginBootstrap, LoginOutcome, LoginProgress},
     registration::UnpairedRegistration,
 };
+#[cfg(test)]
+use base64::Engine as _;
+use handover_core::messaging::check_account_id;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::{sync::mpsc, task::JoinSet};
 use zeroize::{Zeroize, Zeroizing};
@@ -49,209 +49,75 @@ const HELPER_NAME: &str = NATIVE_GOOGLE_MESSAGES_HELPER_NAME;
 /// Label for a saved registration that has no confirmed phone pairing.
 const ACCOUNT_LABEL: &str = "Google Messages (not paired)";
 
-/// Stable reason for any command this helper cannot serve. Deliberately a
+/// Stable reason for any command this service cannot serve. Deliberately a
 /// constant: per-command prose would leak account and message material into
 /// the daemon's error path.
 const UNAVAILABLE: &str = "capability not available in the native helper";
 
-#[tokio::main]
-async fn main() {
-    let operation = std::env::args().nth(1);
-    if matches!(
-        operation.as_deref(),
-        Some(
-            "--probe-startup"
-                | "--probe-renew-registration"
-                | "--check-recovery"
-                | "--probe-conversations"
-                | "--probe-history"
-                | "--probe-media"
-                | "--probe-updates"
-        )
-    ) {
-        let result = async {
-            let store = SessionStore::default_store()
-                .map_err(|_| handover_google_messages::ProbeError::SessionStoreFailed)?;
-            let mut pairings = ConfirmedPairing::restore_all(&store)?;
-            if pairings.len() != 1 {
-                return Err(handover_google_messages::ProbeError::AmbiguousRegistration);
+/// Run the native Google Messages service in-process.
+///
+/// The service emits `HelperEvent::Hello` after receiving `HelperCommand::Hello`,
+/// then streams account, conversation, message, and pairing events until
+/// `commands` closes or `HelperCommand::Shutdown` is received.
+pub async fn run(mut commands: mpsc::Receiver<HelperCommand>, events: mpsc::Sender<HelperEvent>) {
+    let (mut cmd_write, cmd_read) = tokio::io::duplex(256 * 1024);
+    let (evt_write, evt_read) = tokio::io::duplex(256 * 1024);
+
+    let writer_task = tokio::spawn(async move {
+        while let Some(command) = commands.recv().await {
+            let Ok(mut line) = serde_json::to_vec(&command) else {
+                continue;
+            };
+            line.push(b'\n');
+            if cmd_write.write_all(&line).await.is_err() || cmd_write.flush().await.is_err() {
+                line.zeroize();
+                break;
             }
-            if operation.as_deref() == Some("--check-recovery") {
-                handover_google_messages::session::RecoveredSession::check_recovery(&pairings[0])
-                    .await?;
-                return Ok(None);
-            }
-            if operation.as_deref() == Some("--probe-renew-registration") {
-                handover_google_messages::session::RecoveredSession::probe_registration_renewal(
-                    pairings.remove(0),
-                )
-                .await?;
-                return Ok(Some(0));
-            }
-            let session =
-                handover_google_messages::session::RecoveredSession::restore(pairings.remove(0))
-                    .await?;
-            if operation.as_deref() == Some("--probe-updates") {
-                let known = session.read_conversations().await?;
-                println!(
-                    "Native update observer started for 60 seconds. No pushes will be acknowledged."
-                );
-                let mut count = 0;
-                session
-                    .observe_updates(known, std::time::Duration::from_secs(60), |update| {
-                        use handover_google_messages::updates::Update;
-                        match update {
-                            Update::Conversations(records) => println!(
-                                "Authenticated conversation update: {} record(s).",
-                                records.len()
-                            ),
-                            Update::Messages { records, .. } => println!(
-                                "Authenticated message update: {} record(s).",
-                                records.len()
-                            ),
-                            Update::Active => {
-                                println!("Authenticated current-session activation observed.")
-                            }
-                            Update::Inactive => {
-                                println!("Authenticated current-session preemption observed.")
-                            }
-                            Update::SessionTimeout => println!("Authenticated session timeout observed."),
-                            Update::InactivityTimeout => println!("Authenticated inactivity timeout observed."),
-                            Update::PresenceCheck => println!(
-                                "Authenticated presence check observed; no presence response sent."
-                            ),
-                            Update::Unsupported(kind) => {
-                                println!("Authenticated unhandled update category: {kind}.")
-                            }
-                        }
-                        count += 1;
-                        Ok(())
-                    })
-                    .await?;
-                Ok(Some(count))
-            } else if operation.as_deref() == Some("--probe-media") {
-                let conversation = session.read_conversations().await?.into_iter()
-                    .filter(|record| !record.participants.is_empty() && record.participants.iter().all(|participant| participant.is_self))
-                    .max_by_key(|record| record.last_activity_at)
-                    .ok_or(handover_google_messages::ProbeError::UnexpectedResponse)?;
-                let page = session.read_history(&conversation, None, 50).await?;
-                println!("Native media history: {} message(s), {} attachment(s), {} download reference(s).",
-                    page.messages.len(), page.messages.iter().map(|message| message.attachments.len()).sum::<usize>(), page.downloads.len());
-                if let Some(category) = page.original_fetch_error {
-                    println!("Native original-media enrichment failed ({category:?}).");
-                }
-                match session.probe_history_media(&page).await {
-                    Ok((size, encrypted)) => {
-                        println!("Native newest-media download complete: {size} plaintext byte(s), GCM authenticated: {encrypted}. Nothing saved.");
-                        Ok(Some(page.messages.len()))
-                    }
-                    Err(error) => {
-                        println!("Native media download failed ({error:?}). Nothing saved.");
-                        Err(handover_google_messages::ProbeError::NativeError)
+            line.zeroize();
+        }
+        let _ = cmd_write.shutdown().await;
+    });
+
+    let reader_task = tokio::spawn(async move {
+        let mut reader = tokio::io::BufReader::new(evt_read);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if let Ok(event) = serde_json::from_slice::<HelperEvent>(&buf)
+                        && events.send(event).await.is_err()
+                    {
+                        break;
                     }
                 }
-            } else if operation.as_deref() == Some("--probe-history") {
-                let conversation = session
-                    .read_conversations()
-                    .await?
-                    .into_iter()
-                    .filter(|record| {
-                        record
-                            .participants
-                            .iter()
-                            .any(|participant| participant.is_self)
-                            && record
-                                .participants
-                                .iter()
-                                .any(|participant| !participant.is_self)
-                    })
-                    .max_by_key(|record| record.last_activity_at)
-                    .ok_or(handover_google_messages::ProbeError::UnexpectedResponse)?;
-                let first = session.read_history(&conversation, None, 20).await?;
-                println!(
-                    "Native history first page decoded and acknowledged: {} message(s).",
-                    first.messages.len()
-                );
-                let mut count = first.messages.len();
-                if let Some(cursor) = first.cursor_next.as_deref() {
-                    let second = session
-                        .read_history(&conversation, Some(cursor), 20)
-                        .await?;
-                    count += second.messages.len();
-                    println!(
-                        "Native older history page decoded and acknowledged: {} message(s).",
-                        second.messages.len()
-                    );
-                }
-                Ok(Some(count))
-            } else if operation.as_deref() == Some("--probe-conversations") {
-                session.probe_conversations().await.map(Some)
-            } else {
-                session.probe_startup().await.map(|_| None)
             }
         }
-        .await;
-        let failed = result.is_err();
-        match result {
-            Ok(None) if operation.as_deref() == Some("--check-recovery") => println!(
-                "Native keys and desktop authentication restored; registration token is locally valid. No network request was sent."
-            ),
-            Ok(Some(_)) if operation.as_deref() == Some("--probe-renew-registration") => println!(
-                "Native registration renewal and read-only account re-attestation completed. No message data or credentials were printed."
-            ),
-            Ok(Some(count)) if operation.as_deref() == Some("--probe-updates") => println!(
-                "Native update observer complete: {count} validated push(es). No contents or identifiers were printed, and no pushes were acknowledged."
-            ),
-            Ok(Some(count)) if operation.as_deref() == Some("--probe-history") => println!(
-                "Native history decoded and acknowledged: {count} normalized message(s). No content or identifiers were printed."
-            ),
-            Ok(Some(_)) if operation.as_deref() == Some("--probe-media") => println!(
-                "Native media probe complete. No content, identifiers, or credentials were printed."
-            ),
-            Ok(Some(count)) => println!(
-                "Native conversations decoded and acknowledged: {count} normalized record(s). Full snapshot and ongoing messaging remain unverified."
-            ),
-            Ok(None) => println!(
-                "Native receive opened and activation was HTTP accepted. Online messaging remains unverified."
-            ),
-            Err(handover_google_messages::ProbeError::SessionProtocol(category)) => println!(
-                "Native startup failed (session_protocol, {category:?}). Saved pairing retained."
-            ),
-            Err(handover_google_messages::ProbeError::ReceiveProtocol(category)) => println!(
-                "Native startup failed (receive_protocol, {category:?}). Saved pairing retained."
-            ),
-            Err(error) => println!(
-                "Native startup failed ({}, HTTP {:?}, RPC {:?}). Saved pairing retained.",
-                error.code(),
-                error.http_status(),
-                error.rpc_status()
-            ),
-        }
-        if failed {
-            std::process::exit(1);
-        }
-        return;
-    }
-    let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut writer = tokio::io::stdout();
-    let _ = serve_async(&mut NativeHelper::new(), &mut reader, &mut writer).await;
+    });
+
+    let mut helper = NativeHelper::new();
+    let mut reader = tokio::io::BufReader::new(cmd_read);
+    let mut writer = evt_write;
+    let _ = serve_async(&mut helper, &mut reader, &mut writer).await;
+    drop(writer);
+    writer_task.abort();
+    let _ = writer_task.await;
+    let _ = reader_task.await;
 }
 
 enum WorkOutcome {
     Login(LoginOutcome),
 }
 
-use handover_google_messages::session::{LiveCommand, LiveEvent, LiveOutput};
+use crate::session::{LiveCommand, LiveEvent, LiveOutput};
 
 enum LiveSignal {
     Output(LiveOutput),
-    Ended(Result<(), handover_google_messages::ProbeError>),
+    Ended(Result<(), crate::ProbeError>),
 }
-fn reconnect_delay(
-    error: &handover_google_messages::ProbeError,
-    attempt: u8,
-) -> Option<std::time::Duration> {
-    use handover_google_messages::{ProbeError, RpcStatus, credential_store::CredentialError};
+fn reconnect_delay(error: &crate::ProbeError, attempt: u8) -> Option<std::time::Duration> {
+    use crate::{ProbeError, RpcStatus, credential_store::CredentialError};
     // Explicit authentication/request failures take precedence over an HTTP
     // envelope that would otherwise be considered temporary.
     if matches!(error.http_status(), Some(400 | 401 | 403))
@@ -277,9 +143,9 @@ fn reconnect_delay(
             | ProbeError::RpcError
             | ProbeError::RpcErrorWithStatus(RpcStatus::Unknown)
             | ProbeError::SessionProtocol(
-                handover_google_messages::session::SessionError::ConversationCursor
-                    | handover_google_messages::session::SessionError::InvalidUnreadCount
-                    | handover_google_messages::session::SessionError::DirectParticipants
+                crate::session::SessionError::ConversationCursor
+                    | crate::session::SessionError::InvalidUnreadCount
+                    | crate::session::SessionError::DirectParticipants
             )
     ) {
         return Some(std::time::Duration::from_secs(60));
@@ -292,15 +158,13 @@ fn reconnect_delay(
             | ProbeError::ReceiveFailed
             | ProbeError::SessionExpired
             | ProbeError::ReceiveProtocol(
-                handover_google_messages::receive::ReceiveError::Backpressure
-                    | handover_google_messages::receive::ReceiveError::MissingStatus
-                    | handover_google_messages::receive::ReceiveError::Truncated
-                    | handover_google_messages::receive::ReceiveError::SessionTimeout
-                    | handover_google_messages::receive::ReceiveError::InactivityTimeout
+                crate::receive::ReceiveError::Backpressure
+                    | crate::receive::ReceiveError::MissingStatus
+                    | crate::receive::ReceiveError::Truncated
+                    | crate::receive::ReceiveError::SessionTimeout
+                    | crate::receive::ReceiveError::InactivityTimeout
             )
-            | ProbeError::SessionProtocol(
-                handover_google_messages::session::SessionError::UnknownUpdateConversation
-            )
+            | ProbeError::SessionProtocol(crate::session::SessionError::UnknownUpdateConversation)
             | ProbeError::CredentialStore(
                 CredentialError::Missing
                     | CredentialError::Locked
@@ -367,8 +231,8 @@ fn start_live_worker(
         let result = async {
             let pairing = ConfirmedPairing::restore_all(&store)?.into_iter()
                 .find(|pairing| pairing.account_id() == account)
-                .ok_or(handover_google_messages::ProbeError::InvalidBootstrap)?;
-            let session = handover_google_messages::session::RecoveredSession::restore(pairing).await?;
+                .ok_or(crate::ProbeError::InvalidBootstrap)?;
+            let session = crate::session::RecoveredSession::restore(pairing).await?;
             let (events, mut outgoing) = mpsc::channel(1);
             let network = session.run_live(incoming, events);
             tokio::pin!(network);
@@ -376,9 +240,9 @@ fn start_live_worker(
                 tokio::select! {
                     result = &mut network => return result,
                     output = outgoing.recv() => {
-                        let Some(output) = output else { return Err(handover_google_messages::ProbeError::NativeError); };
+                        let Some(output) = output else { return Err(crate::ProbeError::NativeError); };
                         signals.send((generation, account.clone(), LiveSignal::Output(output))).await
-                            .map_err(|_| handover_google_messages::ProbeError::NativeError)?;
+                            .map_err(|_| crate::ProbeError::NativeError)?;
                     }
                 }
             }
@@ -614,7 +478,7 @@ where
     let mut attempts = BTreeMap::<String, u8>::new();
     let mut credential_waiters = std::collections::BTreeSet::<String>::new();
     let (unlock_tx, mut unlock_rx) = mpsc::channel(1);
-    let unlock_watch = handover_google_messages::credential_store::watch_unlocks(unlock_tx);
+    let unlock_watch = crate::credential_store::watch_unlocks(unlock_tx);
     tokio::pin!(unlock_watch);
     let (resume_tx, mut resume_rx) = mpsc::channel(1);
     let resume_watch = resume::watch(resume_tx);
@@ -902,7 +766,7 @@ where
                     writer.flush().await?;
                     if let Some(account) = logout_account.filter(|account| !helper.accounts.contains(account))
                         && helper.desktop_credentials
-                        && handover_google_messages::credential_store::DesktopCredentialStore::delete(&account).await.is_err()
+                        && crate::credential_store::DesktopCredentialStore::delete(&account).await.is_err()
                     {
                         publish(writer, HelperEvent::Error { message: "desktop credentials could not be forgotten".into(), fetch_id: None }).await?;
                     }
@@ -933,7 +797,7 @@ where
                     jobs.spawn(async move {
                         let result = bootstrap.run(|progress| {
                             progress_tx.try_send((expected, account.clone(), progress))
-                                .map_err(|_| handover_google_messages::ProbeError::NativeError)
+                                .map_err(|_| crate::ProbeError::NativeError)
                         }).await;
                         (expected, account, result.map(WorkOutcome::Login))
                     });
@@ -969,7 +833,7 @@ where
                     let events = helper.logout(&account);
                     let removed = events.iter().any(|event| matches!(event, HelperEvent::AccountRemoved { .. }));
                     for event in events { publish(writer, event).await?; }
-                    if removed && helper.desktop_credentials && handover_google_messages::credential_store::DesktopCredentialStore::delete(&account).await.is_err() {
+                    if removed && helper.desktop_credentials && crate::credential_store::DesktopCredentialStore::delete(&account).await.is_err() {
                         publish(writer, HelperEvent::Error { message: "Phone unpaired, but desktop credential cleanup failed.".into(), fetch_id: None }).await?;
                     }
                 } else {
@@ -1052,14 +916,14 @@ where
                         }
                         publish(writer, disconnected(&account)).await?;
                         if mutating.contains(&account) { continue; }
-                        if matches!(result, Err(handover_google_messages::ProbeError::RegistrationRenewalDue)) {
+                        if matches!(result, Err(crate::ProbeError::RegistrationRenewalDue)) {
                             // The old receive owner has stopped. Restore from
                             // disk and renew once without consuming failure backoff.
                             retries.insert(account.clone(), tokio::time::Instant::now());
                             continue;
                         }
                         if let Err(error) = result {
-                            if matches!(error, handover_google_messages::ProbeError::CredentialStore(_)) {
+                            if matches!(error, crate::ProbeError::CredentialStore(_)) {
                                 credential_waiters.insert(account.clone());
                             } else {
                                 credential_waiters.remove(&account);
@@ -1070,11 +934,11 @@ where
                                 retries.insert(account.clone(), tokio::time::Instant::now() + delay);
                             }
                             let category = match error {
-                                handover_google_messages::ProbeError::CredentialStore(category) => format!("credential_store, {category:?}"),
-                                handover_google_messages::ProbeError::SessionProtocol(category) => format!("session_protocol, {category:?}"),
-                                handover_google_messages::ProbeError::ReceiveProtocol(category) => format!("receive_protocol, {category:?}"),
-                                handover_google_messages::ProbeError::RpcErrorWithStatus(status) => format!("rpc_status, {status:?}"),
-                                handover_google_messages::ProbeError::RpcErrorWithReason(_, reason) => format!("rpc_reason, {reason:?}"),
+                                crate::ProbeError::CredentialStore(category) => format!("credential_store, {category:?}"),
+                                crate::ProbeError::SessionProtocol(category) => format!("session_protocol, {category:?}"),
+                                crate::ProbeError::ReceiveProtocol(category) => format!("receive_protocol, {category:?}"),
+                                crate::ProbeError::RpcErrorWithStatus(status) => format!("rpc_status, {status:?}"),
+                                crate::ProbeError::RpcErrorWithReason(_, reason) => format!("rpc_reason, {reason:?}"),
                                 _ => error.code().to_owned(),
                             };
                             publish(writer, HelperEvent::Error { message: format!("native receive ended ({category})"), fetch_id: None}).await?;

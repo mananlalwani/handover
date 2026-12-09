@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -7,7 +6,7 @@ use handover_ipc::{Client, ErrorCode, IpcError, ServerPayload};
 use tokio::time::sleep;
 
 use super::*;
-use crate::messaging_backend::{MessagingHub, spawn_supervisor};
+use crate::messaging_backend::{MessagingHub, spawn_supervisor_with};
 
 fn live_device(name: &str, percentage: u8) -> handover_core::Device {
     handover_core::Device {
@@ -21,18 +20,6 @@ fn live_device(name: &str, percentage: u8) -> handover_core::Device {
     }
 }
 
-fn helper_binary() -> Option<PathBuf> {
-    for candidate in [
-        PathBuf::from("../target/debug/handover-gmessages-helper"),
-        PathBuf::from("target/debug/handover-gmessages-helper"),
-    ] {
-        if candidate.is_file() {
-            return candidate.canonicalize().ok();
-        }
-    }
-    None
-}
-
 async fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration, what: &str) {
     let start = Instant::now();
     while !condition() {
@@ -43,21 +30,14 @@ async fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration, what
     }
 }
 
-/// Full live walkthrough against the in-memory loopback helper: login,
+/// Full live walkthrough against the in-process loopback service: login,
 /// seeded SMS/RCS/group conversations, paged history, send, attachment,
 /// reply, reactions, typing, read state, delivery progression, open,
 /// delete, restart recovery, isolation, and logout.
 #[tokio::test]
 async fn messaging_end_to_end_through_loopback_helper() {
-    let Some(helper) = helper_binary() else {
-        eprintln!("skipping live messaging test: helper binary not built");
-        return;
-    };
     let state_home = tempfile::tempdir().expect("state home");
-    // Test-only env mutation. No other test in this binary reads these
-    // variables, and the helper child inherits them for secret storage.
     unsafe {
-        std::env::set_var("HANDOVER_GMESSAGES_HELPER", &helper);
         std::env::set_var("XDG_STATE_HOME", state_home.path());
     }
 
@@ -70,7 +50,12 @@ async fn messaging_end_to_end_through_loopback_helper() {
     let state = Arc::new(RwLock::new(store));
     let (events, _) = broadcast::channel(EVENT_CAPACITY);
     let hub = MessagingHub::new();
-    let supervisor = spawn_supervisor(Arc::clone(&state), events.clone(), hub.clone());
+    let supervisor = spawn_supervisor_with(
+        Arc::clone(&state),
+        events.clone(),
+        hub.clone(),
+        |cmd_rx, evt_tx| tokio::spawn(loopback::run(cmd_rx, evt_tx)),
+    );
     let server = IpcServer::bind_at(
         path.clone(),
         Arc::clone(&state),
@@ -726,7 +711,6 @@ async fn messaging_end_to_end_through_loopback_helper() {
     supervisor.abort();
     task.abort();
     unsafe {
-        std::env::remove_var("HANDOVER_GMESSAGES_HELPER");
         std::env::remove_var("XDG_STATE_HOME");
     }
 }

@@ -4,7 +4,6 @@ resolver = "3"
 members = [
     "crates/handover-core",
     "crates/handover-native",
-    "crates/handover-gmessages",
     "crates/handover-google-messages",
     "crates/handover-ipc",
     "handoverd",
@@ -23,7 +22,7 @@ clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
 clap_mangen = "0.2"
 handover-core = { version = "0.4.5", path = "crates/handover-core" }
-handover-gmessages = { version = "0.4.5", path = "crates/handover-gmessages" }
+handover-google-messages = { version = "0.4.5", path = "crates/handover-google-messages" }
 handover-ipc = { version = "0.4.5", path = "crates/handover-ipc" }
 handover-native = { version = "0.4.5", path = "crates/handover-native" }
 futures-util = "0.3"

@@ -21,7 +21,7 @@ async fn receiver_diagnostics_wait_for_publication_and_have_no_payload_fields() 
     }
     output.accepted.send(()).unwrap();
     publication.await.unwrap();
-    let encoded = serde_json::to_value(handover_gmessages::contract::HelperEvent::Diagnostic {
+    let encoded = serde_json::to_value(crate::contract::HelperEvent::Diagnostic {
         code: HelperDiagnostic::TypingRegistered,
     })
     .unwrap();
@@ -30,7 +30,7 @@ async fn receiver_diagnostics_wait_for_publication_and_have_no_payload_fields() 
         json!({"type":"diagnostic","code":"typing_registered"})
     );
     assert!(
-        serde_json::from_value::<handover_gmessages::contract::HelperEvent>(
+        serde_json::from_value::<crate::contract::HelperEvent>(
             json!({"type":"diagnostic","code":"arbitrary provider payload"})
         )
         .is_err()

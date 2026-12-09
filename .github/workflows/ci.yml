@@ -90,7 +90,6 @@ jobs:
           workspaces: |
             . -> target
             third_party/ukey2 -> target
-      - run: cargo build --locked -p handover-gmessages --features loopback-test --bin handover-gmessages-helper
       - name: Compile workspace tests once
         run: |
           mkdir -p target

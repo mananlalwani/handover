@@ -122,7 +122,7 @@ async fn native_browser_login_bundle_is_rejected_for_the_production_helper() {
     let mut writer = Vec::new();
     let bundle = format!(
         "{}eA==",
-        handover_gmessages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
+        handover_google_messages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
     );
     let handled = super::handle_login(
         MessagingAccountId::new("gmessages-test"),
@@ -148,7 +148,7 @@ async fn native_browser_login_bundle_is_rejected_for_the_production_helper() {
 async fn native_browser_login_bundle_reaches_only_the_in_tree_helper() {
     let hub = crate::messaging_backend::MessagingHub::new();
     hub.set_helper_name(Some(
-        handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into(),
+        handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into(),
     ))
     .await;
     let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -156,7 +156,7 @@ async fn native_browser_login_bundle_reaches_only_the_in_tree_helper() {
     let account_id = MessagingAccountId::new("gmessages-test");
     let bundle = format!(
         "{}eA==",
-        handover_gmessages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
+        handover_google_messages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
     );
     let mut writer = Vec::new();
     super::handle_login(account_id.clone(), bundle.clone(), &mut writer, &Some(hub))
@@ -170,7 +170,7 @@ async fn native_browser_login_bundle_reaches_only_the_in_tree_helper() {
     );
     assert!(matches!(
         receiver.recv().await,
-        Some(handover_gmessages::contract::HelperCommand::Login {
+        Some(handover_google_messages::contract::HelperCommand::Login {
             account,
             bundle_b64,
         }) if account == "gmessages-test" && bundle_b64 == bundle

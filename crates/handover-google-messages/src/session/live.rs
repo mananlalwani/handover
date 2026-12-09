@@ -57,7 +57,7 @@ pub enum LiveEvent {
         last_read_message: Option<String>,
         unread: bool,
     },
-    Diagnostic(handover_gmessages::contract::HelperDiagnostic),
+    Diagnostic(crate::contract::HelperDiagnostic),
     Typing {
         conversation: String,
         participants: Vec<String>,

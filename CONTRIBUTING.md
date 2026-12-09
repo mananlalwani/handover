@@ -16,11 +16,9 @@ Google Messages client and helper live here.
 - `crates/handover-core/` contains backend-independent domain types.
 - `crates/handover-ipc/` contains the Unix-socket protocol.
 - `crates/handover-native/` contains the Linux native transport.
-- `crates/handover-gmessages/` contains the helper contract, normalization,
-  staging, and supervision code. It does not contain Google protocol code.
 - `crates/handover-google-messages/` contains the independent Google Messages
-  protocol client and its daemon-supervised helper process. It depends on the
-  helper contract, never the reverse.
+  protocol client, normalized contract, media staging, and in-process service
+  driven by `handoverd`.
 - `android/` contains the Android companion.
 
 ## Change context

@@ -23,18 +23,17 @@ use handover_core::{
     MessagingAccountEvent, MessagingAccountId, MessagingEvent, PairingPrompt, ReadState,
     TypingState,
 };
-use handover_gmessages::MAX_BUNDLE_BYTES;
-use handover_gmessages::contract::{HelperCommand, HelperEvent, WireMessage};
-use handover_gmessages::normalize::{
+use handover_google_messages::MAX_BUNDLE_BYTES;
+use handover_google_messages::contract::{
+    HELPER_PROTOCOL, HelperCommand, HelperEvent, WireMessage,
+};
+use handover_google_messages::normalize::{
     event_ids, normalize_account, normalize_conversation, normalize_message, parse_status,
     resolve_sender,
 };
-use handover_gmessages::staging::{
+use handover_google_messages::staging::{
     adapter_staging_directory, default_staging_directory, import_staged_path,
     imported_staging_directory,
-};
-use handover_gmessages::supervisor::{
-    HelperProcess, SpawnError, backoff_delay, find_helper, redact_command,
 };
 use tokio::sync::{Mutex, Notify, broadcast, mpsc, oneshot};
 use tracing::{info, warn};
@@ -50,10 +49,36 @@ use handover_core::StateEvent;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(4 * 60);
 const MAX_IN_FLIGHT: usize = 64;
 pub(crate) const SETUP_LEASE_SECONDS: u32 = 15 * 60;
-const DORMANT_RETRY: Duration = Duration::from_secs(30);
-/// A helper session that survives this long counts as healthy and
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A service session that survives this long counts as healthy and
 /// resets the restart backoff. Shorter sessions keep counting up.
 const STABLE_SESSION: Duration = Duration::from_secs(60);
+
+fn backoff_delay(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(5);
+    Duration::from_secs(2u64.saturating_pow(shift).min(60))
+}
+
+fn redact_command(command: &HelperCommand) -> &'static str {
+    match command {
+        HelperCommand::Hello => "hello",
+        HelperCommand::Login { .. } => "login(redacted)",
+        HelperCommand::Logout { .. } => "logout",
+        HelperCommand::ListConversations { .. } => "list_conversations",
+        HelperCommand::Sync { .. } => "sync",
+        HelperCommand::FetchHistory { .. } => "fetch_history",
+        HelperCommand::FetchMessage { .. } => "fetch_message",
+        HelperCommand::SendText { .. } => "send_text(redacted)",
+        HelperCommand::SendMedia { .. } => "send_media(redacted)",
+        HelperCommand::SendMediaBatch { .. } => "send_media_batch(redacted)",
+        HelperCommand::React { .. } => "react",
+        HelperCommand::MarkRead { .. } => "mark_read",
+        HelperCommand::Typing { .. } => "typing",
+        HelperCommand::DeleteMessage { .. } => "delete_message",
+        HelperCommand::OpenConversation { .. } => "open_conversation",
+        HelperCommand::Shutdown => "shutdown",
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HelperCallError {
@@ -282,7 +307,7 @@ impl MessagingHub {
 
     pub(crate) async fn accepts_native_browser_login(&self) -> bool {
         self.inner.helper_name.lock().await.as_deref()
-            == Some(handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME)
+            == Some(handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME)
     }
 
     /// One bounded local setup lease. Acknowledgement follows helper shutdown,
@@ -380,14 +405,14 @@ impl MessagingHub {
             return Err(HelperCallError::Unavailable);
         }
         let sender = if matches!(&command, HelperCommand::Login { bundle_b64, .. }
-            if handover_gmessages::contract::is_native_browser_login_bundle(bundle_b64))
+            if handover_google_messages::contract::is_native_browser_login_bundle(bundle_b64))
         {
             // Select identity and sender from the same supervisor generation.
             // A restart after the IPC preflight must not reroute browser proof.
             let name = self.inner.helper_name.lock().await;
             let sender = self.inner.sender.lock().await;
             if name.as_deref()
-                != Some(handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME)
+                != Some(handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME)
             {
                 return Err(HelperCallError::BadBundle);
             }
@@ -1036,6 +1061,25 @@ pub(crate) fn spawn_supervisor(
     events: broadcast::Sender<StateEvent>,
     hub: MessagingHub,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_supervisor_with(state, events, hub, |cmd_rx, evt_tx| {
+        tokio::spawn(handover_google_messages::service::run(cmd_rx, evt_tx))
+    })
+}
+
+pub(crate) fn spawn_supervisor_with<F>(
+    state: Arc<std::sync::RwLock<StateStore>>,
+    events: broadcast::Sender<StateEvent>,
+    hub: MessagingHub,
+    mut start_service: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(
+            mpsc::Receiver<HelperCommand>,
+            mpsc::Sender<HelperEvent>,
+        ) -> tokio::task::JoinHandle<()>
+        + Send
+        + 'static,
+{
     tokio::spawn(async move {
         let catchup_hub = hub.clone();
         let catchup_state = state.clone();
@@ -1051,10 +1095,6 @@ pub(crate) fn spawn_supervisor(
             if hub.is_shutdown() {
                 break;
             }
-            let Some(path) = find_helper() else {
-                tokio::time::sleep(DORMANT_RETRY).await;
-                continue;
-            };
             {
                 let setup = hub.inner.setup.lock().await;
                 if setup.is_some() {
@@ -1062,11 +1102,33 @@ pub(crate) fn spawn_supervisor(
                 }
                 hub.inner.helper_running.store(true, Ordering::Release);
             }
-            match HelperProcess::spawn(&path).await {
-                Ok(process) => {
-                    info!(helper = %process.name, "messaging helper connected");
+            let (cmd_tx, cmd_rx) = mpsc::channel::<HelperCommand>(128);
+            let (evt_tx, mut evt_rx) = mpsc::channel::<HelperEvent>(128);
+            let service_task = start_service(cmd_rx, evt_tx);
+            let handshake = async {
+                cmd_tx
+                    .send(HelperCommand::Hello)
+                    .await
+                    .map_err(|_| "messaging service closed before handshake")?;
+                match tokio::time::timeout(HANDSHAKE_TIMEOUT, evt_rx.recv()).await {
+                    Ok(Some(HelperEvent::Hello {
+                        helper_protocol,
+                        name,
+                    })) if helper_protocol == HELPER_PROTOCOL => Ok(name),
+                    Ok(Some(HelperEvent::Hello { .. })) => {
+                        Err("messaging service protocol version mismatch")
+                    }
+                    Ok(Some(_)) => Err("messaging service sent unexpected handshake event"),
+                    Ok(None) => Err("messaging service exited before handshake"),
+                    Err(_) => Err("messaging service handshake timed out"),
+                }
+            }
+            .await;
+            match handshake {
+                Ok(name) => {
+                    info!(service = %name, "messaging service connected");
                     let started = std::time::Instant::now();
-                    run_session(&state, &events, &hub, process).await;
+                    run_session(&state, &events, &hub, name, cmd_tx, evt_rx, service_task).await;
                     hub.fail_all().await;
                     crate::outgoing::mark_unknown(&state, &events);
                     if hub.is_shutdown() {
@@ -1079,18 +1141,17 @@ pub(crate) fn spawn_supervisor(
                         restarts = 0;
                         continue;
                     }
-                    // Only a session that stayed up earns a reset. A
-                    // helper that handshakes and then crashes repeatedly
-                    // must back off progressively instead of respawning
-                    // every couple of seconds forever.
                     if started.elapsed() >= STABLE_SESSION {
                         restarts = 0;
                     }
                 }
                 Err(error) => {
+                    drop(cmd_tx);
+                    service_task.abort();
+                    let _ = service_task.await;
                     hub.inner.helper_running.store(false, Ordering::Release);
                     hub.inner.helper_stopped.notify_one();
-                    warn!(%error, "messaging helper unavailable; retrying");
+                    warn!(%error, "messaging service unavailable; retrying");
                 }
             }
             restarts += 1;
@@ -1107,15 +1168,15 @@ async fn run_session(
     state: &Arc<std::sync::RwLock<StateStore>>,
     events: &broadcast::Sender<StateEvent>,
     hub: &MessagingHub,
-    mut process: HelperProcess,
+    name: String,
+    service_cmd: mpsc::Sender<HelperCommand>,
+    mut service_events: mpsc::Receiver<HelperEvent>,
+    service_task: tokio::task::JoinHandle<()>,
 ) {
     hub.inner.inventory_ready.lock().await.clear();
     hub.inner.catchup.lock().await.clear();
     let (tx, mut rx) = mpsc::channel::<HelperCommand>(128);
-    hub.set_connection(Some(process.name.clone()), Some(tx))
-        .await;
-    // Catch-up: ask the helper to re-emit authoritative state for every
-    // account we know. Unknown accounts announce themselves via Account.
+    hub.set_connection(Some(name), Some(tx)).await;
     let known: Vec<MessagingAccountId> = state
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1125,8 +1186,6 @@ async fn run_session(
         .map(|account| account.id)
         .collect();
     let mut seen: HashSet<String> = HashSet::new();
-    // Catch-up: ask the helper to re-emit authoritative state for every
-    // account we know before serving new events.
     for account in &known {
         seen.insert(account.as_str().to_string());
         let _ = hub
@@ -1135,8 +1194,6 @@ async fn run_session(
             })
             .await;
     }
-    // Outbound pump and inbound reader share one mutable borrow of the
-    // helper process inside a single select loop.
     loop {
         if hub.inner.setup.lock().await.is_some() {
             break;
@@ -1148,37 +1205,29 @@ async fn run_session(
             command = rx.recv() => {
                 match command {
                     Some(command) => {
-                        // Login bundles are redacted; everything else is ids.
-                        tracing::debug!(command = %redact_command(&command), "helper command");
-                        if process.send(&command).await.is_err() {
+                        tracing::debug!(command = %redact_command(&command), "messaging command");
+                        if service_cmd.send(command).await.is_err() {
                             break;
                         }
                     }
                     None => break,
                 }
             }
-            event = process.next_event() => {
+            event = service_events.recv() => {
                 match event {
-                    Ok(Some(event)) => {
-                        tracing::debug!(event = %event_ids(&event), "helper event");
+                    Some(event) => {
+                        tracing::debug!(event = %event_ids(&event), "messaging event");
                         ingest_event(state, events, hub, &mut seen, event).await;
                     }
-                    Ok(None) => break,
-                    Err(SpawnError::Io(error)) => {
-                        warn!(%error, "messaging helper event stream failed; restarting helper");
-                        break;
-                    }
-                    Err(error) => {
-                        warn!(%error, "dropping malformed helper message");
-                    }
+                    None => break,
                 }
             }
         }
     }
     hub.set_connection(None, None).await;
-    // Await exit even if EOF won the race with a setup request. The lease
-    // must not acknowledge while an old child can still receive messages.
-    process.shutdown().await;
+    let _ = service_cmd.try_send(HelperCommand::Shutdown);
+    drop(service_cmd);
+    let _ = tokio::time::timeout(Duration::from_secs(5), service_task).await;
 }
 
 pub(crate) fn validate_login_bundle(bundle_b64: &str) -> Result<(), HelperCallError> {

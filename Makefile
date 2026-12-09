@@ -32,7 +32,6 @@ install-files:
 	install -Dm755 target/release/handover-messages $(BIN_DIR)/handover-messages
 	install -Dm755 target/release/handover-control $(BIN_DIR)/handover-control
 	install -Dm755 target/release/handoverctl $(BIN_DIR)/handoverctl
-	install -Dm755 target/release/handover-google-messages-helper $(BIN_DIR)/handover-google-messages-helper
 	install -Dm755 target/release/handover-google-messages-auth-probe $(BIN_DIR)/handover-google-messages-auth-probe
 	install -Dm755 scripts/handover-gui $(BIN_DIR)/handover-gui
 	printf '%s\n' '$(USER_DATA_HOME)' > $(BIN_DIR)/handover-gui.data-home
@@ -70,7 +69,6 @@ uninstall-user:
 	rm -f $(BIN_DIR)/handoverd $(BIN_DIR)/handoverctl
 	rm -f $(BIN_DIR)/handover-messages
 	rm -f $(BIN_DIR)/handover-control
-	rm -f $(BIN_DIR)/handover-google-messages-helper
 	rm -f $(BIN_DIR)/handover-google-messages-auth-probe
 	rm -f $(BIN_DIR)/handover-google-messages-setup
 	rm -f $(GOOGLE_MESSAGES_TOOLS_DIR)/setup_google_messages.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_login_probe.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_auth_capture.py $(GOOGLE_MESSAGES_TOOLS_DIR)/chromium_browsers.py

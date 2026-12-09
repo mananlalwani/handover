@@ -6,7 +6,7 @@ async fn setup_waits_for_stopped_helper_and_rejects_wrong_lease() {
     let hub = MessagingHub::new();
     let (sender, _receiver) = mpsc::channel(1);
     hub.set_connection(
-        Some(handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into()),
+        Some(handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into()),
         Some(sender),
     )
     .await;
@@ -52,7 +52,7 @@ async fn helper_replacement_after_preflight_never_reroutes_browser_proof() {
     let hub = MessagingHub::new();
     let (native, mut native_rx) = mpsc::channel(1);
     hub.set_connection(
-        Some(handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into()),
+        Some(handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into()),
         Some(native),
     )
     .await;
@@ -67,7 +67,7 @@ async fn helper_replacement_after_preflight_never_reroutes_browser_proof() {
         account: "gmessages-test".into(),
         bundle_b64: format!(
             "{}eA==",
-            handover_gmessages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
+            handover_google_messages::contract::NATIVE_BROWSER_LOGIN_BUNDLE_PREFIX
         ),
     };
     assert_eq!(hub.fire(command).await, Err(HelperCallError::BadBundle));
@@ -88,7 +88,7 @@ async fn native_browser_login_is_routed_only_to_the_in_tree_helper() {
         .await;
     assert!(!hub.accepts_native_browser_login().await);
     hub.set_helper_name(Some(
-        handover_gmessages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into(),
+        handover_google_messages::contract::NATIVE_GOOGLE_MESSAGES_HELPER_NAME.into(),
     ))
     .await;
     assert!(hub.accepts_native_browser_login().await);
@@ -105,7 +105,7 @@ async fn helper_exit_after_submission_does_not_claim_rejection() {
     let request = tokio::spawn(async move {
         request_hub
             .request_with_id("durable-send".into(), |request_id| {
-                handover_gmessages::contract::HelperCommand::SendText {
+                handover_google_messages::contract::HelperCommand::SendText {
                     request_id,
                     account: "gmessages:test".into(),
                     conversation: "thread".into(),
@@ -128,7 +128,7 @@ async fn missing_helper_is_known_not_to_have_received_send() {
     let hub = super::MessagingHub::new();
     let result = hub
         .request_with_id("durable-send".into(), |request_id| {
-            handover_gmessages::contract::HelperCommand::SendText {
+            handover_google_messages::contract::HelperCommand::SendText {
                 request_id,
                 account: "gmessages:test".into(),
                 conversation: "thread".into(),
@@ -347,7 +347,7 @@ fn native_error_fixtures_are_complete_and_payloads_stay_unclassified() {
     }
 }
 
-use handover_gmessages::contract::{
+use handover_google_messages::contract::{
     WireConversation, WireConversationKind, WireMessage, WireParticipant, WireTransport,
 };
 
