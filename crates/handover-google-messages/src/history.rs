@@ -83,7 +83,7 @@ pub(crate) fn original_message(
         return Ok(None);
     }
     let wire = WireMessage::decode(response.message.as_slice()).map_err(|_| invalid())?;
-    if wire.id != id || wire.conversation != conversation.id.local_id {
+    if wire.id != id || wire.conversation_id() != conversation.id.local_id {
         return Err(invalid());
     }
     let mut messages = decode_records(conversation, vec![response.message.clone()])?;
@@ -241,7 +241,7 @@ pub(crate) fn decode_records(
             return Err(invalid());
         }
         let mut wire = WireMessage::decode(bytes.as_slice()).map_err(|_| invalid())?;
-        if wire.conversation != conversation.id.local_id {
+        if wire.conversation_id() != conversation.id.local_id {
             return Err(invalid());
         }
         // First-party Q2a treats these as non-content system entries. Keep
@@ -498,6 +498,20 @@ struct WireMessage {
     reactions: Vec<WireReaction>,
     #[prost(message, optional, tag = "21")]
     reply: Option<ReplyReference>,
+    #[prost(message, optional, tag = "23")]
+    conversation_ref: Option<crate::conversation::WireConversationIdRef>,
+}
+impl WireMessage {
+    fn conversation_id(&self) -> &str {
+        if !self.conversation.is_empty() {
+            &self.conversation
+        } else {
+            self.conversation_ref
+                .as_ref()
+                .map(|reference| reference.id.as_str())
+                .unwrap_or("")
+        }
+    }
 }
 #[derive(Message)]
 #[prost(skip_debug)]
@@ -697,7 +711,19 @@ mod tests {
             notice: false,
             reply: None,
             reactions: Vec::new(),
+            conversation_ref: None,
         }
+    }
+    #[test]
+    fn accepts_field_23_conversation_id_ref_when_field_7_is_empty() {
+        let mut msg = record();
+        msg.conversation.clear();
+        msg.conversation_ref = Some(crate::conversation::WireConversationIdRef {
+            id: "thread".into(),
+        });
+        let decoded = decode(&conversation(), &page(msg)).unwrap();
+        assert_eq!(decoded.messages.len(), 1);
+        assert_eq!(decoded.messages[0].id.conversation_id.local_id, "thread");
     }
     fn page(record: WireMessage) -> Vec<u8> {
         Page {

@@ -129,11 +129,16 @@ pub(crate) fn project(
     }
     let participants = unique;
     let title = std::mem::take(&mut wire.title);
+    let conversation_id = if !wire.id.is_empty() {
+        std::mem::take(&mut wire.id)
+    } else {
+        wire.id_ref
+            .take()
+            .map(|mut reference| std::mem::take(&mut reference.id))
+            .unwrap_or_default()
+    };
     let conversation = Conversation {
-        id: ConversationId::new(
-            MessagingAccountId::new(account),
-            std::mem::take(&mut wire.id),
-        ),
+        id: ConversationId::new(MessagingAccountId::new(account), conversation_id),
         // Older multi-party threads may omit the group flag. Distinct
         // normalized members still attest a group after self aliases merge.
         kind: if wire.group || participants.len() > 2 {
@@ -185,6 +190,18 @@ pub(crate) fn project(
     Ok((conversation, Zeroizing::new(self_actors)))
 }
 
+#[derive(Message)]
+#[prost(skip_debug)]
+pub(crate) struct WireConversationIdRef {
+    #[prost(string, tag = "1")]
+    pub(crate) id: String,
+}
+impl Drop for WireConversationIdRef {
+    fn drop(&mut self) {
+        self.id.zeroize();
+    }
+}
+
 // SI/Wv and Qv/Mv in the first-party script. Message previews, media, and
 // provider-specific flags are skipped rather than exposed or guessed.
 #[derive(Message)]
@@ -206,6 +223,8 @@ struct WireConversation {
     kind: i32,
     #[prost(message, repeated, tag = "20")]
     participants: Vec<WireParticipant>,
+    #[prost(message, optional, tag = "31")]
+    id_ref: Option<WireConversationIdRef>,
 }
 impl Drop for WireConversation {
     fn drop(&mut self) {
@@ -270,7 +289,18 @@ mod tests {
                 display_name: String::new(),
                 is_self: false,
             }],
+            id_ref: None,
         }
+    }
+    #[test]
+    fn falls_back_to_field_31_conversation_id_ref_when_field_1_is_empty() {
+        let mut record = wire();
+        record.id.clear();
+        record.id_ref = Some(WireConversationIdRef {
+            id: "thread-31".into(),
+        });
+        let projected = decode("gmessages-fixture", &record.encode_to_vec()).unwrap();
+        assert_eq!(projected.id.local_id, "thread-31");
     }
     #[test]
     fn projects_private_self_actor_aliases_from_attested_roles() {
