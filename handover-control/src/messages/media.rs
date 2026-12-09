@@ -69,7 +69,7 @@ struct Entry {
 enum Target {
     Avatar(glib::WeakRef<adw::Avatar>),
     Canvas(
-        glib::WeakRef<crate::image_canvas::ImageCanvas>,
+        glib::WeakRef<crate::messages::image_canvas::ImageCanvas>,
         glib::WeakRef<gtk::Label>,
     ),
 }
@@ -446,7 +446,8 @@ impl Media {
         )]);
         button.set_tooltip_text(Some(attachment.name.as_deref().unwrap_or("Open image")));
         let overlay = gtk::Overlay::new();
-        let picture = crate::image_canvas::ImageCanvas::thumbnail(dimensions.0, dimensions.1);
+        let picture =
+            crate::messages::image_canvas::ImageCanvas::thumbnail(dimensions.0, dimensions.1);
         overlay.set_child(Some(&picture));
         let status = gtk::Label::new(Some(if attachment.staged_path.is_some() {
             "Loading image…"
@@ -506,7 +507,7 @@ impl Media {
         let parent_weak = parent.downgrade();
         save.connect_clicked(move |_| {
             if let Some(parent) = parent_weak.upgrade() {
-                crate::file_actions::save(&parent, &current_gallery[current_index.get()]);
+                crate::messages::file_actions::save(&parent, &current_gallery[current_index.get()]);
             }
         });
         let external = gtk::Button::with_label("Open externally");
@@ -555,7 +556,7 @@ impl Media {
         let handle = gtk::WindowHandle::new();
         handle.set_child(Some(&bar));
         body.append(&handle);
-        let picture = crate::image_canvas::ImageCanvas::new();
+        let picture = crate::messages::image_canvas::ImageCanvas::new();
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&picture));
         let status = gtk::Label::new(Some("Loading image…"));
@@ -568,7 +569,8 @@ impl Media {
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
         body.append(&scroll);
         window.set_child(Some(&body));
-        let navigation = crate::image_navigation::Navigation::new(&picture, &scroll, &zoom_level);
+        let navigation =
+            crate::messages::image_navigation::Navigation::new(&picture, &scroll, &zoom_level);
         let update: Rc<dyn Fn()> = {
             let this = self.clone();
             let gallery = gallery.clone();
@@ -1093,7 +1095,7 @@ mod tests {
 
     #[test]
     fn contact_photos_detect_png_instead_of_assuming_jpeg() {
-        let bytes = include_bytes!("../tests/fixtures/images/sample.png");
+        let bytes = include_bytes!("../../tests/fixtures/images/sample.png");
         let encoded = glib::base64_encode(bytes);
         let decoded = decode(&Source::Photo(Arc::from(encoded.as_str())), 32).unwrap();
         assert_eq!((decoded.width, decoded.height), (32, 16));

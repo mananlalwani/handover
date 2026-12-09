@@ -1,4 +1,5 @@
 mod connection;
+mod messages;
 mod model;
 mod phone_viewer;
 mod remote_consent;
@@ -6,6 +7,22 @@ mod ui;
 use adw::prelude::*;
 fn main() -> gtk::glib::ExitCode {
     let arguments: Vec<_> = std::env::args().collect();
+    let invoked_as_messages = arguments
+        .first()
+        .and_then(|arg| std::path::Path::new(arg).file_name())
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "handover-messages");
+    if invoked_as_messages {
+        return messages::run(&arguments);
+    }
+    if arguments.get(1).is_some_and(|arg| arg == "--messages") {
+        let mut forwarded = Vec::with_capacity(arguments.len().saturating_sub(1));
+        if let Some(program) = arguments.first() {
+            forwarded.push(program.clone());
+        }
+        forwarded.extend(arguments.iter().skip(2).cloned());
+        return messages::run(&forwarded);
+    }
     if arguments.get(1).is_some_and(|arg| arg == "--phone-viewer") {
         return if arguments.len() == 3 && matches!(arguments[2].as_str(), "view" | "control") {
             phone_viewer::run(arguments[2] == "control")

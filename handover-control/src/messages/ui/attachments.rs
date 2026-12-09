@@ -79,7 +79,8 @@ impl Window {
                     .ok_or_else(|| "No image is available on the clipboard".to_owned())?;
                 let (sender, receiver) = async_channel::bounded(1);
                 std::thread::spawn(move || {
-                    let _ = sender.send_blocking(crate::attachments::clipboard_image(&texture));
+                    let _ = sender
+                        .send_blocking(crate::messages::attachments::clipboard_image(&texture));
                 });
                 let file = receiver
                     .recv()
@@ -168,7 +169,7 @@ impl Window {
         } else {
             files
                 .iter()
-                .map(crate::attachments::from_file)
+                .map(crate::messages::attachments::from_file)
                 .collect::<Result<Vec<_>, _>>()
         };
         drop(model);
@@ -386,7 +387,7 @@ impl Window {
                 .collect::<Vec<_>>();
             let weak = Rc::downgrade(self);
             let target = id.clone();
-            let grid = crate::attachment_tiles::selection(
+            let grid = crate::messages::attachment_tiles::selection(
                 &files,
                 &self.media,
                 &self.window,
@@ -439,7 +440,7 @@ impl Window {
             } else if saving {
                 "Saving…"
             } else if let Some(OutgoingOutcome::Provider(MessageStatus::Failed(reason))) = outcome {
-                crate::model::failure_label(reason)
+                crate::messages::model::failure_label(reason)
             } else if failed {
                 "Couldn't send. Your files and caption are kept."
             } else if review && outcome.is_none() {
@@ -461,7 +462,7 @@ impl Window {
             let status = gtk::Label::new(Some(text));
             status.add_css_class("attachment-state");
             if let Some(OutgoingOutcome::Provider(MessageStatus::Failed(reason))) = outcome {
-                status.set_tooltip_text(Some(crate::model::failure_detail(reason)));
+                status.set_tooltip_text(Some(crate::messages::model::failure_detail(reason)));
             }
             status.add_css_class("dim-label");
             status.set_xalign(0.0);
@@ -567,7 +568,7 @@ impl Window {
         dialog.present();
     }
     pub(super) fn connect_account(self: &Rc<Self>) {
-        crate::setup::present(&self.window);
+        crate::messages::setup::present(&self.window);
     }
     pub(super) fn about(&self) {
         let dialog=adw::AboutWindow::builder().transient_for(&self.window).application_name("Handover Messages").version(env!("CARGO_PKG_VERSION"))

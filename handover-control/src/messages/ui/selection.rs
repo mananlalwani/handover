@@ -120,7 +120,7 @@ impl Window {
             self.render_status();
             return;
         }
-        crate::file_actions::save_many(&self.window, &files);
+        crate::messages::file_actions::save_many(&self.window, &files);
     }
     pub(super) fn show_shortcuts(&self) {
         let window = gtk::Window::builder()
@@ -162,7 +162,7 @@ impl Window {
             grid.attach(&description, 1, row as i32, 1, 1);
         }
         window.set_child(Some(&grid));
-        crate::ui::close_on_escape(&window);
+        crate::messages::ui::close_on_escape(&window);
         window.present();
     }
 }

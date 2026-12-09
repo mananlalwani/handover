@@ -562,7 +562,8 @@ impl Window {
             content.append(&review);
         }
         if !message.deleted {
-            for link in crate::message_text::links(message.text.as_deref().unwrap_or("")) {
+            for link in crate::messages::message_text::links(message.text.as_deref().unwrap_or(""))
+            {
                 let button = gtk::Button::with_label("Copy link");
                 button.set_tooltip_text(Some(&link));
                 button.add_css_class("flat");
@@ -590,7 +591,7 @@ impl Window {
                 let popup = popover.downgrade();
                 button.connect_clicked(move |_| {
                     if let Some(parent) = weak.upgrade() {
-                        crate::file_actions::save(&parent, &attachment);
+                        crate::messages::file_actions::save(&parent, &attachment);
                     }
                     if let Some(popup) = popup.upgrade() {
                         popup.popdown();

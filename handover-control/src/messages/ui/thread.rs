@@ -194,7 +194,7 @@ impl Window {
             let opposite_margin = if message
                 .attachments
                 .iter()
-                .filter(|attachment| crate::media::is_image(attachment))
+                .filter(|attachment| crate::messages::media::is_image(attachment))
                 .count()
                 > 1
             {
@@ -282,7 +282,7 @@ impl Window {
                 bubble.append(&quote);
             }
             let query = &message_query;
-            let text = crate::message_text::label(
+            let text = crate::messages::message_text::label(
                 if message.deleted {
                     "Message deleted"
                 } else {
@@ -301,15 +301,18 @@ impl Window {
             );
             bubble.append(&text);
             for attachment in message.attachments.iter().filter(|_| !message.deleted) {
-                if crate::media::is_image(attachment) {
+                if crate::messages::media::is_image(attachment) {
                     continue;
                 }
                 if matches!(
                     AttachmentKind::of_mime(attachment.mime.as_deref()),
                     AttachmentKind::Audio | AttachmentKind::Video
                 ) {
-                    bubble.append(&crate::playback::widget(attachment));
-                    bubble.append(&crate::file_actions::save_button(&self.window, attachment));
+                    bubble.append(&crate::messages::playback::widget(attachment));
+                    bubble.append(&crate::messages::file_actions::save_button(
+                        &self.window,
+                        attachment,
+                    ));
                     continue;
                 }
                 let button =
@@ -331,7 +334,10 @@ impl Window {
                 });
                 let file_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 file_row.append(&button);
-                file_row.append(&crate::file_actions::save_button(&self.window, attachment));
+                file_row.append(&crate::messages::file_actions::save_button(
+                    &self.window,
+                    attachment,
+                ));
                 bubble.append(&file_row);
             }
             bubble.set_visible(
@@ -340,10 +346,15 @@ impl Window {
                     || message
                         .attachments
                         .iter()
-                        .any(|attachment| !crate::media::is_image(attachment)),
+                        .any(|attachment| !crate::messages::media::is_image(attachment)),
             );
             column.append(&bubble);
-            if !message.deleted && message.attachments.iter().any(crate::media::is_image) {
+            if !message.deleted
+                && message
+                    .attachments
+                    .iter()
+                    .any(crate::messages::media::is_image)
+            {
                 let images = self
                     .media
                     .message_images(&message.attachments, &self.window);

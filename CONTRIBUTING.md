@@ -11,8 +11,9 @@ Google Messages client and helper live here.
   integration tests start a private session bus and need `dbus-daemon` and
   `playerctl`. They do not use the real desktop session or a phone.
 - `handoverctl/` contains the CLI.
-- `handover-control/` contains the native Rust GTK4/libadwaita control center.
-- `handover-messages/` contains the native Rust GTK4/libadwaita app.
+- `handover-control/` contains the unified native Rust GTK4/libadwaita app
+  (control center and Messages window via `--messages` or the
+  `handover-messages` symlink).
 - `crates/handover-core/` contains backend-independent domain types.
 - `crates/handover-ipc/` contains the Unix-socket protocol.
 - `crates/handover-native/` contains the Linux native transport.
