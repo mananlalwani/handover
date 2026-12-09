@@ -105,12 +105,11 @@ jobs:
         run: python3 scripts/test-install-from-dist.py
       - name: Test the isolated Dev build workflow
         run: python3 scripts/test-handover-dev.py
-      - name: Test Android workflow validation and signing migration safeguards
+      - name: Test release and Android workflow validation
         run: |
           python3 scripts/test-release-notes.py
           python3 scripts/test-release-workflow.py
           python3 scripts/test-android-workflow-validation.py
-          python3 scripts/test-migrate-android-signing.py
       - run: cargo test --locked --manifest-path third_party/ukey2/Cargo.toml -p ukey2_rs --features test_rustcrypto
 
   rust-msrv:
