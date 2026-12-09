@@ -17,16 +17,24 @@ internal class NotificationForwarding(context: Context) {
 
     /** Save a bulk choice once, then reconcile forwarded notifications once. */
     fun setAllowed(packageNames: Collection<String>, allowed: Boolean) {
-        val blocked = blockedPackages().toMutableSet()
-        if (allowed) blocked.removeAll(packageNames.toSet()) else blocked.addAll(packageNames)
-        preferences.edit().putStringSet("blocked_packages", blocked).apply()
+        synchronized(lock) {
+            val blocked = blockedPackages().toMutableSet()
+            if (allowed) blocked.removeAll(packageNames.toSet()) else blocked.addAll(packageNames)
+            preferences.edit().putStringSet("blocked_packages", blocked).apply()
+        }
         HandoverNotificationService.requestSync(context)
     }
 
     fun remember(packageName: String) {
-        val known = preferences.getStringSet("known_packages", emptySet()).orEmpty()
-        if (packageName in known || known.size >= 512) return
-        preferences.edit().putStringSet("known_packages", known + packageName).apply()
+        synchronized(lock) {
+            val known = preferences.getStringSet("known_packages", emptySet()).orEmpty()
+            if (packageName in known || known.size >= 512) return
+            preferences.edit().putStringSet("known_packages", known + packageName).apply()
+        }
+    }
+
+    private companion object {
+        val lock = Any()
     }
 
     private fun blockedPackages(): Set<String> =

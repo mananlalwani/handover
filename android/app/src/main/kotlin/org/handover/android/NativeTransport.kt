@@ -482,8 +482,10 @@ class NativeTransport(internal val context: Context) {
     }
 
     fun approvePair(code: String) {
-        if (code != pendingCode || serverId == null) return
-        approvalGranted = true
+        synchronized(pairingLock) {
+            if (code != pendingCode || serverId == null) return
+            approvalGranted = true
+        }
         sendPairing(JSONObject().put("type", "pair_confirm").put("protocol", 1).put("code", code))
     }
 
@@ -919,7 +921,7 @@ class NativeTransport(internal val context: Context) {
         }
     }
 
-    internal fun sslContext(pin: String? = serverFingerprint ?: qrFingerprint): SSLContext {
+    internal fun sslContext(pin: String? = synchronized(pairingLock) { serverFingerprint ?: qrFingerprint }): SSLContext {
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
             init(identity.keyStore(), null)
         }.keyManagers
