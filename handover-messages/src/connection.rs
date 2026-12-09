@@ -113,9 +113,6 @@ async fn run_connection_loop(
             continue;
         };
 
-        // The subscription owns framing and stays in one reader task.
-        // Never cancel a partially read JSON line to handle a UI command.
-        let (updates, mut update) = mpsc::channel(8);
         let accounts = std::mem::take(&mut subscription.messaging_accounts);
         let conversations = std::mem::take(&mut subscription.conversations);
         let typing = std::mem::take(&mut subscription.typing_states);
@@ -141,18 +138,8 @@ async fn run_connection_loop(
             return;
         }
 
-        let reader = tokio::spawn(async move {
-            loop {
-                let result = subscription.next_message().await;
-                let stopped = result.is_err();
-                if updates.send(result).await.is_err() || stopped {
-                    break;
-                }
-            }
-        });
-
+        let (_reader, mut update) = subscription.into_channel(8);
         let keep_running = pump_session(&path, &mut update, &mut incoming, &events).await;
-        reader.abort();
         if !keep_running {
             return;
         }
@@ -249,21 +236,13 @@ async fn retry(
     incoming: &mut mpsc::Receiver<Command>,
     events: &async_channel::Sender<Event>,
 ) -> bool {
-    let delay = tokio::time::sleep(Duration::from_secs(2));
-    tokio::pin!(delay);
-    loop {
-        tokio::select! {
-            _ = &mut delay => return true,
-            command = incoming.recv() => match command {
-                Some(command) => {
-                    if events.send(Event::Reply(command.id, Err(offline()))).await.is_err() {
-                        return false;
-                    }
-                }
-                None => return false,
-            }
-        }
-    }
+    handover_ipc::wait_reconnect_rejecting(Duration::from_secs(2), incoming, |command| async move {
+        events
+            .send(Event::Reply(command.id, Err(offline())))
+            .await
+            .is_ok()
+    })
+    .await
 }
 
 async fn execute(path: PathBuf, request: Request) -> Result<Reply, Failure> {

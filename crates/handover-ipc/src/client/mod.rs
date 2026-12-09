@@ -1096,3 +1096,81 @@ async fn receive_message(reader: &mut BufReader<OwnedReadHalf>) -> Result<Server
 pub(crate) fn unexpected(_payload: ServerPayload) -> IpcError {
     IpcError::UnexpectedResponse("message type does not match the request".into())
 }
+
+/// Aborts the background subscription reader task when dropped.
+pub struct SubscriptionReader(tokio::task::JoinHandle<()>);
+
+impl Drop for SubscriptionReader {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl Subscription {
+    /// Moves framing into a dedicated reader task so callers can safely `select!`
+    /// without cancelling a partially read JSON line.
+    pub fn into_channel(
+        self,
+        capacity: usize,
+    ) -> (
+        SubscriptionReader,
+        tokio::sync::mpsc::Receiver<Result<ServerMessage, IpcError>>,
+    ) {
+        self.into_channel_on_disconnect(capacity, || {})
+    }
+
+    /// Like [`Self::into_channel`], invoking `on_disconnect` as soon as the reader
+    /// observes a transport error or EOF.
+    pub fn into_channel_on_disconnect(
+        mut self,
+        capacity: usize,
+        on_disconnect: impl FnOnce() + Send + 'static,
+    ) -> (
+        SubscriptionReader,
+        tokio::sync::mpsc::Receiver<Result<ServerMessage, IpcError>>,
+    ) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(capacity);
+        let handle = tokio::spawn(async move {
+            let mut on_disconnect = Some(on_disconnect);
+            loop {
+                let message = self.next_message().await;
+                let stopped = message.is_err();
+                if stopped && let Some(callback) = on_disconnect.take() {
+                    callback();
+                }
+                if sender.send(message).await.is_err() || stopped {
+                    break;
+                }
+            }
+        });
+        (SubscriptionReader(handle), receiver)
+    }
+}
+
+/// Waits `delay` before reconnecting while rejecting any commands received in the meantime.
+/// Returns `false` if the command channel closes or `on_command` signals shutdown.
+pub async fn wait_reconnect_rejecting<C, F, Fut>(
+    delay: std::time::Duration,
+    incoming: &mut tokio::sync::mpsc::Receiver<C>,
+    mut on_command: F,
+) -> bool
+where
+    F: FnMut(C) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let sleep = tokio::time::sleep(delay);
+    tokio::pin!(sleep);
+    loop {
+        tokio::select! {
+            _ = &mut sleep => return true,
+            command = incoming.recv() => match command {
+                Some(command) => {
+                    if !on_command(command).await {
+                        return false;
+                    }
+                }
+                None => return false,
+            }
+        }
+    }
+}
