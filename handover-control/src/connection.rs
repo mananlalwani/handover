@@ -317,7 +317,7 @@ async fn run_request(path: &std::path::Path, request: Request) -> Result<Reply, 
 }
 
 pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<Event>) {
-    let (commands, mut incoming) = mpsc::channel::<Command>(16);
+    let (commands, incoming) = mpsc::channel::<Command>(16);
     let (events, receiver) = async_channel::bounded(32);
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -325,73 +325,191 @@ pub fn start(path: PathBuf) -> (mpsc::Sender<Command>, async_channel::Receiver<E
             .enable_all()
             .build()
             .expect("control center runtime");
-        runtime.block_on(async move {
-            let session=Arc::new(AtomicU64::new(0));
-            let (execution,mut requests)=mpsc::channel::<(u64,Command)>(16);
-            let worker_session=session.clone();let worker_events=events.clone();let worker_path=path.clone();
-            tokio::spawn(async move {
-                while let Some((generation,command))=requests.recv().await {
-                    // Queued work from a lost subscription is rejected, never replayed in a new session.
-                    let read=command.request.read_key().is_some();
-                    let mut result=if worker_session.load(Ordering::Acquire)==generation {
-                        run_request(&worker_path,command.request).await
-                    }else{Err(Failure::known("Connection changed. Nothing was submitted."))};
-                    if read&&worker_session.load(Ordering::Acquire)!=generation {result=Err(Failure::known("Connection changed. Refresh this view to try again."));}
-                    if worker_events.send(Event::Reply(command.id,result)).await.is_err(){break;}
-                }
-            });
-            let mut generation=0u64;
-            loop {
-                let connection=tokio::time::timeout(Duration::from_secs(5),async {
-                    Client::connect_to(path.clone()).await?.subscribe_control_center_with_audio().await
-                }).await;
-                let Ok(Ok(mut subscription))=connection else {
-                    if events.send(Event::Disconnected).await.is_err(){return;}
-                    let delay=tokio::time::sleep(Duration::from_secs(2));tokio::pin!(delay);
-                    loop {tokio::select! {
-                        _=&mut delay=>break,
-                        command=incoming.recv()=>match command {
-                            Some(command)=>{if events.send(Event::Reply(command.id,Err(Failure::known("Handover is offline. Nothing was submitted.")))).await.is_err(){return;}},
-                            None=>return,
-                        }
-                    }}
-                    continue;
-                };
-                while let Ok(command)=incoming.try_recv(){if events.send(Event::Reply(command.id,Err(Failure::known("Connection changed. Nothing was submitted.")))).await.is_err(){return;}}
-                let Some(next)=generation.checked_add(1) else{return;};generation=next;session.store(generation,Ordering::Release);
-                let baseline=ServerPayload::Snapshot {
-                    devices:std::mem::take(&mut subscription.devices),notifications:std::mem::take(&mut subscription.notifications),media_sessions:std::mem::take(&mut subscription.media_sessions),calls:std::mem::take(&mut subscription.calls),messaging_accounts:vec![],conversations:vec![],typing_states:vec![],read_states:vec![],
-                };
-                if events.send(Event::Connected(Box::new(baseline))).await.is_err(){return;}
-                let (updates,mut update)=mpsc::channel(8);
-                let reader_session=session.clone();
-                let reader=tokio::spawn(async move {
-                    loop {
-                        let message=subscription.next_message().await;
-                        let stopped=message.is_err();
-                        if stopped {reader_session.store(0,Ordering::Release);}
-                        if updates.send(message).await.is_err()||stopped {break;}
-                    }
-                });
-                loop {tokio::select! {
-                    message=update.recv()=>match message {
-                        Some(Ok(message))=>{if events.send(Event::State(Box::new(message.payload))).await.is_err(){reader.abort();return;}},
-                        _=>break,
-                    },
-                    command=incoming.recv()=>{
-                        let Some(command)=command else{reader.abort();return;};
-                        if let Err(error)=execution.try_send((generation,command)) {
-                            let (_,command)=error.into_inner();
-                            if events.send(Event::Reply(command.id,Err(Failure::known("Handover is busy. Nothing was submitted; try again shortly.")))).await.is_err(){reader.abort();return;}
-                        }
-                    }
-                }}
-                session.store(0,Ordering::Release);reader.abort();
-                if events.send(Event::Disconnected).await.is_err(){return;}
-            }
-        });
+        runtime.block_on(run_connection_loop(path, incoming, events));
     });
     (commands, receiver)
+}
+
+async fn run_connection_loop(
+    path: PathBuf,
+    mut incoming: mpsc::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+) {
+    let session = Arc::new(AtomicU64::new(0));
+    let (execution, requests) = mpsc::channel::<(u64, Command)>(16);
+    tokio::spawn(run_request_worker(
+        path.clone(),
+        session.clone(),
+        events.clone(),
+        requests,
+    ));
+
+    let mut generation = 0u64;
+    loop {
+        let connection = tokio::time::timeout(Duration::from_secs(5), async {
+            Client::connect_to(path.clone())
+                .await?
+                .subscribe_control_center_with_audio()
+                .await
+        })
+        .await;
+        let Ok(Ok(mut subscription)) = connection else {
+            if !wait_offline_reconnect(&mut incoming, &events).await {
+                return;
+            }
+            continue;
+        };
+        while let Ok(command) = incoming.try_recv() {
+            if events
+                .send(Event::Reply(
+                    command.id,
+                    Err(Failure::known("Connection changed. Nothing was submitted.")),
+                ))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        let Some(next) = generation.checked_add(1) else {
+            return;
+        };
+        generation = next;
+        session.store(generation, Ordering::Release);
+        let baseline = ServerPayload::Snapshot {
+            devices: std::mem::take(&mut subscription.devices),
+            notifications: std::mem::take(&mut subscription.notifications),
+            media_sessions: std::mem::take(&mut subscription.media_sessions),
+            calls: std::mem::take(&mut subscription.calls),
+            messaging_accounts: vec![],
+            conversations: vec![],
+            typing_states: vec![],
+            read_states: vec![],
+        };
+        if events
+            .send(Event::Connected(Box::new(baseline)))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let (updates, mut update) = mpsc::channel(8);
+        let reader_session = session.clone();
+        let reader = tokio::spawn(async move {
+            loop {
+                let message = subscription.next_message().await;
+                let stopped = message.is_err();
+                if stopped {
+                    reader_session.store(0, Ordering::Release);
+                }
+                if updates.send(message).await.is_err() || stopped {
+                    break;
+                }
+            }
+        });
+        let keep_running =
+            pump_session(generation, &mut update, &mut incoming, &execution, &events).await;
+        session.store(0, Ordering::Release);
+        reader.abort();
+        if !keep_running || events.send(Event::Disconnected).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn run_request_worker(
+    path: PathBuf,
+    session: Arc<AtomicU64>,
+    events: async_channel::Sender<Event>,
+    mut requests: mpsc::Receiver<(u64, Command)>,
+) {
+    while let Some((generation, command)) = requests.recv().await {
+        // Queued work from a lost subscription is rejected, never replayed in a new session.
+        let read = command.request.read_key().is_some();
+        let mut result = if session.load(Ordering::Acquire) == generation {
+            run_request(&path, command.request).await
+        } else {
+            Err(Failure::known("Connection changed. Nothing was submitted."))
+        };
+        if read && session.load(Ordering::Acquire) != generation {
+            result = Err(Failure::known(
+                "Connection changed. Refresh this view to try again.",
+            ));
+        }
+        if events.send(Event::Reply(command.id, result)).await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn wait_offline_reconnect(
+    incoming: &mut mpsc::Receiver<Command>,
+    events: &async_channel::Sender<Event>,
+) -> bool {
+    if events.send(Event::Disconnected).await.is_err() {
+        return false;
+    }
+    let delay = tokio::time::sleep(Duration::from_secs(2));
+    tokio::pin!(delay);
+    loop {
+        tokio::select! {
+            _ = &mut delay => return true,
+            command = incoming.recv() => match command {
+                Some(command) => {
+                    if events
+                        .send(Event::Reply(
+                            command.id,
+                            Err(Failure::known("Handover is offline. Nothing was submitted.")),
+                        ))
+                        .await
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+                None => return false,
+            }
+        }
+    }
+}
+
+async fn pump_session(
+    generation: u64,
+    update: &mut mpsc::Receiver<Result<handover_ipc::ServerMessage, handover_ipc::IpcError>>,
+    incoming: &mut mpsc::Receiver<Command>,
+    execution: &mpsc::Sender<(u64, Command)>,
+    events: &async_channel::Sender<Event>,
+) -> bool {
+    loop {
+        tokio::select! {
+            message = update.recv() => match message {
+                Some(Ok(message)) => {
+                    if events.send(Event::State(Box::new(message.payload))).await.is_err() {
+                        return false;
+                    }
+                }
+                _ => return true,
+            },
+            command = incoming.recv() => {
+                let Some(command) = command else {
+                    return false;
+                };
+                if let Err(error) = execution.try_send((generation, command)) {
+                    let (_, command) = error.into_inner();
+                    if events
+                        .send(Event::Reply(
+                            command.id,
+                            Err(Failure::known("Handover is busy. Nothing was submitted; try again shortly.")),
+                        ))
+                        .await
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn rejection(code: handover_ipc::ErrorCode) -> &'static str {

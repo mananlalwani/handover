@@ -192,6 +192,343 @@ pub struct Window {
     closing: Cell<bool>,
 }
 
+struct SidebarWidgets {
+    sidebar: gtk::Box,
+    scroll: gtk::ScrolledWindow,
+    search: gtk::SearchEntry,
+    chat_filter: gtk::DropDown,
+    list: gtk::ListBox,
+    accounts: gtk::DropDown,
+    previous: gtk::Button,
+    next: gtk::Button,
+}
+
+struct ThreadHeaderWidgets {
+    handle: gtk::WindowHandle,
+    title: gtk::Label,
+    subtitle: gtk::Label,
+    typing_indicator: gtk::Label,
+    avatar: adw::Avatar,
+    connection_status: gtk::Box,
+    find_button: gtk::Button,
+    media_button: gtk::Button,
+    details: gtk::Popover,
+}
+
+struct ComposerWidgets {
+    clamp: adw::Clamp,
+    composer_typing: gtk::Label,
+    status: gtk::Label,
+    reply: gtk::Label,
+    reply_row: gtk::Box,
+    cancel_reply: gtk::Button,
+    attachment_row: gtk::Box,
+    attach: gtk::Button,
+    compose: gtk::TextView,
+    placeholder: gtk::Label,
+    send: gtk::Button,
+    draft_status: gtk::Label,
+    reload: gtk::Button,
+}
+
+fn install_window_css(window: &adw::ApplicationWindow) {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(include_str!("style.css"));
+    gtk::style_context_add_provider_for_display(
+        &gtk::prelude::WidgetExt::display(window),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+fn build_sidebar() -> SidebarWidgets {
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    sidebar.set_width_request(260);
+    sidebar.add_css_class("messages-sidebar");
+    let sidebar_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    sidebar_header.add_css_class("app-chrome");
+    let sidebar_handle = gtk::WindowHandle::new();
+    sidebar_handle.set_child(Some(&sidebar_header));
+    let brand = gtk::Label::new(Some("Messages"));
+    brand.add_css_class("sidebar-title");
+    sidebar_header.append(&brand);
+    let sidebar_space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    sidebar_space.set_hexpand(true);
+    sidebar_header.append(&sidebar_space);
+    let menu = gio::Menu::new();
+    menu.append(
+        Some("Connect Google Messages…"),
+        Some("win.connect-account"),
+    );
+    menu.append(Some("Reconnect"), Some("win.reconnect"));
+    menu.append(Some("Select messages"), Some("win.select-messages"));
+    menu.append(
+        Some("Reload conversation organization"),
+        Some("win.reload-organization"),
+    );
+    menu.append(Some("Keyboard shortcuts"), Some("win.shortcuts"));
+    menu.append(Some("About Handover Messages"), Some("win.about"));
+    let menu_button = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&menu)
+        .tooltip_text("Main menu")
+        .build();
+    sidebar_header.append(&menu_button);
+    sidebar.append(&sidebar_handle);
+    let tools = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    tools.add_css_class("sidebar-tools");
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Search"));
+    search.set_tooltip_text(Some("Search conversations and saved messages · Ctrl+K"));
+    tools.append(&search);
+    let chat_filter =
+        gtk::DropDown::from_strings(&["Chats", "Unread", "Archived", "All conversations"]);
+    chat_filter.set_tooltip_text(Some(
+        "Organization on this computer. Search includes archived conversations.",
+    ));
+    tools.append(&chat_filter);
+    sidebar.append(&tools);
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::Single);
+    list.set_activate_on_single_click(true);
+    list.add_css_class("navigation-sidebar");
+    list.add_css_class("conversation-list");
+    let scroll = gtk::ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&list)
+        .build();
+    sidebar.append(&scroll);
+    let pagination = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    pagination.set_halign(gtk::Align::Center);
+    let previous = gtk::Button::with_label("Previous");
+    let next = gtk::Button::with_label("More results");
+    previous.add_css_class("flat");
+    next.add_css_class("flat");
+    pagination.append(&previous);
+    pagination.append(&next);
+    sidebar.append(&pagination);
+    let accounts = gtk::DropDown::from_strings(&["All accounts"]);
+    accounts.add_css_class("account-picker");
+    accounts.set_tooltip_text(Some("Filter conversations by account"));
+    let account_area = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    account_area.add_css_class("account-area");
+    account_area.append(&accounts);
+    let filters = gtk::Popover::new();
+    let filter_title = gtk::Label::new(Some("Accounts"));
+    filter_title.add_css_class("heading");
+    filter_title.set_margin_top(12);
+    account_area.prepend(&filter_title);
+    filters.set_child(Some(&account_area));
+    let filter_button = gtk::MenuButton::builder()
+        .label("Accounts")
+        .tooltip_text("Filter accounts")
+        .popover(&filters)
+        .build();
+    sidebar_header.insert_child_after(&filter_button, Some(&sidebar_space));
+    SidebarWidgets {
+        sidebar,
+        scroll,
+        search,
+        chat_filter,
+        list,
+        accounts,
+        previous,
+        next,
+    }
+}
+
+fn build_thread_header(window: &adw::ApplicationWindow) -> ThreadHeaderWidgets {
+    let content_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    content_header.add_css_class("app-chrome");
+    content_header.add_css_class("thread-chrome");
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&content_header));
+    let title = gtk::Label::new(Some("Messages"));
+    title.set_xalign(0.0);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.add_css_class("contact-name");
+    let subtitle = gtk::Label::new(None);
+    subtitle.set_xalign(0.0);
+    subtitle.add_css_class("contact-subtitle");
+    let typing_indicator = gtk::Label::new(None);
+    typing_indicator.add_css_class("typing-indicator");
+    typing_indicator.set_xalign(0.0);
+    typing_indicator.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    typing_indicator.set_max_width_chars(28);
+    typing_indicator.set_single_line_mode(true);
+    typing_indicator.set_visible(false);
+    let identity = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    identity.set_valign(gtk::Align::Center);
+    identity.append(&title);
+    identity.append(&subtitle);
+    identity.append(&typing_indicator);
+    let avatar = adw::Avatar::new(40, None, true);
+    avatar.set_visible(false);
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    heading.append(&avatar);
+    heading.append(&identity);
+    heading.add_css_class("contact-heading");
+    content_header.append(&heading);
+    let thread_space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    thread_space.set_hexpand(true);
+    content_header.append(&thread_space);
+    let connection_status = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    connection_status.set_size_request(6, 6);
+    connection_status.set_valign(gtk::Align::Center);
+    connection_status.add_css_class("connection-indicator");
+    content_header.append(&connection_status);
+    let find_button = gtk::Button::from_icon_name("system-search-symbolic");
+    find_button.set_tooltip_text(Some("Find in conversation (Ctrl+F)"));
+    find_button.add_css_class("flat");
+    content_header.append(&find_button);
+    let media_button = gtk::Button::from_icon_name("folder-pictures-symbolic");
+    media_button.set_tooltip_text(Some("Photos and files"));
+    media_button.add_css_class("flat");
+    content_header.append(&media_button);
+    let details = gtk::Popover::new();
+    let details_button = gtk::MenuButton::builder()
+        .label("Details")
+        .tooltip_text("Conversation details")
+        .popover(&details)
+        .build();
+    content_header.append(&details_button);
+    let close = gtk::Button::from_icon_name("window-close-symbolic");
+    close.set_tooltip_text(Some("Close window"));
+    close.add_css_class("chrome-close");
+    let weak_window = window.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(window) = weak_window.upgrade() {
+            window.close();
+        }
+    });
+    content_header.append(&close);
+    ThreadHeaderWidgets {
+        handle,
+        title,
+        subtitle,
+        typing_indicator,
+        avatar,
+        connection_status,
+        find_button,
+        media_button,
+        details,
+    }
+}
+
+fn build_composer() -> ComposerWidgets {
+    let composer_area = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    composer_area.add_css_class("composer-area");
+    let composer_typing = gtk::Label::new(None);
+    composer_typing.add_css_class("typing-indicator");
+    composer_typing.add_css_class("composer-typing-indicator");
+    composer_typing.set_xalign(0.0);
+    composer_typing.set_margin_start(40);
+    composer_typing.set_single_line_mode(true);
+    composer_typing.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    composer_typing.set_height_request(18);
+    composer_area.append(&composer_typing);
+    let status = gtk::Label::new(None);
+    status.set_xalign(0.5);
+    status.set_wrap(true);
+    status.add_css_class("composer-note");
+
+    let reply = gtk::Label::new(None);
+    reply.set_xalign(0.0);
+    reply.set_hexpand(true);
+    reply.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let cancel_reply = gtk::Button::from_icon_name("window-close-symbolic");
+    cancel_reply.set_tooltip_text(Some("Cancel reply"));
+    cancel_reply.add_css_class("flat");
+    cancel_reply.add_css_class("circular");
+    let reply_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    reply_row.add_css_class("reply-preview");
+    reply_row.append(&reply);
+    reply_row.append(&cancel_reply);
+    composer_area.append(&reply_row);
+    let attachment_row = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    attachment_row.add_css_class("attachment-preview");
+    composer_area.append(&attachment_row);
+    let composer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    composer.add_css_class("composer");
+    let attach = gtk::Button::from_icon_name("list-add-symbolic");
+    attach.set_tooltip_text(Some("Attach a file"));
+    attach.add_css_class("flat");
+    attach.add_css_class("circular");
+    attach.set_valign(gtk::Align::Center);
+    let composer_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    composer_row.add_css_class("composer-row");
+    composer_row.append(&attach);
+    let compose = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(6)
+        .bottom_margin(6)
+        .left_margin(8)
+        .right_margin(8)
+        .build();
+    compose.set_tooltip_text(Some("Enter to send · Shift+Enter for a new line"));
+    let compose_scroll = gtk::ScrolledWindow::builder()
+        .min_content_height(18)
+        .max_content_height(160)
+        .vscrollbar_policy(gtk::PolicyType::External)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .hexpand(true)
+        .child(&compose)
+        .build();
+    let overlay = gtk::Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_child(Some(&compose_scroll));
+    let placeholder = gtk::Label::new(Some("Message"));
+    placeholder.add_css_class("composer-placeholder");
+    placeholder.set_halign(gtk::Align::Start);
+    placeholder.set_valign(gtk::Align::Center);
+    placeholder.set_can_target(false);
+    overlay.add_overlay(&placeholder);
+    composer.append(&overlay);
+    let send = gtk::Button::from_icon_name("go-up-symbolic");
+    send.set_tooltip_text(Some("Send message · Enter"));
+    send.add_css_class("suggested-action");
+    send.add_css_class("circular");
+    send.set_valign(gtk::Align::Center);
+    composer.append(&send);
+    composer.set_hexpand(true);
+    composer_row.append(&composer);
+    composer_area.append(&composer_row);
+    let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let draft_status = gtk::Label::new(None);
+    draft_status.set_xalign(0.0);
+    draft_status.set_hexpand(true);
+    draft_status.set_wrap(true);
+    draft_status.add_css_class("composer-note");
+    let reload = gtk::Button::with_label("Reload saved draft");
+    reload.add_css_class("flat");
+    footer.append(&draft_status);
+    footer.append(&status);
+    footer.append(&reload);
+    composer_area.append(&footer);
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(840);
+    clamp.set_tightening_threshold(600);
+    clamp.set_child(Some(&composer_area));
+    ComposerWidgets {
+        clamp,
+        composer_typing,
+        status,
+        reply,
+        reply_row,
+        cancel_reply,
+        attachment_row,
+        attach,
+        compose,
+        placeholder,
+        send,
+        draft_status,
+        reload,
+    }
+}
+
 impl Window {
     pub fn new(application: &adw::Application) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
@@ -203,13 +540,7 @@ impl Window {
             .height_request(480)
             .build();
         window.add_css_class("handover-messages");
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(include_str!("style.css"));
-        gtk::style_context_add_provider_for_display(
-            &gtk::prelude::WidgetExt::display(&window),
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        install_window_css(&window);
         let toolbar = adw::ToolbarView::new();
         let banner = adw::Banner::new("Handover is offline. Reconnecting…");
         toolbar.add_top_bar(&banner);
@@ -217,162 +548,16 @@ impl Window {
         paned.set_position(300);
         paned.set_resize_start_child(false);
         paned.set_shrink_start_child(false);
-        let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        sidebar.set_width_request(260);
-        sidebar.add_css_class("messages-sidebar");
-        let sidebar_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        sidebar_header.add_css_class("app-chrome");
-        let sidebar_handle = gtk::WindowHandle::new();
-        sidebar_handle.set_child(Some(&sidebar_header));
-        let brand = gtk::Label::new(Some("Messages"));
-        brand.add_css_class("sidebar-title");
-        sidebar_header.append(&brand);
-        let sidebar_space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        sidebar_space.set_hexpand(true);
-        sidebar_header.append(&sidebar_space);
-        let menu = gio::Menu::new();
-        menu.append(
-            Some("Connect Google Messages…"),
-            Some("win.connect-account"),
-        );
-        menu.append(Some("Reconnect"), Some("win.reconnect"));
-        menu.append(Some("Select messages"), Some("win.select-messages"));
-        menu.append(
-            Some("Reload conversation organization"),
-            Some("win.reload-organization"),
-        );
-        menu.append(Some("Keyboard shortcuts"), Some("win.shortcuts"));
-        menu.append(Some("About Handover Messages"), Some("win.about"));
-        let menu_button = gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
-            .menu_model(&menu)
-            .tooltip_text("Main menu")
-            .build();
-        sidebar_header.append(&menu_button);
-        sidebar.append(&sidebar_handle);
-        let tools = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        tools.add_css_class("sidebar-tools");
-        let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Search"));
-        search.set_tooltip_text(Some("Search conversations and saved messages · Ctrl+K"));
-        tools.append(&search);
-        let chat_filter =
-            gtk::DropDown::from_strings(&["Chats", "Unread", "Archived", "All conversations"]);
-        chat_filter.set_tooltip_text(Some(
-            "Organization on this computer. Search includes archived conversations.",
-        ));
-        tools.append(&chat_filter);
-        sidebar.append(&tools);
-        let list = gtk::ListBox::new();
-        list.set_selection_mode(gtk::SelectionMode::Single);
-        list.set_activate_on_single_click(true);
-        list.add_css_class("navigation-sidebar");
-        list.add_css_class("conversation-list");
-        let sidebar_scroll = gtk::ScrolledWindow::builder()
-            .vexpand(true)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&list)
-            .build();
-        sidebar.append(&sidebar_scroll);
-        let pagination = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        pagination.set_halign(gtk::Align::Center);
-        let previous = gtk::Button::with_label("Previous");
-        let next = gtk::Button::with_label("More results");
-        previous.add_css_class("flat");
-        next.add_css_class("flat");
-        pagination.append(&previous);
-        pagination.append(&next);
-        sidebar.append(&pagination);
-        let accounts = gtk::DropDown::from_strings(&["All accounts"]);
-        accounts.add_css_class("account-picker");
-        accounts.set_tooltip_text(Some("Filter conversations by account"));
-        let account_area = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        account_area.add_css_class("account-area");
-        account_area.append(&accounts);
-        let filters = gtk::Popover::new();
-        let filter_title = gtk::Label::new(Some("Accounts"));
-        filter_title.add_css_class("heading");
-        filter_title.set_margin_top(12);
-        account_area.prepend(&filter_title);
-        filters.set_child(Some(&account_area));
-        let filter_button = gtk::MenuButton::builder()
-            .label("Accounts")
-            .tooltip_text("Filter accounts")
-            .popover(&filters)
-            .build();
-        sidebar_header.insert_child_after(&filter_button, Some(&sidebar_space));
-        paned.set_start_child(Some(&sidebar));
+        let sidebar = build_sidebar();
+        paned.set_start_child(Some(&sidebar.sidebar));
         let find = crate::conversation_find::Find::new(
             handover_ipc::socket_path().expect("runtime directory"),
         );
         let content = adw::ToolbarView::new();
         content.add_css_class("conversation-pane");
         content.set_hexpand(true);
-        let content_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        content_header.add_css_class("app-chrome");
-        content_header.add_css_class("thread-chrome");
-        let content_handle = gtk::WindowHandle::new();
-        content_handle.set_child(Some(&content_header));
-        let title = gtk::Label::new(Some("Messages"));
-        title.set_xalign(0.0);
-        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        title.add_css_class("contact-name");
-        let subtitle = gtk::Label::new(None);
-        subtitle.set_xalign(0.0);
-        subtitle.add_css_class("contact-subtitle");
-        let typing_indicator = gtk::Label::new(None);
-        typing_indicator.add_css_class("typing-indicator");
-        typing_indicator.set_xalign(0.0);
-        typing_indicator.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        typing_indicator.set_max_width_chars(28);
-        typing_indicator.set_single_line_mode(true);
-        typing_indicator.set_visible(false);
-        let identity = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        identity.set_valign(gtk::Align::Center);
-        identity.append(&title);
-        identity.append(&subtitle);
-        identity.append(&typing_indicator);
-        let avatar = adw::Avatar::new(40, None, true);
-        avatar.set_visible(false);
-        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        heading.append(&avatar);
-        heading.append(&identity);
-        heading.add_css_class("contact-heading");
-        content_header.append(&heading);
-        let thread_space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        thread_space.set_hexpand(true);
-        content_header.append(&thread_space);
-        let connection_status = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        connection_status.set_size_request(6, 6);
-        connection_status.set_valign(gtk::Align::Center);
-        connection_status.add_css_class("connection-indicator");
-        content_header.append(&connection_status);
-        let find_button = gtk::Button::from_icon_name("system-search-symbolic");
-        find_button.set_tooltip_text(Some("Find in conversation (Ctrl+F)"));
-        find_button.add_css_class("flat");
-        content_header.append(&find_button);
-        let media_button = gtk::Button::from_icon_name("folder-pictures-symbolic");
-        media_button.set_tooltip_text(Some("Photos and files"));
-        media_button.add_css_class("flat");
-        content_header.append(&media_button);
-        let details = gtk::Popover::new();
-        let details_button = gtk::MenuButton::builder()
-            .label("Details")
-            .tooltip_text("Conversation details")
-            .popover(&details)
-            .build();
-        content_header.append(&details_button);
-        let close = gtk::Button::from_icon_name("window-close-symbolic");
-        close.set_tooltip_text(Some("Close window"));
-        close.add_css_class("chrome-close");
-        let weak_window = window.downgrade();
-        close.connect_clicked(move |_| {
-            if let Some(window) = weak_window.upgrade() {
-                window.close();
-            }
-        });
-        content_header.append(&close);
-        content.add_top_bar(&content_handle);
+        let header = build_thread_header(&window);
+        content.add_top_bar(&header.handle);
         content.add_top_bar(&find.bar);
         let context_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         context_bar.add_css_class("message-context-bar");
@@ -509,102 +694,8 @@ impl Window {
         activity_clamp.set_tightening_threshold(600);
         activity_clamp.set_child(Some(&outbox));
         body.append(&activity_clamp);
-        let composer_area = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        composer_area.add_css_class("composer-area");
-        let composer_typing = gtk::Label::new(None);
-        composer_typing.add_css_class("typing-indicator");
-        composer_typing.add_css_class("composer-typing-indicator");
-        composer_typing.set_xalign(0.0);
-        composer_typing.set_margin_start(40);
-        composer_typing.set_single_line_mode(true);
-        composer_typing.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        composer_typing.set_height_request(18);
-        composer_area.append(&composer_typing);
-        let status = gtk::Label::new(None);
-        status.set_xalign(0.5);
-        status.set_wrap(true);
-        status.add_css_class("composer-note");
-
-        let reply = gtk::Label::new(None);
-        reply.set_xalign(0.0);
-        reply.set_hexpand(true);
-        reply.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let cancel_reply = gtk::Button::from_icon_name("window-close-symbolic");
-        cancel_reply.set_tooltip_text(Some("Cancel reply"));
-        cancel_reply.add_css_class("flat");
-        cancel_reply.add_css_class("circular");
-        let reply_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        reply_row.add_css_class("reply-preview");
-        reply_row.append(&reply);
-        reply_row.append(&cancel_reply);
-        composer_area.append(&reply_row);
-        let attachment_row = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        attachment_row.add_css_class("attachment-preview");
-        composer_area.append(&attachment_row);
-        let composer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        composer.add_css_class("composer");
-        let attach = gtk::Button::from_icon_name("list-add-symbolic");
-        attach.set_tooltip_text(Some("Attach a file"));
-        attach.add_css_class("flat");
-        attach.add_css_class("circular");
-        attach.set_valign(gtk::Align::Center);
-        let composer_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        composer_row.add_css_class("composer-row");
-        composer_row.append(&attach);
-        let compose = gtk::TextView::builder()
-            .wrap_mode(gtk::WrapMode::WordChar)
-            .accepts_tab(false)
-            .top_margin(6)
-            .bottom_margin(6)
-            .left_margin(8)
-            .right_margin(8)
-            .build();
-        compose.set_tooltip_text(Some("Enter to send · Shift+Enter for a new line"));
-        let compose_scroll = gtk::ScrolledWindow::builder()
-            .min_content_height(18)
-            .max_content_height(160)
-            .vscrollbar_policy(gtk::PolicyType::External)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .hexpand(true)
-            .child(&compose)
-            .build();
-        let overlay = gtk::Overlay::new();
-        overlay.set_hexpand(true);
-        overlay.set_child(Some(&compose_scroll));
-        let placeholder = gtk::Label::new(Some("Message"));
-        placeholder.add_css_class("composer-placeholder");
-        placeholder.set_halign(gtk::Align::Start);
-        placeholder.set_valign(gtk::Align::Center);
-        placeholder.set_can_target(false);
-        overlay.add_overlay(&placeholder);
-        composer.append(&overlay);
-        let send = gtk::Button::from_icon_name("go-up-symbolic");
-        send.set_tooltip_text(Some("Send message · Enter"));
-        send.add_css_class("suggested-action");
-        send.add_css_class("circular");
-        send.set_valign(gtk::Align::Center);
-        composer.append(&send);
-        composer.set_hexpand(true);
-        composer_row.append(&composer);
-        composer_area.append(&composer_row);
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let draft_status = gtk::Label::new(None);
-        draft_status.set_xalign(0.0);
-        draft_status.set_hexpand(true);
-        draft_status.set_wrap(true);
-        draft_status.add_css_class("composer-note");
-        let reload = gtk::Button::with_label("Reload saved draft");
-        reload.add_css_class("flat");
-        footer.append(&draft_status);
-        footer.append(&status);
-        footer.append(&reload);
-        composer_area.append(&footer);
-        let composer_clamp = adw::Clamp::new();
-        composer_clamp.set_maximum_size(840);
-        composer_clamp.set_tightening_threshold(600);
-        composer_clamp.set_child(Some(&composer_area));
-        body.append(&composer_clamp);
+        let composer = build_composer();
+        body.append(&composer.clamp);
         stack.add_named(&body, Some("thread"));
         content.set_content(Some(&stack));
         paned.set_end_child(Some(&content));
@@ -624,7 +715,7 @@ impl Window {
             organization_updating: Cell::new(false),
             settings_again: Cell::new(false),
             reminder_open: RefCell::new(None),
-            chat_filter,
+            chat_filter: sidebar.chat_filter,
             selected_messages: RefCell::new(BTreeSet::new()),
             selection_mode: Cell::new(false),
             selection_updating: Cell::new(false),
@@ -638,28 +729,28 @@ impl Window {
             pending: RefCell::new(BTreeMap::new()),
             sequence: Cell::new(0),
             draft_mutations: RefCell::new(BTreeMap::new()),
-            search,
+            search: sidebar.search,
             find,
-            accounts,
-            list,
+            accounts: sidebar.accounts,
+            list: sidebar.list,
             rows: RefCell::new(vec![]),
             sidebar_previews: RefCell::new(vec![]),
             sidebar_timer: RefCell::new(None),
             filter: RefCell::new(None),
-            title,
-            subtitle,
-            avatar,
-            details,
-            media_button,
+            title: header.title,
+            subtitle: header.subtitle,
+            avatar: header.avatar,
+            details: header.details,
+            media_button: header.media_button,
             media_browser: RefCell::new(None),
-            connection_status,
+            connection_status: header.connection_status,
             previewed: RefCell::new(BTreeSet::new()),
-            placeholder,
-            reply_row,
+            placeholder: composer.placeholder,
+            reply_row: composer.reply_row,
             attachments: RefCell::new(BTreeMap::new()),
             clipboard_files: RefCell::new(BTreeMap::new()),
             paste_pending: Cell::new(false),
-            attachment_row,
+            attachment_row: composer.attachment_row,
             attachment_state: RefCell::new(BTreeMap::new()),
             attachment_binding: RefCell::new(BTreeMap::new()),
             attachment_errors: RefCell::new(BTreeMap::new()),
@@ -669,9 +760,9 @@ impl Window {
             outbox,
             scroll,
             stack,
-            compose,
-            send,
-            attach,
+            compose: composer.compose,
+            send: composer.send,
+            attach: composer.attach,
             history_indicator,
             history_spinner,
             history_label,
@@ -696,15 +787,15 @@ impl Window {
             preserve_next_history: Cell::new(false),
             restore_history_context: Cell::new(false),
             result_navigation: Cell::new(None),
-            status,
-            typing_indicator,
-            composer_typing,
-            draft_status,
-            reply,
-            reload,
+            status: composer.status,
+            typing_indicator: header.typing_indicator,
+            composer_typing: composer.composer_typing,
+            draft_status: composer.draft_status,
+            reply: composer.reply,
+            reload: composer.reload,
             banner,
-            previous_results: previous.clone(),
-            next_results: next.clone(),
+            previous_results: sidebar.previous,
+            next_results: sidebar.next,
             rendered: RefCell::new(vec![]),
             row_stamps: RefCell::new(BTreeMap::new()),
             dirty_messages: RefCell::new(BTreeSet::new()),
@@ -720,26 +811,22 @@ impl Window {
             pending_open: RefCell::new(None),
             closing: Cell::new(false),
         });
-        let weak = Rc::downgrade(&this);
-        this.find.set_on_select(move |id| {
-            if let Some(this) = weak.upgrade() {
-                this.open_search_result(id);
-                this.find.entry.grab_focus();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.find.set_on_query(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.render_thread();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        find_button.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.find.show();
-            }
-        });
-        let weak = Rc::downgrade(&this);
+        this.start_event_loop(events);
+        this.wire_sidebar_signals(&sidebar.scroll);
+        this.wire_thread_signals(
+            &header.find_button,
+            &selection_all,
+            &selection_done,
+            &composer.cancel_reply,
+        );
+        this.wire_window_signals();
+        this.render_sidebar();
+        this.render_status();
+        this
+    }
+
+    fn start_event_loop(self: &Rc<Self>, events: async_channel::Receiver<Event>) {
+        let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let mut turn = std::time::Instant::now();
             while let Ok(event) = events.recv().await {
@@ -755,7 +842,10 @@ impl Window {
                 }
             }
         });
-        let weak = Rc::downgrade(&this);
+    }
+
+    fn wire_sidebar_signals(self: &Rc<Self>, sidebar_scroll: &gtk::ScrolledWindow) {
+        let weak = Rc::downgrade(self);
         sidebar_scroll
             .vadjustment()
             .connect_value_changed(move |_| {
@@ -763,14 +853,14 @@ impl Window {
                     this.media.refresh();
                 }
             });
-        let weak = Rc::downgrade(&this);
-        this.search.connect_search_changed(move |_| {
+        let weak = Rc::downgrade(self);
+        self.search.connect_search_changed(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.search_changed();
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.accounts.connect_selected_notify(move |_| {
+        let weak = Rc::downgrade(self);
+        self.accounts.connect_selected_notify(move |_| {
             if let Some(this) = weak.upgrade() {
                 if this.updating.get() {
                     return;
@@ -789,63 +879,16 @@ impl Window {
                 this.search_now();
             }
         });
-        for (index, button) in this.organization_buttons.iter().enumerate() {
-            let weak = Rc::downgrade(&this);
-            button.connect_toggled(move |button| {
-                if let Some(this) = weak.upgrade()
-                    && !this.organization_updating.get()
-                {
-                    this.change_organization(index, button.is_active());
-                }
-            });
-        }
-        let weak = Rc::downgrade(&this);
-        this.chat_filter.connect_selected_notify(move |_| {
+        let weak = Rc::downgrade(self);
+        self.chat_filter.connect_selected_notify(move |_| {
             if let Some(this) = weak.upgrade()
                 && !this.updating.get()
             {
                 this.render_sidebar();
             }
         });
-        for (button, action) in [
-            (&selection_all, 0),
-            (&this.selection_copy, 1),
-            (&this.selection_save, 2),
-            (&selection_done, 3),
-        ] {
-            let weak = Rc::downgrade(&this);
-            button.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    match action {
-                        0 => this.select_all_messages(),
-                        1 => this.copy_selected_messages(),
-                        2 => this.save_selected_files(),
-                        _ => this.end_selection(),
-                    }
-                }
-            });
-        }
-        let selection_keys = gtk::EventControllerKey::new();
-        selection_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(&this);
-        selection_keys.connect_key_pressed(move |_, key, _, state| {
-            if let Some(this) = weak.upgrade()
-                && this.selection_mode.get()
-            {
-                if key == gtk::gdk::Key::Escape {
-                    this.end_selection();
-                    return glib::Propagation::Stop;
-                }
-                if key == gtk::gdk::Key::a && state.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
-                    this.select_all_messages();
-                    return glib::Propagation::Stop;
-                }
-            }
-            glib::Propagation::Proceed
-        });
-        this.window.add_controller(selection_keys);
-        let weak = Rc::downgrade(&this);
-        this.search.connect_activate(move |_| {
+        let weak = Rc::downgrade(self);
+        self.search.connect_activate(move |_| {
             if let Some(this) = weak.upgrade() {
                 let first = this
                     .rows
@@ -864,7 +907,7 @@ impl Window {
             }
         });
         let search_keys = gtk::EventControllerKey::new();
-        let weak = Rc::downgrade(&this);
+        let weak = Rc::downgrade(self);
         search_keys.connect_key_pressed(move |_, key, _, _| {
             if key == gtk::gdk::Key::Down
                 && let Some(this) = weak.upgrade()
@@ -884,9 +927,9 @@ impl Window {
             }
             glib::Propagation::Proceed
         });
-        this.search.add_controller(search_keys);
-        let weak = Rc::downgrade(&this);
-        this.list.connect_row_activated(move |_, row| {
+        self.search.add_controller(search_keys);
+        let weak = Rc::downgrade(self);
+        self.list.connect_row_activated(move |_, row| {
             if let Some(this) = weak.upgrade() {
                 let target = this.rows.borrow().get(row.index() as usize).cloned();
                 if let Some(SidebarItem::Contact(contact)) = &target {
@@ -901,115 +944,132 @@ impl Window {
                 }
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.context_back.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.previous_results.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                let offset = this.model.borrow().offset.saturating_sub(25);
+                this.result_navigation.set(None);
+                this.model.borrow_mut().offset = offset;
+                this.search_now();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.next_results.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade()
+                && this.model.borrow().more
+            {
+                this.result_navigation.set(None);
+                this.model.borrow_mut().offset += 25;
+                this.search_now();
+            }
+        });
+    }
+
+    fn wire_thread_signals(
+        self: &Rc<Self>,
+        find_button: &gtk::Button,
+        selection_all: &gtk::Button,
+        selection_done: &gtk::Button,
+        cancel_reply: &gtk::Button,
+    ) {
+        let weak = Rc::downgrade(self);
+        self.find.set_on_select(move |id| {
+            if let Some(this) = weak.upgrade() {
+                this.open_search_result(id);
+                this.find.entry.grab_focus();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.find.set_on_query(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.render_thread();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        find_button.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.find.show();
+            }
+        });
+        for (index, button) in self.organization_buttons.iter().enumerate() {
+            let weak = Rc::downgrade(self);
+            button.connect_toggled(move |button| {
+                if let Some(this) = weak.upgrade()
+                    && !this.organization_updating.get()
+                {
+                    this.change_organization(index, button.is_active());
+                }
+            });
+        }
+        for (button, action) in [
+            (selection_all, 0),
+            (&self.selection_copy, 1),
+            (&self.selection_save, 2),
+            (selection_done, 3),
+        ] {
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    match action {
+                        0 => this.select_all_messages(),
+                        1 => this.copy_selected_messages(),
+                        2 => this.save_selected_files(),
+                        _ => this.end_selection(),
+                    }
+                }
+            });
+        }
+        let selection_keys = gtk::EventControllerKey::new();
+        selection_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        selection_keys.connect_key_pressed(move |_, key, _, state| {
+            if let Some(this) = weak.upgrade()
+                && this.selection_mode.get()
+            {
+                if key == gtk::gdk::Key::Escape {
+                    this.end_selection();
+                    return glib::Propagation::Stop;
+                }
+                if key == gtk::gdk::Key::a && state.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+                    this.select_all_messages();
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.window.add_controller(selection_keys);
+        let weak = Rc::downgrade(self);
+        self.context_back.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.return_to_conversation();
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.context_previous.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.context_previous.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.navigate_search_result(-1);
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.context_next.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.context_next.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.navigate_search_result(1);
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.unread_button.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.unread_button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.jump_unread();
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.compose.buffer().connect_changed(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.edited();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.scroll.vadjustment().connect_value_changed(move |_| {
+        let weak = Rc::downgrade(self);
+        self.scroll.vadjustment().connect_value_changed(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.scrolled();
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.window.connect_is_active_notify(move |_| {
-            if let Some(this) = weak.upgrade() {
-                if !this.window.is_active() {
-                    this.last_read.borrow_mut().take();
-                }
-                this.mark_read();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.send.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.send_text();
-            }
-        });
-        let composing = Rc::new(Cell::new(false));
-        this.compose.connect_preedit_changed({
-            let composing = composing.clone();
-            move |_, text| composing.set(!text.is_empty())
-        });
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(&this);
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
-                && !modifiers.intersects(
-                    gtk::gdk::ModifierType::SHIFT_MASK
-                        | gtk::gdk::ModifierType::CONTROL_MASK
-                        | gtk::gdk::ModifierType::ALT_MASK
-                        | gtk::gdk::ModifierType::SUPER_MASK,
-                )
-                && !composing.get()
-            {
-                if let Some(this) = weak.upgrade() {
-                    this.send_text();
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        this.compose.add_controller(keys);
-        let weak = Rc::downgrade(&this);
-        this.attach.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.attach_file();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.compose.connect_paste_clipboard(move |compose| {
-            let clipboard = compose.clipboard();
-            let formats = clipboard.formats();
-            if formats.contains_type(gtk::gdk::Texture::static_type())
-                || formats.contains_type(gtk::gdk::FileList::static_type())
-                || formats.contain_mime_type("text/uri-list")
-                || formats
-                    .mime_types()
-                    .iter()
-                    .any(|mime| mime.starts_with("image/"))
-            {
-                compose.stop_signal_emission_by_name("paste-clipboard");
-                if let Some(this) = weak.upgrade() {
-                    this.paste_image(clipboard);
-                }
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        cancel_reply.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.set_reply(None);
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.history_retry.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.history_retry.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.history_error.borrow_mut().take();
                 this.history_cursors.borrow_mut().clear();
@@ -1025,8 +1085,8 @@ impl Window {
                 }
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.latest.connect_clicked(move |_| {
+        let weak = Rc::downgrade(self);
+        self.latest.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 if let Some(visit) = this.unread_visit.borrow_mut().as_mut() {
                     visit.jump = false;
@@ -1043,37 +1103,8 @@ impl Window {
                 }
             }
         });
-        let weak = Rc::downgrade(&this);
-        this.reload.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                let id = this.model.borrow().selected.clone();
-                if let Some(id) = id {
-                    this.model.borrow_mut().drafts.remove(&id);
-                    this.request(Request::Draft(id));
-                }
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        previous.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                let offset = this.model.borrow().offset.saturating_sub(25);
-                this.result_navigation.set(None);
-                this.model.borrow_mut().offset = offset;
-                this.search_now();
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        next.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade()
-                && this.model.borrow().more
-            {
-                this.result_navigation.set(None);
-                this.model.borrow_mut().offset += 25;
-                this.search_now();
-            }
-        });
-        this.media_button.connect_clicked({
-            let weak = Rc::downgrade(&this);
+        self.media_button.connect_clicked({
+            let weak = Rc::downgrade(self);
             move |_| {
                 if let Some(this) = weak.upgrade() {
                     if let Some(browser) = this
@@ -1112,11 +1143,93 @@ impl Window {
                 }
             }
         });
+        self.wire_composer_signals(cancel_reply);
+    }
+
+    fn wire_composer_signals(self: &Rc<Self>, cancel_reply: &gtk::Button) {
+        let weak = Rc::downgrade(self);
+        self.compose.buffer().connect_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.edited();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.send.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.send_text();
+            }
+        });
+        let composing = Rc::new(Cell::new(false));
+        self.compose.connect_preedit_changed({
+            let composing = composing.clone();
+            move |_, text| composing.set(!text.is_empty())
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
+                && !modifiers.intersects(
+                    gtk::gdk::ModifierType::SHIFT_MASK
+                        | gtk::gdk::ModifierType::CONTROL_MASK
+                        | gtk::gdk::ModifierType::ALT_MASK
+                        | gtk::gdk::ModifierType::SUPER_MASK,
+                )
+                && !composing.get()
+            {
+                if let Some(this) = weak.upgrade() {
+                    this.send_text();
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.compose.add_controller(keys);
+        let weak = Rc::downgrade(self);
+        self.attach.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.attach_file();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.compose.connect_paste_clipboard(move |compose| {
+            let clipboard = compose.clipboard();
+            let formats = clipboard.formats();
+            if formats.contains_type(gtk::gdk::Texture::static_type())
+                || formats.contains_type(gtk::gdk::FileList::static_type())
+                || formats.contain_mime_type("text/uri-list")
+                || formats
+                    .mime_types()
+                    .iter()
+                    .any(|mime| mime.starts_with("image/"))
+            {
+                compose.stop_signal_emission_by_name("paste-clipboard");
+                if let Some(this) = weak.upgrade() {
+                    this.paste_image(clipboard);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        cancel_reply.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.set_reply(None);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.reload.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                let id = this.model.borrow().selected.clone();
+                if let Some(id) = id {
+                    this.model.borrow_mut().drafts.remove(&id);
+                    this.request(Request::Draft(id));
+                }
+            }
+        });
         let drop_target = gtk::DropTarget::new(
             gtk::gdk::FileList::static_type(),
             gtk::gdk::DragAction::COPY,
         );
-        let weak = Rc::downgrade(&this);
+        let weak = Rc::downgrade(self);
         drop_target.connect_drop(move |_, value, _, _| {
             let Some(this) = weak.upgrade() else {
                 return false;
@@ -1133,9 +1246,21 @@ impl Window {
             let id = this.model.borrow().selected.clone();
             id.is_some_and(|id| this.stage_files(id, &files))
         });
-        this.stack.add_controller(drop_target);
-        let weak = Rc::downgrade(&this);
-        this.window.connect_close_request(move |_| {
+        self.stack.add_controller(drop_target);
+    }
+
+    fn wire_window_signals(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.window.connect_is_active_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                if !this.window.is_active() {
+                    this.last_read.borrow_mut().take();
+                }
+                this.mark_read();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
                 if this.paste_pending.get() || this.any_attachment_saving() {
                     this.closing.set(true);
@@ -1157,30 +1282,29 @@ impl Window {
                     this.unsaved_dialog();
                     return glib::Propagation::Stop;
                 }
-            }
-            if let Some(this) = weak.upgrade()
-                && this
+                if this
                     .model
                     .borrow()
                     .drafts
                     .values()
                     .any(|draft| draft.dirty || draft.saving)
-            {
-                if !this.model.borrow().connected
-                    || this
-                        .model
-                        .borrow()
-                        .drafts
-                        .values()
-                        .any(|draft| !draft.error.is_empty())
                 {
-                    this.unsaved_dialog();
+                    if !this.model.borrow().connected
+                        || this
+                            .model
+                            .borrow()
+                            .drafts
+                            .values()
+                            .any(|draft| !draft.error.is_empty())
+                    {
+                        this.unsaved_dialog();
+                        return glib::Propagation::Stop;
+                    }
+                    this.closing.set(true);
+                    this.save_drafts();
+                    this.render_status();
                     return glib::Propagation::Stop;
                 }
-                this.closing.set(true);
-                this.save_drafts();
-                this.render_status();
-                return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
@@ -1199,7 +1323,7 @@ impl Window {
             ("reload-organization", 11),
         ] {
             let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(&this);
+            let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
                 if let Some(this) = weak.upgrade() {
                     match callback {
@@ -1230,11 +1354,8 @@ impl Window {
                     }
                 }
             });
-            this.window.add_action(&action);
+            self.window.add_action(&action);
         }
-        this.render_sidebar();
-        this.render_status();
-        this
     }
 
     fn reconnect(&self) {
