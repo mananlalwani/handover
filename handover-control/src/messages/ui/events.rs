@@ -4,44 +4,7 @@ impl Window {
     pub(super) fn event(self: &Rc<Self>, event: Event) {
         match event {
             Event::Connected(accounts, conversations, typing, read) => {
-                self.last_read.borrow_mut().take();
-                self.recent_threads.borrow_mut().clear();
-                {
-                    let mut model = self.model.borrow_mut();
-                    model.connected = true;
-                    model.settings_loaded = false;
-                    model.settings.clear();
-                    model.accounts = accounts;
-                    model.conversations = conversations;
-                    model.reset_typing(typing);
-                    model.reset_read(read);
-                    model.statuses.clear();
-                    model.outgoing.clear();
-                    model.previews.clear();
-                    self.previewed.borrow_mut().clear();
-                    for draft in model.drafts.values_mut() {
-                        draft.loaded = false;
-                        draft.saving = false;
-                    }
-                }
-                self.request(Request::Settings);
-                self.request(Request::Workspace);
-                self.request(Request::Contacts);
-                self.render_sidebar();
-                if let Some((id, anchor)) = self.pending_open.borrow_mut().take() {
-                    self.open(id, anchor);
-                } else {
-                    let target = {
-                        let model = self.model.borrow();
-                        model
-                            .selected
-                            .clone()
-                            .map(|id| (id, model.scroll_anchor.clone()))
-                    };
-                    if let Some((id, anchor)) = target {
-                        self.open(id, anchor);
-                    }
-                }
+                self.handle_connected_event(accounts, conversations, typing, read);
             }
             Event::Disconnected => {
                 self.recent_threads.borrow_mut().clear();
@@ -51,275 +14,13 @@ impl Window {
                 model.notice = "Handover disconnected. Submitted sends are never retried.".into();
             }
             Event::State(payload) => {
-                if let ServerPayload::ConversationSettingsUpdated { settings } = payload.as_ref() {
-                    self.model.borrow_mut().apply_settings(settings.clone());
-                    self.schedule_sidebar();
-                    self.render_organization();
-                    self.render_status();
+                if !self.handle_state_event(payload) {
                     return;
-                }
-                if matches!(
-                    payload.as_ref(),
-                    ServerPayload::AccountAdded { .. } | ServerPayload::Snapshot { .. }
-                ) {
-                    if self
-                        .pending
-                        .borrow()
-                        .values()
-                        .any(|request| matches!(request, Request::Settings))
-                    {
-                        self.settings_again.set(true);
-                    } else {
-                        self.request(Request::Settings);
-                    }
-                }
-                match payload.as_ref() {
-                    ServerPayload::MessageAdded { message }
-                    | ServerPayload::MessageUpdated { message } => {
-                        self.cached_messages.borrow_mut().remove(&message.id);
-                    }
-                    ServerPayload::MessageRemoved { message_id } => {
-                        self.cached_messages.borrow_mut().remove(message_id);
-                    }
-                    _ => {}
-                }
-                self.recent_threads
-                    .borrow_mut()
-                    .retain(|thread| match payload.as_ref() {
-                        ServerPayload::Snapshot { .. } => false,
-                        ServerPayload::AccountRemoved { account_id } => {
-                            &thread.id.account_id != account_id
-                        }
-                        ServerPayload::AccountUpdated { account }
-                            if !account.connected || !account.authenticated =>
-                        {
-                            thread.id.account_id != account.id
-                        }
-                        ServerPayload::ConversationRemoved { conversation_id } => {
-                            &thread.id != conversation_id
-                        }
-                        ServerPayload::MessageAdded { message }
-                        | ServerPayload::MessageUpdated { message } => {
-                            thread.id != message.id.conversation_id
-                        }
-                        ServerPayload::MessageRemoved { message_id } => {
-                            thread.id != message_id.conversation_id
-                        }
-                        _ => true,
-                    });
-                if !matches!(
-                    payload.as_ref(),
-                    ServerPayload::Snapshot { .. }
-                        | ServerPayload::AccountAdded { .. }
-                        | ServerPayload::AccountUpdated { .. }
-                        | ServerPayload::AccountRemoved { .. }
-                        | ServerPayload::ConversationAdded { .. }
-                        | ServerPayload::ConversationUpdated { .. }
-                        | ServerPayload::ConversationRemoved { .. }
-                        | ServerPayload::MessageAdded { .. }
-                        | ServerPayload::MessageUpdated { .. }
-                        | ServerPayload::MessageRemoved { .. }
-                        | ServerPayload::MessageStatus { .. }
-                        | ServerPayload::OutgoingOperations { .. }
-                        | ServerPayload::OutgoingOperation { .. }
-                        | ServerPayload::OutgoingOperationRemoved { .. }
-                        | ServerPayload::Typing { .. }
-                        | ServerPayload::ContactsSynced { .. }
-                        | ServerPayload::ContactsRemoved { .. }
-                        | ServerPayload::ReadState { .. }
-                ) {
-                    return;
-                }
-                if matches!(payload.as_ref(), ServerPayload::Typing { .. }) {
-                    self.model.borrow_mut().state(*payload);
-                    self.render_typing();
-                    return;
-                }
-                let thread_changed = {
-                    let model = self.model.borrow();
-                    let selected = model.selected.as_ref();
-                    match payload.as_ref() {
-                        ServerPayload::MessageAdded { message }
-                        | ServerPayload::MessageUpdated { message } => {
-                            selected == Some(&message.id.conversation_id)
-                        }
-                        ServerPayload::MessageRemoved { message_id } => {
-                            selected == Some(&message_id.conversation_id)
-                        }
-                        ServerPayload::MessageStatus { update } => {
-                            selected == Some(&update.message_id.conversation_id)
-                        }
-                        ServerPayload::ConversationUpdated { conversation } => {
-                            selected == Some(&conversation.id)
-                        }
-                        ServerPayload::ConversationRemoved { conversation_id } => {
-                            selected == Some(conversation_id)
-                        }
-                        ServerPayload::AccountUpdated { account } => {
-                            selected.is_some_and(|id| id.account_id == account.id)
-                        }
-                        ServerPayload::AccountRemoved { account_id } => {
-                            selected.is_some_and(|id| &id.account_id == account_id)
-                        }
-                        ServerPayload::OutgoingOperation { operation } => {
-                            selected == Some(&operation.conversation_id)
-                        }
-                        ServerPayload::OutgoingOperations { operations, .. } => operations
-                            .iter()
-                            .any(|operation| selected == Some(&operation.conversation_id)),
-                        ServerPayload::OutgoingOperationRemoved { operation_id } => model
-                            .outgoing
-                            .get(operation_id)
-                            .is_some_and(|operation| selected == Some(&operation.conversation_id)),
-                        ServerPayload::Snapshot { .. } => true,
-                        _ => false,
-                    }
-                };
-                let sidebar_changed = matches!(
-                    payload.as_ref(),
-                    ServerPayload::Snapshot { .. }
-                        | ServerPayload::AccountAdded { .. }
-                        | ServerPayload::AccountUpdated { .. }
-                        | ServerPayload::AccountRemoved { .. }
-                        | ServerPayload::ConversationAdded { .. }
-                        | ServerPayload::ConversationUpdated { .. }
-                        | ServerPayload::ConversationRemoved { .. }
-                        | ServerPayload::MessageAdded { .. }
-                        | ServerPayload::MessageUpdated { .. }
-                        | ServerPayload::MessageRemoved { .. }
-                        | ServerPayload::ContactsSynced { .. }
-                        | ServerPayload::ContactsRemoved { .. }
-                        | ServerPayload::ReadState { .. }
-                );
-                let contacts_changed = matches!(
-                    *payload,
-                    ServerPayload::ContactsSynced { .. } | ServerPayload::ContactsRemoved { .. }
-                );
-                let snapshots = matches!(*payload, ServerPayload::Snapshot { .. });
-                if contacts_changed || snapshots {
-                    self.contacts_request.set(None);
-                }
-                if let ServerPayload::MessageAdded { message }
-                | ServerPayload::MessageUpdated { message } = payload.as_ref()
-                {
-                    self.note_message_changes(std::slice::from_ref(message));
-                    if self.quotes.borrow().contains_key(&message.id)
-                        || (self.quotes.borrow().len() < 256 && self.pending.borrow().values().any(
-                            |request| matches!(request, Request::Quote(id) if id == &message.id)))
-                    {
-                        self.quotes
-                            .borrow_mut()
-                            .insert(message.id.clone(), Some(message.clone()));
-                    }
-                }
-                if let ServerPayload::MessageRemoved { message_id } = payload.as_ref() {
-                    let referenced = self
-                        .model
-                        .borrow()
-                        .messages
-                        .iter()
-                        .any(|message| message.reply_to.as_ref() == Some(message_id));
-                    if self.quotes.borrow().contains_key(message_id)
-                        || (referenced && self.quotes.borrow().len() < 256)
-                    {
-                        self.quotes.borrow_mut().insert(message_id.clone(), None);
-                    }
-                }
-                if let ServerPayload::AccountRemoved { account_id } = payload.as_ref() {
-                    self.attachments
-                        .borrow_mut()
-                        .retain(|id, _| &id.account_id != account_id);
-                    self.attachment_state
-                        .borrow_mut()
-                        .retain(|id, _| &id.account_id != account_id);
-                    self.attachment_binding
-                        .borrow_mut()
-                        .retain(|id, _| &id.account_id != account_id);
-                    self.attachment_errors
-                        .borrow_mut()
-                        .retain(|id, _| &id.account_id != account_id);
-                }
-                let attachment_status_changed = matches!(
-                    payload.as_ref(),
-                    ServerPayload::OutgoingOperation { .. }
-                        | ServerPayload::OutgoingOperations { .. }
-                        | ServerPayload::OutgoingOperationRemoved { .. }
-                        | ServerPayload::Snapshot { .. }
-                        | ServerPayload::AccountRemoved { .. }
-                );
-                let account_removed =
-                    matches!(payload.as_ref(), ServerPayload::AccountRemoved { .. });
-                let auto_open = match payload.as_ref() {
-                    ServerPayload::ConversationAdded { conversation }
-                    | ServerPayload::ConversationUpdated { conversation }
-                        if self.match_pending_start(conversation) =>
-                    {
-                        Some(conversation.id.clone())
-                    }
-                    _ => None,
-                };
-                self.model.borrow_mut().state(*payload);
-                if let Some(id) = auto_open {
-                    self.model.borrow_mut().notice.clear();
-                    self.open(id.clone(), None);
-                    self.focus_reply(id);
-                }
-                if attachment_status_changed {
-                    self.reconcile_attachment_sends();
-                    if thread_changed || snapshots || account_removed {
-                        self.render_attachments();
-                    }
-                }
-                if sidebar_changed {
-                    self.schedule_sidebar();
-                }
-                if thread_changed {
-                    self.render_thread();
-                }
-                if contacts_changed || snapshots {
-                    self.request(Request::Contacts);
-                }
-                if snapshots {
-                    self.previewed.borrow_mut().clear();
-                    self.request(Request::Workspace);
                 }
             }
             Event::Reply(id, result) => {
-                let Some(request) = self.pending.borrow_mut().remove(&id) else {
+                if !self.handle_reply_event(id, result) {
                     return;
-                };
-                if let Request::Draft(conversation) = &request
-                    && self
-                        .draft_mutations
-                        .borrow()
-                        .get(conversation)
-                        .is_some_and(|mutation| id < *mutation)
-                {
-                    return;
-                }
-                if matches!(
-                    request,
-                    Request::History(..)
-                        | Request::Context(_)
-                        | Request::ReplyContext(_)
-                        | Request::UnreadContext(_)
-                        | Request::ResolveReply(_)
-                ) && self.history_epochs.borrow_mut().remove(&id)
-                    != Some(self.history_epoch.get())
-                {
-                    return;
-                }
-                if matches!(request, Request::Contacts) && self.contacts_request.get() != Some(id) {
-                    return;
-                }
-                if matches!(request, Request::Search { .. })
-                    && self.search_request.get() != Some(id)
-                {
-                    return;
-                }
-                match result {
-                    Ok(reply) => self.reply(request, reply),
-                    Err(error) => self.failed(request, error),
                 }
             }
         }
@@ -330,32 +31,357 @@ impl Window {
         self.render_send_activity();
         self.render_editor();
         self.render_status();
-        if self.closing.get() {
-            if self
-                .model
-                .borrow()
-                .drafts
-                .values()
-                .all(|draft| !draft.dirty && !draft.saving)
-                && !self.any_attachment_saving()
-                && !self
-                    .attachments
-                    .borrow()
-                    .keys()
-                    .any(|id| self.unsaved_attachment(id))
-                && self.attachment_errors.borrow().is_empty()
-            {
-                self.window.destroy();
-            } else if self
-                .model
-                .borrow()
-                .drafts
-                .values()
-                .any(|draft| !draft.error.is_empty())
-                || (!self.any_attachment_saving() && !self.attachment_errors.borrow().is_empty())
-            {
-                self.unsaved_dialog();
+        self.check_close_after_event();
+    }
+
+    fn handle_connected_event(
+        self: &Rc<Self>,
+        accounts: Vec<MessagingAccount>,
+        conversations: Vec<Conversation>,
+        typing: Vec<handover_core::messaging::TypingState>,
+        read: Vec<handover_core::messaging::ReadState>,
+    ) {
+        self.last_read.borrow_mut().take();
+        self.recent_threads.borrow_mut().clear();
+        {
+            let mut model = self.model.borrow_mut();
+            model.connected = true;
+            model.settings_loaded = false;
+            model.settings.clear();
+            model.accounts = accounts;
+            model.conversations = conversations;
+            model.reset_typing(typing);
+            model.reset_read(read);
+            model.statuses.clear();
+            model.outgoing.clear();
+            model.previews.clear();
+            self.previewed.borrow_mut().clear();
+            for draft in model.drafts.values_mut() {
+                draft.loaded = false;
+                draft.saving = false;
             }
+        }
+        self.request(Request::Settings);
+        self.request(Request::Workspace);
+        self.request(Request::Contacts);
+        self.render_sidebar();
+        if let Some((id, anchor)) = self.pending_open.borrow_mut().take() {
+            self.open(id, anchor);
+        } else {
+            let target = {
+                let model = self.model.borrow();
+                model
+                    .selected
+                    .clone()
+                    .map(|id| (id, model.scroll_anchor.clone()))
+            };
+            if let Some((id, anchor)) = target {
+                self.open(id, anchor);
+            }
+        }
+    }
+
+    fn handle_state_event(self: &Rc<Self>, payload: Box<ServerPayload>) -> bool {
+        if let ServerPayload::ConversationSettingsUpdated { settings } = payload.as_ref() {
+            self.model.borrow_mut().apply_settings(settings.clone());
+            self.schedule_sidebar();
+            self.render_organization();
+            self.render_status();
+            return false;
+        }
+        if matches!(
+            payload.as_ref(),
+            ServerPayload::AccountAdded { .. } | ServerPayload::Snapshot { .. }
+        ) {
+            if self
+                .pending
+                .borrow()
+                .values()
+                .any(|request| matches!(request, Request::Settings))
+            {
+                self.settings_again.set(true);
+            } else {
+                self.request(Request::Settings);
+            }
+        }
+        match payload.as_ref() {
+            ServerPayload::MessageAdded { message } | ServerPayload::MessageUpdated { message } => {
+                self.cached_messages.borrow_mut().remove(&message.id);
+            }
+            ServerPayload::MessageRemoved { message_id } => {
+                self.cached_messages.borrow_mut().remove(message_id);
+            }
+            _ => {}
+        }
+        self.recent_threads
+            .borrow_mut()
+            .retain(|thread| match payload.as_ref() {
+                ServerPayload::Snapshot { .. } => false,
+                ServerPayload::AccountRemoved { account_id } => &thread.id.account_id != account_id,
+                ServerPayload::AccountUpdated { account }
+                    if !account.connected || !account.authenticated =>
+                {
+                    thread.id.account_id != account.id
+                }
+                ServerPayload::ConversationRemoved { conversation_id } => {
+                    &thread.id != conversation_id
+                }
+                ServerPayload::MessageAdded { message }
+                | ServerPayload::MessageUpdated { message } => {
+                    thread.id != message.id.conversation_id
+                }
+                ServerPayload::MessageRemoved { message_id } => {
+                    thread.id != message_id.conversation_id
+                }
+                _ => true,
+            });
+        if !matches!(
+            payload.as_ref(),
+            ServerPayload::Snapshot { .. }
+                | ServerPayload::AccountAdded { .. }
+                | ServerPayload::AccountUpdated { .. }
+                | ServerPayload::AccountRemoved { .. }
+                | ServerPayload::ConversationAdded { .. }
+                | ServerPayload::ConversationUpdated { .. }
+                | ServerPayload::ConversationRemoved { .. }
+                | ServerPayload::MessageAdded { .. }
+                | ServerPayload::MessageUpdated { .. }
+                | ServerPayload::MessageRemoved { .. }
+                | ServerPayload::MessageStatus { .. }
+                | ServerPayload::OutgoingOperations { .. }
+                | ServerPayload::OutgoingOperation { .. }
+                | ServerPayload::OutgoingOperationRemoved { .. }
+                | ServerPayload::Typing { .. }
+                | ServerPayload::ContactsSynced { .. }
+                | ServerPayload::ContactsRemoved { .. }
+                | ServerPayload::ReadState { .. }
+        ) {
+            return false;
+        }
+        if matches!(payload.as_ref(), ServerPayload::Typing { .. }) {
+            self.model.borrow_mut().state(*payload);
+            self.render_typing();
+            return false;
+        }
+        let thread_changed = {
+            let model = self.model.borrow();
+            let selected = model.selected.as_ref();
+            match payload.as_ref() {
+                ServerPayload::MessageAdded { message }
+                | ServerPayload::MessageUpdated { message } => {
+                    selected == Some(&message.id.conversation_id)
+                }
+                ServerPayload::MessageRemoved { message_id } => {
+                    selected == Some(&message_id.conversation_id)
+                }
+                ServerPayload::MessageStatus { update } => {
+                    selected == Some(&update.message_id.conversation_id)
+                }
+                ServerPayload::ConversationUpdated { conversation } => {
+                    selected == Some(&conversation.id)
+                }
+                ServerPayload::ConversationRemoved { conversation_id } => {
+                    selected == Some(conversation_id)
+                }
+                ServerPayload::AccountUpdated { account } => {
+                    selected.is_some_and(|id| id.account_id == account.id)
+                }
+                ServerPayload::AccountRemoved { account_id } => {
+                    selected.is_some_and(|id| &id.account_id == account_id)
+                }
+                ServerPayload::OutgoingOperation { operation } => {
+                    selected == Some(&operation.conversation_id)
+                }
+                ServerPayload::OutgoingOperations { operations, .. } => operations
+                    .iter()
+                    .any(|operation| selected == Some(&operation.conversation_id)),
+                ServerPayload::OutgoingOperationRemoved { operation_id } => model
+                    .outgoing
+                    .get(operation_id)
+                    .is_some_and(|operation| selected == Some(&operation.conversation_id)),
+                ServerPayload::Snapshot { .. } => true,
+                _ => false,
+            }
+        };
+        let sidebar_changed = matches!(
+            payload.as_ref(),
+            ServerPayload::Snapshot { .. }
+                | ServerPayload::AccountAdded { .. }
+                | ServerPayload::AccountUpdated { .. }
+                | ServerPayload::AccountRemoved { .. }
+                | ServerPayload::ConversationAdded { .. }
+                | ServerPayload::ConversationUpdated { .. }
+                | ServerPayload::ConversationRemoved { .. }
+                | ServerPayload::MessageAdded { .. }
+                | ServerPayload::MessageUpdated { .. }
+                | ServerPayload::MessageRemoved { .. }
+                | ServerPayload::ContactsSynced { .. }
+                | ServerPayload::ContactsRemoved { .. }
+                | ServerPayload::ReadState { .. }
+        );
+        let contacts_changed = matches!(
+            *payload,
+            ServerPayload::ContactsSynced { .. } | ServerPayload::ContactsRemoved { .. }
+        );
+        let snapshots = matches!(*payload, ServerPayload::Snapshot { .. });
+        if contacts_changed || snapshots {
+            self.contacts_request.set(None);
+        }
+        if let ServerPayload::MessageAdded { message } | ServerPayload::MessageUpdated { message } =
+            payload.as_ref()
+        {
+            self.note_message_changes(std::slice::from_ref(message));
+            if self.quotes.borrow().contains_key(&message.id)
+                || (self.quotes.borrow().len() < 256
+                    && self
+                        .pending
+                        .borrow()
+                        .values()
+                        .any(|request| matches!(request, Request::Quote(id) if id == &message.id)))
+            {
+                self.quotes
+                    .borrow_mut()
+                    .insert(message.id.clone(), Some(message.clone()));
+            }
+        }
+        if let ServerPayload::MessageRemoved { message_id } = payload.as_ref() {
+            let referenced = self
+                .model
+                .borrow()
+                .messages
+                .iter()
+                .any(|message| message.reply_to.as_ref() == Some(message_id));
+            if self.quotes.borrow().contains_key(message_id)
+                || (referenced && self.quotes.borrow().len() < 256)
+            {
+                self.quotes.borrow_mut().insert(message_id.clone(), None);
+            }
+        }
+        if let ServerPayload::AccountRemoved { account_id } = payload.as_ref() {
+            self.attachments
+                .borrow_mut()
+                .retain(|id, _| &id.account_id != account_id);
+            self.attachment_state
+                .borrow_mut()
+                .retain(|id, _| &id.account_id != account_id);
+            self.attachment_binding
+                .borrow_mut()
+                .retain(|id, _| &id.account_id != account_id);
+            self.attachment_errors
+                .borrow_mut()
+                .retain(|id, _| &id.account_id != account_id);
+        }
+        let attachment_status_changed = matches!(
+            payload.as_ref(),
+            ServerPayload::OutgoingOperation { .. }
+                | ServerPayload::OutgoingOperations { .. }
+                | ServerPayload::OutgoingOperationRemoved { .. }
+                | ServerPayload::Snapshot { .. }
+                | ServerPayload::AccountRemoved { .. }
+        );
+        let account_removed = matches!(payload.as_ref(), ServerPayload::AccountRemoved { .. });
+        let auto_open = match payload.as_ref() {
+            ServerPayload::ConversationAdded { conversation }
+            | ServerPayload::ConversationUpdated { conversation }
+                if self.match_pending_start(conversation) =>
+            {
+                Some(conversation.id.clone())
+            }
+            _ => None,
+        };
+        self.model.borrow_mut().state(*payload);
+        if let Some(id) = auto_open {
+            self.model.borrow_mut().notice.clear();
+            self.open(id.clone(), None);
+            self.focus_reply(id);
+        }
+        if attachment_status_changed {
+            self.reconcile_attachment_sends();
+            if thread_changed || snapshots || account_removed {
+                self.render_attachments();
+            }
+        }
+        if sidebar_changed {
+            self.schedule_sidebar();
+        }
+        if thread_changed {
+            self.render_thread();
+        }
+        if contacts_changed || snapshots {
+            self.request(Request::Contacts);
+        }
+        if snapshots {
+            self.previewed.borrow_mut().clear();
+            self.request(Request::Workspace);
+        }
+        true
+    }
+
+    fn handle_reply_event(self: &Rc<Self>, id: u64, result: Result<Reply, Failure>) -> bool {
+        let Some(request) = self.pending.borrow_mut().remove(&id) else {
+            return false;
+        };
+        if let Request::Draft(conversation) = &request
+            && self
+                .draft_mutations
+                .borrow()
+                .get(conversation)
+                .is_some_and(|mutation| id < *mutation)
+        {
+            return false;
+        }
+        if matches!(
+            request,
+            Request::History(..)
+                | Request::Context(_)
+                | Request::ReplyContext(_)
+                | Request::UnreadContext(_)
+                | Request::ResolveReply(_)
+        ) && self.history_epochs.borrow_mut().remove(&id) != Some(self.history_epoch.get())
+        {
+            return false;
+        }
+        if matches!(request, Request::Contacts) && self.contacts_request.get() != Some(id) {
+            return false;
+        }
+        if matches!(request, Request::Search { .. }) && self.search_request.get() != Some(id) {
+            return false;
+        }
+        match result {
+            Ok(reply) => self.reply(request, reply),
+            Err(error) => self.failed(request, error),
+        }
+        true
+    }
+
+    fn check_close_after_event(self: &Rc<Self>) {
+        if !self.closing.get() {
+            return;
+        }
+        if self
+            .model
+            .borrow()
+            .drafts
+            .values()
+            .all(|draft| !draft.dirty && !draft.saving)
+            && !self.any_attachment_saving()
+            && !self
+                .attachments
+                .borrow()
+                .keys()
+                .any(|id| self.unsaved_attachment(id))
+            && self.attachment_errors.borrow().is_empty()
+        {
+            self.window.destroy();
+        } else if self
+            .model
+            .borrow()
+            .drafts
+            .values()
+            .any(|draft| !draft.error.is_empty())
+            || (!self.any_attachment_saving() && !self.attachment_errors.borrow().is_empty())
+        {
+            self.unsaved_dialog();
         }
     }
 

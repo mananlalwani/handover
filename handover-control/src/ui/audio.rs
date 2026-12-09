@@ -1,188 +1,119 @@
 use super::*;
 
 impl Window {
-    pub(super) fn laptop_audio(self: &Rc<Self>) {
-        self.audio_diagnostics.borrow_mut().take();
-        let model = self.model.borrow();
-        self.body.append(&text("Laptop audio", "list-heading"));
+    fn build_audio_receiver_panel(self: &Rc<Self>, model: &Model) -> gtk::Box {
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 14);
         panel.add_css_class("card");
-        if let Some(id) = self.selected.borrow().as_ref() {
-            if let Some(stream) = model.audio_streams.get(id) {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
-                labels.set_hexpand(true);
-                labels.append(&text(
-                    &format!("Listen on {}", model.name(id)),
-                    "card-title",
-                ));
-                labels.append(&text(
-                    match stream.state {
-                        AudioStreamPhase::Idle => "Not streaming",
-                        AudioStreamPhase::Starting => "Starting",
-                        AudioStreamPhase::Standby => "Standby, waiting for audio",
-                        AudioStreamPhase::Streaming => "Receiver output started",
-                        AudioStreamPhase::Reconnecting => "Reconnecting",
-                        AudioStreamPhase::Suspended => "Suspended",
-                        AudioStreamPhase::Failed => "Stream failed",
-                    },
-                    "body-copy",
-                ));
-                row.append(&labels);
-                let active = stream.enabled == Some(true)
-                    || matches!(
-                        stream.state,
-                        AudioStreamPhase::Starting
-                            | AudioStreamPhase::Streaming
-                            | AudioStreamPhase::Reconnecting
-                            | AudioStreamPhase::Suspended
-                    );
-                row.append(&self.button(
-                    if active {
-                        "Stop laptop audio"
-                    } else {
-                        "Start laptop audio"
-                    },
-                    model.ready(id),
-                    Request::AudioStream(id.clone(), !active),
-                ));
-                panel.append(&row);
-                if let Some(profile) = stream.profile {
-                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                    let quality = text("Quality", "card-subtitle");
-                    quality.set_wrap(false);
-                    row.append(&quality);
-                    let segments = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-                    segments.add_css_class("quality-selector");
-                    for (label, value) in [
-                        ("Balanced", AudioProfile::Balanced),
-                        ("Music", AudioProfile::Music),
-                        ("Low delay", AudioProfile::LowDelay),
-                    ] {
-                        let button = self.button(
-                            label,
-                            model.ready(id),
-                            Request::AudioProfile(id.clone(), value),
-                        );
-                        if profile == value {
-                            button.add_css_class("selected-choice");
-                        }
-                        segments.append(&button);
-                    }
-                    row.append(&segments);
-                    panel.append(&row);
-                }
-                if let Some(failure) = stream.failure {
-                    panel.append(&text(
-                        match failure {
-                            AudioStreamFailure::Disconnected => "Phone disconnected",
-                            AudioStreamFailure::ConnectionFailed => {
-                                "Could not connect the audio stream"
-                            }
-                            AudioStreamFailure::CaptureFailed => "Could not capture laptop audio",
-                            AudioStreamFailure::StartupTimeout => {
-                                "The receiver did not start in time"
-                            }
-                            AudioStreamFailure::AudioFocus => {
-                                "The phone could not obtain audio focus"
-                            }
-                            AudioStreamFailure::ReceiverFailed => {
-                                "The phone's audio receiver failed"
-                            }
-                            AudioStreamFailure::RetriesExhausted => {
-                                "Automatic recovery stopped. Start again to retry."
-                            }
-                        },
-                        "transfer-error",
-                    ));
-                }
-                let details = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                let (sender_text, receiver_text) = diagnostic_text(stream);
-                let sender = text(&sender_text, "card-subtitle");
-                let receiver = text(&receiver_text, "card-subtitle");
-                details.append(&sender);
-                details.append(&receiver);
-                self.audio_diagnostics
-                    .replace(Some((id.clone(), sender, receiver)));
-                panel.append(&self.remembered_expander(
-                    "audio-details",
-                    "Audio diagnostics",
-                    &details,
-                ));
-            } else {
-                panel.append(&text(
-                    "Laptop-audio receiving has not been reported by this phone.",
-                    "card-subtitle",
-                ));
-            }
-        } else {
+        let Some(id) = self.selected.borrow().as_ref().cloned() else {
             panel.append(&text(
                 "Choose a phone in the sidebar to control its audio receiver.",
                 "card-subtitle",
             ));
-        }
-        self.body.append(&panel);
-        if model.audio_error.is_some() {
-            self.body.append(&text("Could not refresh laptop routing. Showing the last reported settings, if available.", "transfer-warning"));
-        }
-        let Some(snapshot) = &model.audio_controls else {
-            self.body.append(&text(
-                if self
-                    .pending
-                    .borrow()
-                    .values()
-                    .any(|r| r.read_key() == Some(4))
-                {
-                    "Loading laptop routing controls…"
-                } else {
-                    "Laptop routing controls unavailable. Refresh to try again."
-                },
+            return panel;
+        };
+        let Some(stream) = model.audio_streams.get(&id) else {
+            panel.append(&text(
+                "Laptop-audio receiving has not been reported by this phone.",
                 "card-subtitle",
             ));
-            return;
+            return panel;
         };
-        let routing = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        routing.add_css_class("card");
-        routing.append(&text(
-            "Routing choices apply to all receiving phones.",
-            "card-subtitle",
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        labels.set_hexpand(true);
+        labels.append(&text(
+            &format!("Listen on {}", model.name(&id)),
+            "card-title",
         ));
-        let ready = model.connected && snapshot.settings_available && !self.busy();
-        if !snapshot.settings_available {
-            routing.append(&text(
-                "Laptop audio settings are unavailable.",
+        labels.append(&text(
+            match stream.state {
+                AudioStreamPhase::Idle => "Not streaming",
+                AudioStreamPhase::Starting => "Starting",
+                AudioStreamPhase::Standby => "Standby, waiting for audio",
+                AudioStreamPhase::Streaming => "Receiver output started",
+                AudioStreamPhase::Reconnecting => "Reconnecting",
+                AudioStreamPhase::Suspended => "Suspended",
+                AudioStreamPhase::Failed => "Stream failed",
+            },
+            "body-copy",
+        ));
+        row.append(&labels);
+        let active = stream.enabled == Some(true)
+            || matches!(
+                stream.state,
+                AudioStreamPhase::Starting
+                    | AudioStreamPhase::Streaming
+                    | AudioStreamPhase::Reconnecting
+                    | AudioStreamPhase::Suspended
+            );
+        row.append(&self.button(
+            if active {
+                "Stop laptop audio"
+            } else {
+                "Start laptop audio"
+            },
+            model.ready(&id),
+            Request::AudioStream(id.clone(), !active),
+        ));
+        panel.append(&row);
+        if let Some(profile) = stream.profile {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let quality = text("Quality", "card-subtitle");
+            quality.set_wrap(false);
+            row.append(&quality);
+            let segments = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+            segments.add_css_class("quality-selector");
+            for (label, value) in [
+                ("Balanced", AudioProfile::Balanced),
+                ("Music", AudioProfile::Music),
+                ("Low delay", AudioProfile::LowDelay),
+            ] {
+                let button = self.button(
+                    label,
+                    model.ready(&id),
+                    Request::AudioProfile(id.clone(), value),
+                );
+                if profile == value {
+                    button.add_css_class("selected-choice");
+                }
+                segments.append(&button);
+            }
+            row.append(&segments);
+            panel.append(&row);
+        }
+        if let Some(failure) = stream.failure {
+            panel.append(&text(
+                match failure {
+                    AudioStreamFailure::Disconnected => "Phone disconnected",
+                    AudioStreamFailure::ConnectionFailed => "Could not connect the audio stream",
+                    AudioStreamFailure::CaptureFailed => "Could not capture laptop audio",
+                    AudioStreamFailure::StartupTimeout => "The receiver did not start in time",
+                    AudioStreamFailure::AudioFocus => "The phone could not obtain audio focus",
+                    AudioStreamFailure::ReceiverFailed => "The phone's audio receiver failed",
+                    AudioStreamFailure::RetriesExhausted => {
+                        "Automatic recovery stopped. Start again to retry."
+                    }
+                },
                 "transfer-error",
             ));
-            self.body.append(&self.remembered_expander(
-                "audio-routing",
-                "Laptop audio routing",
-                &routing,
-            ));
-            return;
         }
-        let output = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let label = text("Output", "row-title");
-        label.set_hexpand(true);
-        output.append(&label);
-        for (label, mode) in [
-            ("Phone", AudioOutputMode::Phone),
-            ("Laptop", AudioOutputMode::Laptop),
-            ("Both", AudioOutputMode::Both),
-        ] {
-            let button = self.button(
-                label,
-                ready,
-                Request::ConfigureAudio(AudioRoutingChange {
-                    output: Some(mode),
-                    ..Default::default()
-                }),
-            );
-            if snapshot.settings.output == mode {
-                button.add_css_class("selected-choice");
-            }
-            output.append(&button);
-        }
-        routing.append(&output);
+        let details = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let (sender_text, receiver_text) = diagnostic_text(stream);
+        let sender = text(&sender_text, "card-subtitle");
+        let receiver = text(&receiver_text, "card-subtitle");
+        details.append(&sender);
+        details.append(&receiver);
+        self.audio_diagnostics.replace(Some((id, sender, receiver)));
+        panel.append(&self.remembered_expander("audio-details", "Audio diagnostics", &details));
+        panel
+    }
+
+    fn append_audio_source_controls(
+        self: &Rc<Self>,
+        routing: &gtk::Box,
+        snapshot: &AudioControlsSnapshot,
+        ready: bool,
+    ) {
         let draft = self
             .audio_source_draft
             .borrow()
@@ -301,6 +232,14 @@ impl Window {
             }
         });
         routing.append(&apply);
+    }
+
+    fn append_audio_player_controls(
+        self: &Rc<Self>,
+        routing: &gtk::Box,
+        snapshot: &AudioControlsSnapshot,
+        ready: bool,
+    ) {
         let player_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let label = text("Laptop playback controls", "row-title");
         label.set_hexpand(true);
@@ -339,7 +278,7 @@ impl Window {
                 && let Some((_, target)) = players.get(picker.selected() as usize)
                 && target != &current
             {
-                if matches!(target,AudioPlaybackTarget::Player {id} if !valid_players.contains(id))
+                if matches!(target, AudioPlaybackTarget::Player { id } if !valid_players.contains(id))
                 {
                     return;
                 }
@@ -357,6 +296,79 @@ impl Window {
                 "card-subtitle",
             ));
         }
+    }
+
+    pub(super) fn laptop_audio(self: &Rc<Self>) {
+        self.audio_diagnostics.borrow_mut().take();
+        let model = self.model.borrow();
+        self.body.append(&text("Laptop audio", "list-heading"));
+        self.body.append(&self.build_audio_receiver_panel(&model));
+        if model.audio_error.is_some() {
+            self.body.append(&text(
+                "Could not refresh laptop routing. Showing the last reported settings, if available.",
+                "transfer-warning",
+            ));
+        }
+        let Some(snapshot) = &model.audio_controls else {
+            self.body.append(&text(
+                if self
+                    .pending
+                    .borrow()
+                    .values()
+                    .any(|r| r.read_key() == Some(4))
+                {
+                    "Loading laptop routing controls…"
+                } else {
+                    "Laptop routing controls unavailable. Refresh to try again."
+                },
+                "card-subtitle",
+            ));
+            return;
+        };
+        let routing = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        routing.add_css_class("card");
+        routing.append(&text(
+            "Routing choices apply to all receiving phones.",
+            "card-subtitle",
+        ));
+        let ready = model.connected && snapshot.settings_available && !self.busy();
+        if !snapshot.settings_available {
+            routing.append(&text(
+                "Laptop audio settings are unavailable.",
+                "transfer-error",
+            ));
+            self.body.append(&self.remembered_expander(
+                "audio-routing",
+                "Laptop audio routing",
+                &routing,
+            ));
+            return;
+        }
+        let output = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let label = text("Output", "row-title");
+        label.set_hexpand(true);
+        output.append(&label);
+        for (label, mode) in [
+            ("Phone", AudioOutputMode::Phone),
+            ("Laptop", AudioOutputMode::Laptop),
+            ("Both", AudioOutputMode::Both),
+        ] {
+            let button = self.button(
+                label,
+                ready,
+                Request::ConfigureAudio(AudioRoutingChange {
+                    output: Some(mode),
+                    ..Default::default()
+                }),
+            );
+            if snapshot.settings.output == mode {
+                button.add_css_class("selected-choice");
+            }
+            output.append(&button);
+        }
+        routing.append(&output);
+        self.append_audio_source_controls(&routing, snapshot, ready);
+        self.append_audio_player_controls(&routing, snapshot, ready);
         self.body.append(&self.remembered_expander(
             "audio-routing",
             "Laptop audio routing",
