@@ -23,6 +23,21 @@ fn main() -> gtk::glib::ExitCode {
             gtk::glib::ExitCode::FAILURE
         };
     }
+    let send_target = if arguments.get(1).is_some_and(|arg| arg == "--send") {
+        if arguments.len() > 3 {
+            eprintln!("handover-control --send accepts at most one file or URL");
+            return gtk::glib::ExitCode::from(2);
+        }
+        Some(
+            arguments
+                .get(2)
+                .cloned()
+                .or_else(|| std::env::var("HANDOVER_SHARE_RESOURCE").ok())
+                .filter(|value| !value.trim().is_empty()),
+        )
+    } else {
+        None
+    };
     let application = adw::Application::builder()
         .application_id(handover_core::channel::application_id(
             "org.handover.Control",
@@ -30,12 +45,16 @@ fn main() -> gtk::glib::ExitCode {
         ))
         .build();
     let controller = std::rc::Rc::new(std::cell::RefCell::new(None::<std::rc::Rc<ui::Window>>));
+    let pending_send = std::rc::Rc::new(std::cell::RefCell::new(send_target));
     application.connect_activate(move |app| {
         let window = controller
             .borrow_mut()
             .get_or_insert_with(|| ui::Window::new(app))
             .clone();
+        if let Some(resource) = pending_send.borrow_mut().take() {
+            window.open_send(resource);
+        }
         window.window.present();
     });
-    application.run()
+    application.run_with_args(&arguments[..1])
 }

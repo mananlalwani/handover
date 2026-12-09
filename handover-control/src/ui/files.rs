@@ -40,6 +40,31 @@ impl FileStatus {
     }
 }
 impl Window {
+    pub(crate) fn open_send(self: &Rc<Self>, resource: Option<String>) {
+        self.navigate(Page::Sharing);
+        let Some(resource) = resource.map(|value| value.trim().to_string()) else {
+            return;
+        };
+        if resource.is_empty() {
+            return;
+        }
+        let lower = resource.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            let notice = format!("Ready to send link: {resource}");
+            self.model.borrow_mut().notice = notice;
+            self.schedule_chrome();
+            if let Some(id) = self.selected.borrow().clone() {
+                self.request(Request::SendLink(id, resource));
+            }
+            return;
+        }
+        let file = if lower.starts_with("file://") {
+            gio::File::for_uri(&resource)
+        } else {
+            gio::File::for_commandline_arg(&resource)
+        };
+        self.add_files(vec![file]);
+    }
     pub(super) fn choose_files(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::builder()
             .title("Choose files to send")

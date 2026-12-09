@@ -1,7 +1,7 @@
 # Contributing to Handover
 
-Handover has a Rust daemon and CLI, an Android companion, native GTK4/libadwaita
-control center and Messages apps, and a Quickshell reference client. The native
+Handover has a Rust daemon and CLI, an Android companion, and native GTK4/libadwaita
+control center and Messages apps. The native
 Google Messages client and helper live here.
 
 ## Repository layout
@@ -22,7 +22,6 @@ Google Messages client and helper live here.
   protocol client and its daemon-supervised helper process. It depends on the
   helper contract, never the reverse.
 - `android/` contains the Android companion.
-- `quickshell/` contains the reference client.
 
 ## Change context
 
@@ -54,7 +53,6 @@ Install:
   24.04, install `libgtk-4-dev libadwaita-1-dev`.
 - `cargo-deny` for dependency advisory, license, and source checks.
 - A JDK and Android SDK for Android work.
-- Qt Quickshell and `qmllint` for QML work.
 
 The Android Gradle versions are declared in the Android build files.
 
@@ -112,19 +110,6 @@ Run the Android checks from `android/`:
 
 ```sh
 ./gradlew assembleDebug lintDebug testDebugUnitTest
-```
-
-Run the QML check from the repository root:
-
-```sh
-qmllint -I /usr/lib/qt6/qml quickshell/IpcRequest.qml quickshell/HandoverService.qml quickshell/example.qml quickshell/send.qml quickshell/pages/*.qml
-```
-
-The JavaScript checks and offscreen send-window fixture also run without a phone:
-
-```sh
-node --test quickshell/tests/*.test.mjs
-python3 scripts/test-handover-send.py
 ```
 
 Run all checks affected by a change.

@@ -4,23 +4,18 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 HANDOVER_BIN_DIR=$script_dir
 export HANDOVER_BIN_DIR
-configured_data_home=
-if test -f "$script_dir/handover-gui.data-home"; then
-	IFS= read -r configured_data_home < "$script_dir/handover-gui.data-home" || :
+
+control_bin=
+if test -x "$script_dir/handover-control"; then
+	control_bin=$script_dir/handover-control
+elif command -v handover-control >/dev/null 2>&1; then
+	control_bin=$(command -v handover-control)
+else
+	echo "Handover control center (handover-control) is not installed." >&2
+	exit 1
 fi
 
-# Keep explicit QML and send-picker entry points available.
-if test "${1-}" = --qml; then
-    shift
-elif test "$#" -eq 0 && test -x "$script_dir/handover-control"; then
-    exec "$script_dir/handover-control"
-fi
-
-qml_path=
-send_mode=0
-share_resource=
 if test "${1-}" = --send; then
-	send_mode=1
 	shift
 	if test "$#" -gt 1; then
 		echo "handover-gui --send accepts at most one file or URL" >&2
@@ -32,29 +27,9 @@ if test "${1-}" = --send; then
 			*://*|/*) ;;
 			*) share_resource=$PWD/$share_resource ;;
 		esac
+		exec "$control_bin" --send "$share_resource"
 	fi
+	exec "$control_bin" --send
 fi
 
-if test "$send_mode" -eq 1; then
-	qml_name=send.qml
-else
-	qml_name=example.qml
-fi
-for data_home in "${XDG_DATA_HOME:-${HOME}/.local/share}" "$configured_data_home" /usr/share; do
-	if test -n "$data_home" && test -f "$data_home/handover/quickshell/$qml_name"; then
-		qml_path=$data_home/handover/quickshell/$qml_name
-		break
-	fi
-done
-
-if test -z "$qml_path"; then
-	echo "Handover's Quickshell interface is not installed." >&2
-	exit 1
-fi
-
-if test "$send_mode" -eq 1; then
-	export HANDOVER_SHARE_RESOURCE=$share_resource
-	exec quickshell --path "$qml_path"
-fi
-
-exec quickshell --path "$qml_path" "$@"
+exec "$control_bin" "$@"

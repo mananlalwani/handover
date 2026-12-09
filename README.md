@@ -6,7 +6,7 @@ and exposes calls and contacts. The Android app also provides presentation,
 pointer, keyboard, and Linux volume controls.
 
 `handoverd` runs in the background. Use `handoverctl` in a terminal, the native
-control center or Messages app, or the included Quickshell reference client.
+control center or Messages app.
 The Android app connects directly to the native Linux backend.
 
 Handover is pre-1.0. Some features need Android permissions or depend on the
@@ -161,7 +161,7 @@ Plain text without a web link is not supported by this action.
 ### Native control center
 
 Launch `handover-control` or **Handover** for device tasks, pairing, and transfers.
-`handover-gui` prefers it; `--qml` opens the reference client. See the
+`handover-gui` launches it (including `handover-gui --send` for file/URL sharing). See the
 [control center guide](docs/control-center.md).
 
 ### Native Messages app
@@ -191,16 +191,6 @@ without a desktop notification service.
 
 Use `playerctl --list-all` to find players, then, for example,
 `playerctl --player=handover.player1 play-pause`. Names may change on reconnect.
-
-With Quickshell installed, launch the reference client:
-
-```sh
-quickshell --path ~/.local/share/handover/quickshell/example.qml
-```
-
-For an Arch package installation, use
-`/usr/share/handover/quickshell/example.qml`. The [Quickshell
-guide](quickshell/README.md) documents its views and QML API.
 
 ## Everyday use
 

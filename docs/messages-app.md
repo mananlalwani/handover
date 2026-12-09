@@ -10,13 +10,6 @@ Choose an account and conversation. Offline accounts retain saved history and
 drafts; sending requires reported connectivity and capabilities. New-conversation
 creation is unavailable.
 
-Quickshell offers Open Handover Messages when it finds the executable in
-`~/.local/bin`, beside `handover-gui`, or in `PATH`. Use QML fallback remains
-available. Install Handover Messages copies an executable selected from a release
-or local build to `~/.local/bin` and adds a user launcher. It requires Python 3
-and already-installed GTK/libadwaita dependencies; it does not restart the daemon
-or change pairing. Failed launches leave the fallback available.
-
 Accounts filters conversations; Details shows participants and account information.
 Right-click a message or open its actions to copy, reply, or change supported
 reactions. Hover for timestamps. Click a quote to open the original message's

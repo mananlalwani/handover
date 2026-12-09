@@ -17,7 +17,7 @@ pub fn command() -> Command {
             handoverd owns authoritative runtime state for paired Android devices: \
             presence, notifications, media sessions, clipboard, calls, shares, and messaging. \
             It listens on $XDG_RUNTIME_DIR/handover/handoverd.sock. \
-            handoverctl and the Quickshell client connect, read a snapshot, and rebuild their views.\n\n\
+            handoverctl and the desktop apps connect, read a snapshot, and rebuild their views.\n\n\
             Without arguments, handoverd starts the service. --version prints the version and exits. \
             It shuts down gracefully on SIGTERM or SIGINT, \
             stopping the messaging helper and releasing the desktop idle inhibitor.",
