@@ -289,6 +289,289 @@ where
         Method::Hello => ServerPayload::Hello {
             supported_protocols: vec![PROTOCOL_VERSION],
         },
+        method @ (Method::NativePairingInfo
+        | Method::NativePeers
+        | Method::NativePending
+        | Method::NativePair { .. }
+        | Method::NativeUnpair { .. }) => handle_native_pairing_method(method, state, events),
+        method @ (Method::ClipboardSend { .. }
+        | Method::ClipboardMirror { .. }
+        | Method::ClipboardMirrorStatus
+        | Method::ClipboardHistoryList
+        | Method::ClipboardHistoryPin { .. }
+        | Method::ClipboardHistorySave { .. }
+        | Method::ClipboardHistoryCopy { .. }
+        | Method::ClipboardHistoryClear { .. }
+        | Method::ClipboardSendCurrent { .. }) => handle_clipboard_method(method).await,
+        Method::Subscribe {
+            shares,
+            media,
+            messages,
+        } => {
+            return handle_subscribe(
+                (shares, media, messages),
+                writer,
+                state,
+                events,
+                subscription,
+                flags,
+            )
+            .await;
+        }
+        Method::MediaControl { command } => {
+            return handle_media_command(command, writer, state).await;
+        }
+        Method::NotificationDismiss { notification_id } => {
+            return handle_notification_command(
+                NotificationCommand::Dismiss { notification_id },
+                writer,
+                state,
+            )
+            .await;
+        }
+        Method::NotificationInvokeAction {
+            notification_id,
+            action_id,
+        } => {
+            return handle_notification_command(
+                NotificationCommand::InvokeAction {
+                    notification_id,
+                    action_id,
+                },
+                writer,
+                state,
+            )
+            .await;
+        }
+        Method::NotificationReply {
+            notification_id,
+            text,
+        } => {
+            return handle_notification_command(
+                NotificationCommand::Reply {
+                    notification_id,
+                    text,
+                },
+                writer,
+                state,
+            )
+            .await;
+        }
+        Method::ShareUrl { device_id, url } => {
+            return handle_share_command(device_id, url, false, writer, state).await;
+        }
+        Method::ShareFile {
+            device_id,
+            file_url,
+        } => {
+            return handle_share_command(device_id, file_url, true, writer, state).await;
+        }
+        Method::ShareCancel {
+            device_id,
+            transfer_id,
+        } => {
+            return handle_share_cancel(device_id, transfer_id, writer, state, events).await;
+        }
+        method @ (Method::MessagesAccounts
+        | Method::MessagesSearch { .. }
+        | Method::MessagesSearchConversation { .. }
+        | Method::MessagesMedia { .. }
+        | Method::MessagesPreviews { .. }
+        | Method::MessagesContext { .. }
+        | Method::MessagesWorkspace
+        | Method::MessagesConversationSettings
+        | Method::MessagesSaveConversationSettings { .. }
+        | Method::MessagesSelect { .. }
+        | Method::MessagesDraft { .. }
+        | Method::MessagesSaveDraft { .. }
+        | Method::MessagesResolveDraftSend { .. }
+        | Method::MessagesAttachmentSend { .. }
+        | Method::MessagesAttachmentDraft { .. }
+        | Method::MessagesSaveAttachmentDraft { .. }
+        | Method::MessagesConversations { .. }
+        | Method::MessagesArchiveSettings { .. }
+        | Method::MessagesHistory { .. }
+        | Method::MessagesOutgoing
+        | Method::MessagesTypingStates
+        | Method::MessagesReadStates
+        | Method::MessagesSubmitDraft { .. }
+        | Method::MessagesSend { .. }
+        | Method::MessagesSendFiles { .. }
+        | Method::MessagesSendFile { .. }
+        | Method::MessagesReact { .. }
+        | Method::MessagesUnreact { .. }
+        | Method::MessagesRead { .. }
+        | Method::MessagesTyping { .. }
+        | Method::MessagesDelete { .. }
+        | Method::MessagesArchiveConversation { .. }
+        | Method::MessagesDeleteConversation { .. }
+        | Method::MessagesOpen { .. }
+        | Method::MessagesLogin { .. }
+        | Method::MessagesLogout { .. }
+        | Method::MessagesSync { .. }
+        | Method::MessagesSetupBegin
+        | Method::MessagesSetupEnd { .. }) => {
+            return handle_messaging_method(method, writer, state, messaging, events).await;
+        }
+        method => handle_device_method(method, state, events).await,
+    };
+    write_json_line(writer, &ServerMessage::new(response)).await?;
+    Ok(true)
+}
+
+async fn handle_subscribe<W>(
+    (shares, media, messages): (bool, bool, bool),
+    writer: &mut W,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    subscription: &mut Option<broadcast::Receiver<StateEvent>>,
+    flags: &mut SubscriptionFlags,
+) -> Result<bool, IpcError>
+where
+    W: AsyncWrite + Unpin,
+{
+    *subscription = Some(events.subscribe());
+    flags.shares = shares;
+    flags.media = media;
+    flags.messages = messages;
+    let snapshot = snapshot(state);
+    let messaging = messaging_snapshot(state);
+    let response = ServerPayload::Subscribed {
+        devices: snapshot.devices,
+        calls: snapshot.calls,
+        notifications: snapshot.notifications,
+        media_sessions: if media {
+            snapshot.media_sessions
+        } else {
+            Vec::new()
+        },
+        messaging_accounts: if messages {
+            messaging.accounts
+        } else {
+            Vec::new()
+        },
+        conversations: if messages {
+            messaging.conversations
+        } else {
+            Vec::new()
+        },
+        typing_states: if messages {
+            messaging.typing
+        } else {
+            Vec::new()
+        },
+        read_states: if messages { messaging.read } else { Vec::new() },
+    };
+    write_json_line(writer, &ServerMessage::new(response)).await?;
+    if flags.audio {
+        write_json_line(
+            writer,
+            &ServerMessage::new(ServerPayload::AudioStreams {
+                streams: native_backend().map_or_else(Vec::new, |native| native.audio_streams()),
+            }),
+        )
+        .await?;
+    }
+    if flags.messages {
+        let operations = state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messaging()
+            .snapshot_outgoing();
+        if !operations.is_empty() {
+            write_json_line(
+                writer,
+                &ServerMessage::new(ServerPayload::OutgoingOperations {
+                    operations,
+                    done: true,
+                }),
+            )
+            .await?;
+        }
+    }
+    Ok(true)
+}
+
+fn handle_native_pairing_method(
+    method: Method,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+) -> ServerPayload {
+    match method {
+        Method::NativePairingInfo => ServerPayload::NativePairingInfo {
+            info: native_backend().map(|native| handover_ipc::NativePairingInfo {
+                fingerprint: native.identity().to_owned(),
+                endpoints: native.pairing_endpoints(),
+                channel: if handover_core::channel::is_dev() {
+                    "dev"
+                } else {
+                    "stable"
+                }
+                .into(),
+            }),
+        },
+        Method::NativePeers => ServerPayload::NativePeers {
+            peers: native_backend().map_or_else(Vec::new, |native| {
+                native
+                    .peers()
+                    .into_iter()
+                    .map(|peer| {
+                        let name = peer.display_name().to_owned();
+                        handover_ipc::NativePeer {
+                            id: peer.id,
+                            name,
+                            fingerprint: peer.fingerprint,
+                        }
+                    })
+                    .collect()
+            }),
+        },
+        Method::NativePending => ServerPayload::NativePending {
+            pending: native_backend().map_or_else(Vec::new, |native| {
+                native
+                    .pending()
+                    .into_iter()
+                    .map(|peer| handover_ipc::NativePendingPeer {
+                        id: peer.id,
+                        name: peer.name,
+                        code: peer.code,
+                    })
+                    .collect()
+            }),
+        },
+        Method::NativePair { id, code } => {
+            match native_backend().map(|native| native.approve(&id, &code)) {
+                Some(Ok(())) => ServerPayload::NativeAccepted,
+                Some(Err(_)) => err(
+                    ErrorCode::BackendRejected,
+                    "unknown pending peer or comparison code",
+                ),
+                None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
+            }
+        }
+        Method::NativeUnpair { id } => match native_backend().map(|native| native.unpair(&id)) {
+            Some(Ok(true)) => {
+                apply_backend_event(
+                    state,
+                    events,
+                    StateEvent::Device(DeviceEvent::Removed(DeviceId::new(format!("native:{id}")))),
+                );
+                ServerPayload::NativeAccepted
+            }
+            Some(Ok(false)) => err(ErrorCode::UnknownDevice, "unknown native peer"),
+            Some(Err(_)) => err(ErrorCode::BackendRejected, "native unpair failed"),
+            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
+        },
+        _ => err(ErrorCode::MalformedRequest, "unexpected pairing method"),
+    }
+}
+
+async fn handle_device_method(
+    method: Method,
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+) -> ServerPayload {
+    match method {
         Method::TransfersList => ServerPayload::TransferActivity {
             activities: state
                 .read()
@@ -419,70 +702,6 @@ where
         Method::DevicesList => ServerPayload::Devices {
             devices: snapshot(state).devices,
         },
-        Method::NativePairingInfo => ServerPayload::NativePairingInfo {
-            info: native_backend().map(|native| handover_ipc::NativePairingInfo {
-                fingerprint: native.identity().to_owned(),
-                endpoints: native.pairing_endpoints(),
-                channel: if handover_core::channel::is_dev() {
-                    "dev"
-                } else {
-                    "stable"
-                }
-                .into(),
-            }),
-        },
-        Method::NativePeers => ServerPayload::NativePeers {
-            peers: native_backend().map_or_else(Vec::new, |native| {
-                native
-                    .peers()
-                    .into_iter()
-                    .map(|peer| {
-                        let name = peer.display_name().to_owned();
-                        handover_ipc::NativePeer {
-                            id: peer.id,
-                            name,
-                            fingerprint: peer.fingerprint,
-                        }
-                    })
-                    .collect()
-            }),
-        },
-        Method::NativePending => ServerPayload::NativePending {
-            pending: native_backend().map_or_else(Vec::new, |native| {
-                native
-                    .pending()
-                    .into_iter()
-                    .map(|peer| handover_ipc::NativePendingPeer {
-                        id: peer.id,
-                        name: peer.name,
-                        code: peer.code,
-                    })
-                    .collect()
-            }),
-        },
-        Method::NativePair { id, code } => {
-            match native_backend().map(|native| native.approve(&id, &code)) {
-                Some(Ok(())) => ServerPayload::NativeAccepted,
-                Some(Err(_)) => err(
-                    ErrorCode::BackendRejected,
-                    "unknown pending peer or comparison code",
-                ),
-                None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
-            }
-        }
-        Method::NativeUnpair { id } => match native_backend().map(|native| native.unpair(&id)) {
-            Some(Ok(true)) => {
-                apply_backend_event(
-                    state,
-                    events,
-                    StateEvent::Device(DeviceEvent::Removed(DeviceId::new(format!("native:{id}")))),
-                );
-                ServerPayload::NativeAccepted
-            }
-            Some(Ok(false)) => err(ErrorCode::UnknownDevice, "unknown native peer"),
-            Some(Err(_)) => err(ErrorCode::BackendRejected, "native unpair failed"),
-            None => err(ErrorCode::BackendUnavailable, "native backend unavailable"),
-        },
         Method::DevicePing { device_id } => {
             native_device_cmd(&device_id, "device ping", |n, id| n.ping(id))
         }
@@ -557,15 +776,6 @@ where
                 "notification",
             )
         }),
-        method @ (Method::ClipboardSend { .. }
-        | Method::ClipboardMirror { .. }
-        | Method::ClipboardMirrorStatus
-        | Method::ClipboardHistoryList
-        | Method::ClipboardHistoryPin { .. }
-        | Method::ClipboardHistorySave { .. }
-        | Method::ClipboardHistoryCopy { .. }
-        | Method::ClipboardHistoryClear { .. }
-        | Method::ClipboardSendCurrent { .. }) => handle_clipboard_method(method).await,
         Method::ContactsList => ServerPayload::Contacts {
             contacts: snapshot(state).contacts,
         },
@@ -588,98 +798,6 @@ where
         Method::MediaList => ServerPayload::Media {
             media_sessions: snapshot(state).media_sessions,
         },
-        Method::Subscribe {
-            shares,
-            media,
-            messages,
-        } => {
-            *subscription = Some(events.subscribe());
-            flags.shares = shares;
-            flags.media = media;
-            flags.messages = messages;
-            let snapshot = snapshot(state);
-            let messaging = messaging_snapshot(state);
-            ServerPayload::Subscribed {
-                devices: snapshot.devices,
-                calls: snapshot.calls,
-                notifications: snapshot.notifications,
-                media_sessions: if media {
-                    snapshot.media_sessions
-                } else {
-                    Vec::new()
-                },
-                messaging_accounts: if messages {
-                    messaging.accounts
-                } else {
-                    Vec::new()
-                },
-                conversations: if messages {
-                    messaging.conversations
-                } else {
-                    Vec::new()
-                },
-                typing_states: if messages {
-                    messaging.typing
-                } else {
-                    Vec::new()
-                },
-                read_states: if messages { messaging.read } else { Vec::new() },
-            }
-        }
-        Method::MediaControl { command } => {
-            return handle_media_command(command, writer, state).await;
-        }
-        Method::NotificationDismiss { notification_id } => {
-            return handle_notification_command(
-                NotificationCommand::Dismiss { notification_id },
-                writer,
-                state,
-            )
-            .await;
-        }
-        Method::NotificationInvokeAction {
-            notification_id,
-            action_id,
-        } => {
-            return handle_notification_command(
-                NotificationCommand::InvokeAction {
-                    notification_id,
-                    action_id,
-                },
-                writer,
-                state,
-            )
-            .await;
-        }
-        Method::NotificationReply {
-            notification_id,
-            text,
-        } => {
-            return handle_notification_command(
-                NotificationCommand::Reply {
-                    notification_id,
-                    text,
-                },
-                writer,
-                state,
-            )
-            .await;
-        }
-        Method::ShareUrl { device_id, url } => {
-            return handle_share_command(device_id, url, false, writer, state).await;
-        }
-        Method::ShareFile {
-            device_id,
-            file_url,
-        } => {
-            return handle_share_command(device_id, file_url, true, writer, state).await;
-        }
-        Method::ShareCancel {
-            device_id,
-            transfer_id,
-        } => {
-            return handle_share_cancel(device_id, transfer_id, writer, state, events).await;
-        }
         Method::CustomCommands => ServerPayload::CustomCommands {
             commands: crate::custom_commands::entries(),
         },
@@ -687,6 +805,21 @@ where
             let result = crate::custom_commands::run(&name).await;
             ServerPayload::CustomResult { result }
         }
+        _ => err(ErrorCode::MalformedRequest, "unexpected device method"),
+    }
+}
+
+async fn handle_messaging_method<W>(
+    method: Method,
+    writer: &mut W,
+    state: &Arc<RwLock<StateStore>>,
+    messaging: &Option<MessagingHub>,
+    events: &broadcast::Sender<StateEvent>,
+) -> Result<bool, IpcError>
+where
+    W: AsyncWrite + Unpin,
+{
+    let response = match method {
         Method::MessagesAccounts => ServerPayload::Accounts {
             accounts: messaging_snapshot(state).accounts,
         },
@@ -867,39 +1000,9 @@ where
         Method::MessagesSetupEnd { lease } => {
             return handle_setup_end(lease, writer, messaging).await;
         }
+        _ => err(ErrorCode::MalformedRequest, "unexpected messaging method"),
     };
-    if matches!(response, ServerPayload::Subscribed { .. }) {
-        write_json_line(writer, &ServerMessage::new(response)).await?;
-        if flags.audio {
-            write_json_line(
-                writer,
-                &ServerMessage::new(ServerPayload::AudioStreams {
-                    streams: native_backend()
-                        .map_or_else(Vec::new, |native| native.audio_streams()),
-                }),
-            )
-            .await?;
-        }
-        if flags.messages {
-            let operations = state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .messaging()
-                .snapshot_outgoing();
-            if !operations.is_empty() {
-                write_json_line(
-                    writer,
-                    &ServerMessage::new(ServerPayload::OutgoingOperations {
-                        operations,
-                        done: true,
-                    }),
-                )
-                .await?;
-            }
-        }
-    } else {
-        write_json_line(writer, &ServerMessage::new(response)).await?;
-    }
+    write_json_line(writer, &ServerMessage::new(response)).await?;
     Ok(true)
 }
 

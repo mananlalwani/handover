@@ -573,6 +573,17 @@ impl RecoveredSession {
         let renewal = tokio::time::sleep(renewal_after.unwrap_or_else(|| renewal_delay(lifetime)));
         tokio::pin!(renewal);
         let mut state = LiveState::default();
+        let mut live = LiveLoop {
+            session: self,
+            endpoint,
+            short: &short,
+            events: &events,
+            correlation: &correlation,
+            push_rx: &mut push_rx,
+            receive,
+            expiry,
+            state: &mut state,
+        };
         let mut pending = Some(LiveCommand::Conversations);
         loop {
             // Let the current request and its publication finish before rotating
@@ -587,769 +598,19 @@ impl RecoveredSession {
                 }
             }
             if let Some(command) = pending.take() {
-                if matches!(
-                    &command,
-                    LiveCommand::React { .. }
-                        | LiveCommand::DeleteMessage { .. }
-                        | LiveCommand::ArchiveConversation { .. }
-                        | LiveCommand::DeleteConversation { .. }
-                        | LiveCommand::Unpair { .. }
-                ) {
-                    let mut removed_conversation = None;
-                    let (action, payload, result) = match command {
-                        LiveCommand::React {
-                            conversation,
-                            message,
-                            emoji,
-                            add,
-                            result,
-                        } => {
-                            if result.is_closed()
-                                || !state.online
-                                || !state.can_send
-                                || !state.known.iter().any(|model| {
-                                    model.id.local_id == conversation
-                                        && model.transport
-                                            == handover_core::messaging::TransportKind::Rcs
-                                })
-                            {
-                                let _ = result.send(false);
-                                continue;
-                            }
-                            (
-                                38,
-                                crate::mutation::reaction(&message, &emoji, add)?,
-                                result,
-                            )
-                        }
-                        LiveCommand::DeleteMessage {
-                            conversation,
-                            message,
-                            result,
-                        } => {
-                            if result.is_closed()
-                                || !state.online
-                                || !state.can_send
-                                || !state
-                                    .known
-                                    .iter()
-                                    .any(|model| model.id.local_id == conversation)
-                            {
-                                let _ = result.send(false);
-                                continue;
-                            }
-                            (23, crate::mutation::delete_message(&message)?, result)
-                        }
-                        LiveCommand::ArchiveConversation {
-                            conversation,
-                            archived,
-                            result,
-                        } => {
-                            if result.is_closed()
-                                || !state.online
-                                || !state.can_send
-                                || !state
-                                    .known
-                                    .iter()
-                                    .any(|model| model.id.local_id == conversation)
-                            {
-                                let _ = result.send(false);
-                                continue;
-                            }
-                            let code = if archived {
-                                crate::mutation::UPDATE_CONVERSATION_ARCHIVE
-                            } else {
-                                crate::mutation::UPDATE_CONVERSATION_UNARCHIVE
-                            };
-                            (
-                                15,
-                                crate::mutation::update_conversation(&conversation, code)?,
-                                result,
-                            )
-                        }
-                        LiveCommand::DeleteConversation {
-                            conversation,
-                            result,
-                        } => {
-                            if result.is_closed()
-                                || !state.online
-                                || !state.can_send
-                                || !state
-                                    .known
-                                    .iter()
-                                    .any(|model| model.id.local_id == conversation)
-                            {
-                                let _ = result.send(false);
-                                continue;
-                            }
-                            let payload = crate::mutation::update_conversation(
-                                &conversation,
-                                crate::mutation::UPDATE_CONVERSATION_DELETE,
-                            )?;
-                            removed_conversation = Some(conversation);
-                            (15, payload, result)
-                        }
-                        LiveCommand::Unpair { result } => {
-                            if result.is_closed() || !state.online {
-                                let _ = result.send(false);
-                                continue;
-                            }
-                            (
-                                46,
-                                crate::mutation::unpair(self.pairing.pairing.pairing_id())?,
-                                result,
-                            )
-                        }
-                        _ => unreachable!(),
-                    };
-                    let mutation = tokio::time::timeout(
-                        Duration::from_secs(20),
-                        self.mutation_on_stream(
-                            &short,
-                            endpoint,
-                            action,
-                            &payload,
-                            &correlation,
-                            &mut reply_rx,
-                        ),
-                    );
-                    tokio::pin!(mutation);
-                    let (confirmed, inbox_id) = loop {
-                        tokio::select! {
-                            receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
-                            _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                            outcome = &mut mutation => break outcome.map_err(|_| ProbeError::Timeout)??,
-                            push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                        }
-                    };
-                    if confirmed && let Some(conversation) = removed_conversation {
-                        state
-                            .known
-                            .retain(|model| model.id.local_id != conversation);
-                        self.rcs.conversations(&state.known);
-                        publish(&events, LiveEvent::ConversationRemoved(conversation)).await?;
-                    }
-                    // A later ACK failure cannot erase an attested phone result.
-                    let _ = result.send(confirmed);
-                    self.acknowledge(&short, endpoint, inbox_id).await?;
-                    continue;
-                }
-                if matches!(
-                    &command,
-                    LiveCommand::SendText { .. } | LiveCommand::SendMedia { .. }
-                ) {
-                    let (request_id, conversation, text, reply_to, media, accepted) = match command
-                    {
-                        LiveCommand::SendText {
-                            request_id,
-                            conversation,
-                            text,
-                            reply_to,
-                            accepted,
-                        } => (
-                            request_id,
-                            conversation,
-                            Some(text),
-                            reply_to,
-                            None,
-                            accepted,
-                        ),
-                        LiveCommand::SendMedia {
-                            request_id,
-                            conversation,
-                            paths,
-                            caption,
-                            accepted,
-                        } => (
-                            request_id,
-                            conversation,
-                            None,
-                            None,
-                            Some((paths, caption)),
-                            accepted,
-                        ),
-                        _ => unreachable!(),
-                    };
-                    accepted.await.map_err(|_| ProbeError::NativeError)?;
-                    if !state.online
-                        || !state.can_send
-                        || !state
-                            .known
-                            .iter()
-                            .any(|model| model.id.local_id == conversation)
-                    {
-                        publish(
-                            &events,
-                            LiveEvent::SendResult {
-                                request_id,
-                                conversation,
-                                message: None,
-                                status: "failed:rejected",
-                            },
-                        )
-                        .await?;
-                        continue;
-                    }
-                    let temporary = crate::send::temporary(&request_id).to_string();
-                    let payload = if let Some(text) = text {
-                        crate::send::request(&conversation, &text, &temporary, reply_to.as_deref())?
-                    } else {
-                        let (paths, caption) = media.ok_or(ProbeError::NativeError)?;
-                        let caption = caption.as_deref().map(String::as_str);
-                        if crate::send::validate_media(&conversation, caption).is_err() {
-                            publish(
-                                &events,
-                                LiveEvent::SendResult {
-                                    request_id,
-                                    conversation,
-                                    message: None,
-                                    status: "failed:rejected",
-                                },
-                            )
-                            .await?;
-                            continue;
-                        }
-                        // Uploading alone cannot send a phone message. Failures
-                        // here have a known outcome and are never retried.
-                        let mut uploads = Vec::new();
-                        let mut failure = None;
-                        for path in paths {
-                            let upload = tokio::time::timeout(
-                                Duration::from_secs(60),
-                                crate::media::upload_staged(&self.pairing.registration, path),
-                            );
-                            tokio::pin!(upload);
-                            let uploaded = loop {
-                                tokio::select! {
-                                    result = &mut receive => { result?; return Err(ProbeError::ReceiveFailed); }
-                                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                    result = &mut upload => break result.unwrap_or(Err(crate::media::MediaError::Network)),
-                                    push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                                }
-                            };
-                            match uploaded {
-                                Ok(uploaded) => uploads.push(uploaded),
-                                Err(error) => {
-                                    failure = Some(error);
-                                    break;
-                                }
-                            }
-                        }
-                        if let Some(error) = failure {
-                            publish(
-                                &events,
-                                LiveEvent::SendResult {
-                                    request_id,
-                                    conversation,
-                                    message: None,
-                                    status: media_failure(error),
-                                },
-                            )
-                            .await?;
-                            continue;
-                        }
-                        crate::send::media_batch_request(
-                            &conversation,
-                            &uploads,
-                            caption,
-                            &temporary,
-                        )?
-                    };
-                    let send = tokio::time::timeout(
-                        Duration::from_secs(60),
-                        self.send_on_stream(
-                            &short,
-                            endpoint,
-                            &payload,
-                            &correlation,
-                            &mut reply_rx,
-                        ),
-                    );
-                    tokio::pin!(send);
-                    let (reply, inbox_id) = loop {
-                        tokio::select! {
-                            result = &mut receive => { result?; return Err(ProbeError::ReceiveFailed); }
-                            _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                            result = &mut send => break result.map_err(|_| ProbeError::Timeout)??,
-                            push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                        }
-                    };
-                    let (message, status) = match reply {
-                        crate::send::Reply::Accepted(id) => (id, "accepted"),
-                        crate::send::Reply::Rejected => (None, "failed:rejected"),
-                    };
-                    publish(
-                        &events,
-                        LiveEvent::SendResult {
-                            request_id,
-                            conversation,
-                            message,
-                            status,
-                        },
-                    )
-                    .await?;
-                    self.acknowledge(&short, endpoint, inbox_id).await?;
-                    *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                        (Zeroizing::new(String::new()), 0);
-                    continue;
-                }
-                if let LiveCommand::FetchMessage {
-                    conversation,
-                    message,
-                    fetch_id,
-                } = command
-                {
-                    let result = {
-                        let lookup = tokio::time::timeout(
-                            Duration::from_secs(25),
-                            self.message_on_stream(
-                                &short,
-                                endpoint,
-                                &conversation,
-                                &message,
-                                &correlation,
-                                &mut reply_rx,
-                            ),
-                        );
-                        tokio::pin!(lookup);
-                        loop {
-                            tokio::select! {
-                                result = &mut receive => { result?; return Err(ProbeError::ReceiveFailed); }
-                                _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                result = &mut lookup => break result,
-                                push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                            }
-                        }
-                    };
-                    match result {
-                        Ok(Ok((message, inbox))) => {
-                            publish(
-                                &events,
-                                LiveEvent::MessageLookup {
-                                    conversation: conversation.id.local_id.clone(),
-                                    message: message.map(Box::new),
-                                    fetch_id,
-                                },
-                            )
-                            .await?;
-                            self.acknowledge(&short, endpoint, inbox).await?;
-                        }
-                        Ok(Err(ProbeError::SessionProtocol(
-                            SessionError::UnsupportedHistoryContent,
-                        )))
-                        | Err(_) => {
-                            publish(
-                                &events,
-                                LiveEvent::HistoryUnavailable {
-                                    fetch_id: Some(fetch_id),
-                                },
-                            )
-                            .await?;
-                            *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                                (Zeroizing::new(String::new()), 0);
-                            while reply_rx.try_recv().is_ok() {}
-                        }
-                        Ok(Err(error)) => return Err(error),
-                    }
-                    continue;
-                }
-                if let LiveCommand::Typing { conversation } = command {
-                    if state.online
-                        && state.can_send
-                        && state.known.iter().any(|model| {
-                            model.id.local_id == conversation
-                                && model.transport == handover_core::messaging::TransportKind::Rcs
-                        })
-                    {
-                        let outcome = {
-                            let typing = tokio::time::timeout(
-                                Duration::from_secs(10),
-                                self.typing_on_stream(
-                                    &short,
-                                    endpoint,
-                                    &conversation,
-                                    &correlation,
-                                    &mut reply_rx,
-                                ),
-                            );
-                            tokio::pin!(typing);
-                            loop {
-                                tokio::select! {
-                                    receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
-                                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                    outcome = &mut typing => break outcome,
-                                    push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                                }
-                            }
-                        };
-                        if outcome.is_err() {
-                            *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                                (Zeroizing::new(String::new()), 0);
-                            while reply_rx.try_recv().is_ok() {}
-                        }
-                    }
-                    continue;
-                }
-                if let LiveCommand::OpenConversation { addresses, result } = command {
-                    if result.is_closed() || !state.online || !state.can_send {
-                        let _ = result.send(false);
-                        continue;
-                    }
-                    // For group chats, try RCS first; fall back to MMS only if
-                    // the phone explicitly rejects RCS group creation.
-                    let attempts: &[bool] = if addresses.len() > 1 {
-                        &[true, false]
-                    } else {
-                        &[false]
-                    };
-                    let mut final_outcome = None;
-                    for &rcs_group in attempts {
-                        let outcome = {
-                            let open = tokio::time::timeout(
-                                Duration::from_secs(20),
-                                self.open_conversation_on_stream(
-                                    &short,
-                                    endpoint,
-                                    &addresses,
-                                    rcs_group,
-                                    &correlation,
-                                    &mut reply_rx,
-                                ),
-                            );
-                            tokio::pin!(open);
-                            loop {
-                                tokio::select! {
-                                    receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
-                                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                    outcome = &mut open => break outcome,
-                                    push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                                }
-                            }
-                        };
-                        match outcome {
-                            Ok(Ok((None, inbox_id))) if rcs_group => {
-                                self.acknowledge(&short, endpoint, inbox_id).await?;
-                                continue;
-                            }
-                            other => {
-                                final_outcome = Some(other);
-                                break;
-                            }
-                        }
-                    }
-                    match final_outcome {
-                        Some(Ok(Ok((Some(record), inbox_id)))) => {
-                            let mut records = vec![record];
-                            state.conversations(&mut records, false)?;
-                            self.rcs.conversations(&state.known);
-                            publish(&events, LiveEvent::ConversationUpdates(records)).await?;
-                            let _ = result.send(true);
-                            self.acknowledge(&short, endpoint, inbox_id).await?;
-                        }
-                        Some(Ok(Ok((None, inbox_id)))) => {
-                            let _ = result.send(false);
-                            self.acknowledge(&short, endpoint, inbox_id).await?;
-                        }
-                        Some(Ok(Err(error))) => return Err(error),
-                        Some(Err(_)) | None => {
-                            let _ = result.send(false);
-                            *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                                (Zeroizing::new(String::new()), 0);
-                            while reply_rx.try_recv().is_ok() {}
-                        }
-                    }
-                    continue;
-                }
-                if let LiveCommand::MarkRead {
-                    conversation,
-                    message,
-                } = command
-                {
-                    if !state.online
-                        || !state.can_send
-                        || !state
-                            .known
-                            .iter()
-                            .any(|model| model.id.local_id == conversation)
-                    {
-                        continue;
-                    }
-                    let mark_and_refresh = tokio::time::timeout(Duration::from_secs(30), async {
-                        self.mark_read_on_stream(
-                            &short,
-                            endpoint,
-                            &conversation,
-                            message.as_deref(),
-                            &correlation,
-                            &mut reply_rx,
-                        )
-                        .await?;
-                        self.fetch_conversation_on_stream(
-                            &short,
-                            endpoint,
-                            &conversation,
-                            &correlation,
-                            &mut reply_rx,
-                        )
-                        .await
-                    });
-                    tokio::pin!(mark_and_refresh);
-                    let (refreshed, inbox_id) = loop {
-                        tokio::select! {
-                            receive_result = &mut receive => { receive_result?; return Err(ProbeError::ReceiveFailed); }
-                            _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                            outcome = &mut mark_and_refresh => break outcome.map_err(|_| ProbeError::Timeout)??,
-                            push = push_rx.recv() => self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?,
-                        }
-                    };
-                    if let Some(record) = refreshed {
-                        let read_state = record.unread_count.map(|count| LiveEvent::Read {
-                            conversation: conversation.clone(),
-                            last_read_message: if count == 0 { message.clone() } else { None },
-                            unread: count > 0,
-                        });
-                        let mut records = vec![record];
-                        state.conversations(&mut records, false)?;
-                        self.rcs.conversations(&state.known);
-                        publish(&events, LiveEvent::ConversationUpdates(records)).await?;
-                        if let Some(read_state) = read_state {
-                            publish(&events, read_state).await?;
-                        }
-                    }
-                    self.acknowledge(&short, endpoint, inbox_id).await?;
-                    continue;
-                }
-                let (conversations, history, fetch_id) = match &command {
-                    LiveCommand::React { .. }
-                    | LiveCommand::DeleteMessage { .. }
-                    | LiveCommand::ArchiveConversation { .. }
-                    | LiveCommand::DeleteConversation { .. }
-                    | LiveCommand::Typing { .. }
-                    | LiveCommand::OpenConversation { .. }
-                    | LiveCommand::MarkRead { .. }
-                    | LiveCommand::Unpair { .. }
-                    | LiveCommand::FetchMessage { .. } => unreachable!(),
-                    LiveCommand::SendText { .. } => unreachable!(),
-                    LiveCommand::SendMedia { .. } => unreachable!(),
-                    LiveCommand::SendingCapability => (false, None, None),
-                    LiveCommand::Conversations => (true, None, None),
-                    LiveCommand::History {
-                        conversation,
-                        cursor,
-                        limit,
-                        fetch_id,
-                    } => {
-                        if conversation.id.account_id.as_str() != self.account_id() {
-                            return Err(ProbeError::RegistrationAccountMismatch);
-                        }
-                        (
-                            false,
-                            Some((
-                                conversation.as_ref(),
-                                crate::history::request(
-                                    conversation,
-                                    cursor.as_deref().map(String::as_str),
-                                    *limit,
-                                )?,
-                            )),
-                            *fetch_id,
-                        )
-                    }
-                };
-                let read_started = tokio::time::Instant::now();
-                let read = tokio::time::timeout(
-                    Duration::from_secs(if conversations { 120 } else { 30 }),
-                    async {
-                        let mut result = self
-                            .read_on_stream(
-                                &short,
-                                endpoint,
-                                conversations,
-                                history.map(|(conversation, payload)| {
-                                    (
-                                        conversation,
-                                        payload,
-                                        read_started + Duration::from_secs(30),
-                                    )
-                                }),
-                                &correlation,
-                                &mut reply_rx,
-                            )
-                            .await?;
-                        if let ReadResult::History(page, _) = &mut result {
-                            // Optional file enrichment must not turn a valid
-                            // slow history reply into a timed-out request.
-                            let budget = Duration::from_secs(30)
-                                .saturating_sub(read_started.elapsed())
-                                .saturating_sub(Duration::from_millis(500));
-                            crate::media::hydrate_page(&self.pairing.registration, page, budget)
-                                .await;
-                        }
-                        let allowed = if matches!(command, LiveCommand::SendingCapability) {
-                            Some(
-                                self.sending_capability(
-                                    &short,
-                                    endpoint,
-                                    &correlation,
-                                    &mut reply_rx,
-                                )
-                                .await?,
-                            )
-                        } else {
-                            None
-                        };
-                        Ok::<_, ProbeError>((result, allowed))
-                    },
-                );
-                let result = {
-                    tokio::pin!(read);
-                    loop {
-                        tokio::select! {
-                            result = &mut receive => { result?; return Err(ProbeError::ReceiveFailed); }
-                            _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                            result = &mut read => break result.map_err(|_| ProbeError::Timeout).and_then(|result| result),
-                            // The initial inventory supplies participant identities.
-                            // Its bounded startup pushes remain queued until then.
-                            push = push_rx.recv(), if !state.known.is_empty() => {
-                                self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?;
-                            }
-                        }
-                    }
-                };
-                let result = match result {
-                    Ok(result) => result,
-                    Err(ProbeError::SessionProtocol(SessionError::UnsupportedHistoryContent))
-                        if matches!(command, LiveCommand::History { .. }) =>
-                    {
-                        // Reject an unprojectable page without acknowledging it or
-                        // replacing the authenticated live receive connection.
-                        *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                            (Zeroizing::new(String::new()), 0);
-                        publish(&events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                if let Some(allowed) = result.1 {
-                    state.sending_capability(allowed);
-                }
-                match result.0 {
-                    ReadResult::Conversations(mut records) => {
-                        state.conversations(&mut records, true)?;
-                        self.rcs.conversations(&state.known);
-                        publish(&events, LiveEvent::Conversations(records)).await?;
-                        pending = Some(LiveCommand::SendingCapability);
-                    }
-                    ReadResult::History(mut page, reply_id) => {
-                        let LiveCommand::History {
-                            conversation,
-                            limit,
-                            ..
-                        } = &command
-                        else {
-                            return Err(ProbeError::UnexpectedResponse);
-                        };
-                        let mut acknowledgements = vec![reply_id];
-                        let mut hops = 0;
-                        while page.complete
-                            && page.messages.is_empty()
-                            && page
-                                .cursor_next
-                                .as_ref()
-                                .is_some_and(|cursor| !cursor.is_empty())
-                            && hops < 8
-                        {
-                            hops += 1;
-                            let payload = crate::history::request(
-                                conversation,
-                                page.cursor_next.as_deref(),
-                                *limit,
-                            )?;
-                            let followed = tokio::select! {
-                                result = &mut receive => {
-                                    result?;
-                                    return Err(ProbeError::ReceiveFailed);
-                                }
-                                _ = &mut expiry => return Err(ProbeError::SessionExpired),
-                                result = self.read_on_stream(
-                                    &short,
-                                    endpoint,
-                                    false,
-                                    Some((
-                                        conversation.as_ref(),
-                                        payload,
-                                        tokio::time::Instant::now() + Duration::from_secs(30),
-                                    )),
-                                    &correlation,
-                                    &mut reply_rx,
-                                ) => result?,
-                            };
-                            match followed {
-                                ReadResult::History(next, reply_id) => {
-                                    acknowledgements.push(reply_id);
-                                    page = next;
-                                }
-                                _ => return Err(ProbeError::UnexpectedResponse),
-                            }
-                        }
-                        let complete = page.complete;
-                        if !complete {
-                            if !page.messages.is_empty() {
-                                publish(
-                                    &events,
-                                    LiveEvent::Messages {
-                                        records: page.messages,
-                                        statuses: Vec::new(),
-                                        correlations: Vec::new(),
-                                    },
-                                )
-                                .await?;
-                            }
-                            publish(&events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
-                        } else if page.messages.is_empty()
-                            && page
-                                .cursor_next
-                                .as_ref()
-                                .is_some_and(|cursor| !cursor.is_empty())
-                        {
-                            publish(&events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
-                        } else {
-                            publish(
-                                &events,
-                                LiveEvent::History {
-                                    conversation: conversation.id.local_id.clone(),
-                                    fetch_id,
-                                    page,
-                                },
-                            )
-                            .await?;
-                        }
-                        if complete {
-                            for reply_id in acknowledgements {
-                                self.acknowledge(&short, endpoint, reply_id).await?;
-                            }
-                        }
-                    }
-                    ReadResult::Startup if matches!(command, LiveCommand::SendingCapability) => {
-                        publish(&events, LiveEvent::ConversationUpdates(state.known.clone()))
-                            .await?;
-                    }
-                    ReadResult::Startup => return Err(ProbeError::UnexpectedResponse),
-                }
-                *correlation.lock().map_err(|_| ProbeError::NativeError)? =
-                    (Zeroizing::new(String::new()), 0);
+                pending = live.handle_command(command, &mut reply_rx).await?;
             } else {
                 tokio::select! {
                     biased;
-                    result = &mut receive => { result?; return Err(ProbeError::ReceiveFailed); }
+                    result = live.receive.as_mut() => { result?; return Err(ProbeError::ReceiveFailed); }
                     command = commands.recv() => {
                         let Some(command) = command else { return Ok(()); };
                         pending = Some(command);
                     }
-                    push = push_rx.recv() => {
-                        self.apply_live_push(&short, endpoint, &events, &mut state, push.ok_or(ProbeError::ReceiveFailed)?).await?;
+                    push = live.push_rx.recv() => {
+                        live.apply_push(push).await?;
                     }
-                    _ = &mut expiry => return Err(ProbeError::SessionExpired),
+                    _ = live.expiry.as_mut() => return Err(ProbeError::SessionExpired),
                     _ = &mut renewal => return Err(ProbeError::RegistrationRenewalDue),
                 }
             }
@@ -1443,6 +704,865 @@ impl RecoveredSession {
             crate::updates::Update::Unsupported(_) => return Ok(()),
         }
         self.acknowledge(http, endpoint, push.message_id).await
+    }
+}
+
+struct LiveLoop<'a, R> {
+    session: &'a RecoveredSession,
+    endpoint: &'a str,
+    short: &'a reqwest::Client,
+    events: &'a mpsc::Sender<LiveOutput>,
+    correlation: &'a std::sync::Mutex<(Zeroizing<String>, i32)>,
+    push_rx: &'a mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    receive: std::pin::Pin<&'a mut R>,
+    expiry: std::pin::Pin<&'a mut tokio::time::Sleep>,
+    state: &'a mut LiveState,
+}
+
+impl<'a, R> LiveLoop<'a, R>
+where
+    R: std::future::Future<Output = Result<u8, ProbeError>>,
+{
+    async fn apply_push(
+        &mut self,
+        push: Option<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        self.session
+            .apply_live_push(
+                self.short,
+                self.endpoint,
+                self.events,
+                self.state,
+                push.ok_or(ProbeError::ReceiveFailed)?,
+            )
+            .await
+    }
+
+    async fn await_while_receiving<T, F>(
+        &mut self,
+        work: F,
+        accept_pushes: bool,
+    ) -> Result<T, ProbeError>
+    where
+        F: std::future::Future<Output = T>,
+    {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                result = self.receive.as_mut() => { result?; return Err(ProbeError::ReceiveFailed); }
+                _ = self.expiry.as_mut() => return Err(ProbeError::SessionExpired),
+                result = &mut work => return Ok(result),
+                push = self.push_rx.recv(), if accept_pushes => self.apply_push(push).await?,
+            }
+        }
+    }
+
+    fn clear_correlation(&self) -> Result<(), ProbeError> {
+        *self
+            .correlation
+            .lock()
+            .map_err(|_| ProbeError::NativeError)? = (Zeroizing::new(String::new()), 0);
+        Ok(())
+    }
+
+    fn clear_correlation_and_drain(
+        &self,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        self.clear_correlation()?;
+        while reply_rx.try_recv().is_ok() {}
+        Ok(())
+    }
+
+    fn has_conversation(&self, conversation: &str) -> bool {
+        self.state
+            .known
+            .iter()
+            .any(|model| model.id.local_id == conversation)
+    }
+
+    fn has_rcs_conversation(&self, conversation: &str) -> bool {
+        self.state.known.iter().any(|model| {
+            model.id.local_id == conversation
+                && model.transport == handover_core::messaging::TransportKind::Rcs
+        })
+    }
+
+    async fn handle_command(
+        &mut self,
+        command: LiveCommand,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<Option<LiveCommand>, ProbeError> {
+        match command {
+            LiveCommand::React { .. }
+            | LiveCommand::DeleteMessage { .. }
+            | LiveCommand::ArchiveConversation { .. }
+            | LiveCommand::DeleteConversation { .. }
+            | LiveCommand::Unpair { .. } => {
+                self.handle_mutation(command, reply_rx).await?;
+                Ok(None)
+            }
+            LiveCommand::SendText { .. } | LiveCommand::SendMedia { .. } => {
+                self.handle_send(command, reply_rx).await?;
+                Ok(None)
+            }
+            LiveCommand::FetchMessage {
+                conversation,
+                message,
+                fetch_id,
+            } => {
+                self.handle_fetch_message(&conversation, &message, fetch_id, reply_rx)
+                    .await?;
+                Ok(None)
+            }
+            LiveCommand::Typing { conversation } => {
+                self.handle_typing(&conversation, reply_rx).await?;
+                Ok(None)
+            }
+            LiveCommand::OpenConversation { addresses, result } => {
+                self.handle_open_conversation(&addresses, result, reply_rx)
+                    .await?;
+                Ok(None)
+            }
+            LiveCommand::MarkRead {
+                conversation,
+                message,
+            } => {
+                self.handle_mark_read(conversation, message, reply_rx)
+                    .await?;
+                Ok(None)
+            }
+            LiveCommand::SendingCapability
+            | LiveCommand::Conversations
+            | LiveCommand::History { .. } => self.handle_read(command, reply_rx).await,
+        }
+    }
+
+    async fn handle_mutation(
+        &mut self,
+        command: LiveCommand,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        let mut removed_conversation = None;
+        let (action, payload, result) = match command {
+            LiveCommand::React {
+                conversation,
+                message,
+                emoji,
+                add,
+                result,
+            } => {
+                if result.is_closed()
+                    || !self.state.online
+                    || !self.state.can_send
+                    || !self.has_rcs_conversation(&conversation)
+                {
+                    let _ = result.send(false);
+                    return Ok(());
+                }
+                (
+                    38,
+                    crate::mutation::reaction(&message, &emoji, add)?,
+                    result,
+                )
+            }
+            LiveCommand::DeleteMessage {
+                conversation,
+                message,
+                result,
+            } => {
+                if result.is_closed()
+                    || !self.state.online
+                    || !self.state.can_send
+                    || !self.has_conversation(&conversation)
+                {
+                    let _ = result.send(false);
+                    return Ok(());
+                }
+                (23, crate::mutation::delete_message(&message)?, result)
+            }
+            LiveCommand::ArchiveConversation {
+                conversation,
+                archived,
+                result,
+            } => {
+                if result.is_closed()
+                    || !self.state.online
+                    || !self.state.can_send
+                    || !self.has_conversation(&conversation)
+                {
+                    let _ = result.send(false);
+                    return Ok(());
+                }
+                let code = if archived {
+                    crate::mutation::UPDATE_CONVERSATION_ARCHIVE
+                } else {
+                    crate::mutation::UPDATE_CONVERSATION_UNARCHIVE
+                };
+                (
+                    15,
+                    crate::mutation::update_conversation(&conversation, code)?,
+                    result,
+                )
+            }
+            LiveCommand::DeleteConversation {
+                conversation,
+                result,
+            } => {
+                if result.is_closed()
+                    || !self.state.online
+                    || !self.state.can_send
+                    || !self.has_conversation(&conversation)
+                {
+                    let _ = result.send(false);
+                    return Ok(());
+                }
+                let payload = crate::mutation::update_conversation(
+                    &conversation,
+                    crate::mutation::UPDATE_CONVERSATION_DELETE,
+                )?;
+                removed_conversation = Some(conversation);
+                (15, payload, result)
+            }
+            LiveCommand::Unpair { result } => {
+                if result.is_closed() || !self.state.online {
+                    let _ = result.send(false);
+                    return Ok(());
+                }
+                (
+                    46,
+                    crate::mutation::unpair(self.session.pairing.pairing.pairing_id())?,
+                    result,
+                )
+            }
+            _ => return Err(ProbeError::NativeError),
+        };
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let (confirmed, inbox_id) = self
+            .await_while_receiving(
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    session.mutation_on_stream(
+                        short,
+                        endpoint,
+                        action,
+                        &payload,
+                        correlation,
+                        reply_rx,
+                    ),
+                ),
+                true,
+            )
+            .await?
+            .map_err(|_| ProbeError::Timeout)??;
+        if confirmed && let Some(conversation) = removed_conversation {
+            self.state
+                .known
+                .retain(|model| model.id.local_id != conversation);
+            self.session.rcs.conversations(&self.state.known);
+            publish(self.events, LiveEvent::ConversationRemoved(conversation)).await?;
+        }
+        // A later ACK failure cannot erase an attested phone result.
+        let _ = result.send(confirmed);
+        self.session
+            .acknowledge(self.short, self.endpoint, inbox_id)
+            .await
+    }
+
+    async fn handle_send(
+        &mut self,
+        command: LiveCommand,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        let (request_id, conversation, text, reply_to, media, accepted) = match command {
+            LiveCommand::SendText {
+                request_id,
+                conversation,
+                text,
+                reply_to,
+                accepted,
+            } => (
+                request_id,
+                conversation,
+                Some(text),
+                reply_to,
+                None,
+                accepted,
+            ),
+            LiveCommand::SendMedia {
+                request_id,
+                conversation,
+                paths,
+                caption,
+                accepted,
+            } => (
+                request_id,
+                conversation,
+                None,
+                None,
+                Some((paths, caption)),
+                accepted,
+            ),
+            _ => return Err(ProbeError::NativeError),
+        };
+        accepted.await.map_err(|_| ProbeError::NativeError)?;
+        if !self.state.online || !self.state.can_send || !self.has_conversation(&conversation) {
+            publish(
+                self.events,
+                LiveEvent::SendResult {
+                    request_id,
+                    conversation,
+                    message: None,
+                    status: "failed:rejected",
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+        let temporary = crate::send::temporary(&request_id).to_string();
+        let payload = if let Some(text) = text {
+            crate::send::request(&conversation, &text, &temporary, reply_to.as_deref())?
+        } else {
+            let (paths, caption) = media.ok_or(ProbeError::NativeError)?;
+            let caption = caption.as_deref().map(String::as_str);
+            if crate::send::validate_media(&conversation, caption).is_err() {
+                publish(
+                    self.events,
+                    LiveEvent::SendResult {
+                        request_id,
+                        conversation,
+                        message: None,
+                        status: "failed:rejected",
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            // Uploading alone cannot send a phone message. Failures
+            // here have a known outcome and are never retried.
+            let mut uploads = Vec::new();
+            let mut failure = None;
+            let registration = &self.session.pairing.registration;
+            for path in paths {
+                let uploaded = self
+                    .await_while_receiving(
+                        tokio::time::timeout(
+                            Duration::from_secs(60),
+                            crate::media::upload_staged(registration, path),
+                        ),
+                        true,
+                    )
+                    .await?
+                    .unwrap_or(Err(crate::media::MediaError::Network));
+                match uploaded {
+                    Ok(uploaded) => uploads.push(uploaded),
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+            if let Some(error) = failure {
+                publish(
+                    self.events,
+                    LiveEvent::SendResult {
+                        request_id,
+                        conversation,
+                        message: None,
+                        status: media_failure(error),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            crate::send::media_batch_request(&conversation, &uploads, caption, &temporary)?
+        };
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let (reply, inbox_id) = self
+            .await_while_receiving(
+                tokio::time::timeout(
+                    Duration::from_secs(60),
+                    session.send_on_stream(short, endpoint, &payload, correlation, reply_rx),
+                ),
+                true,
+            )
+            .await?
+            .map_err(|_| ProbeError::Timeout)??;
+        let (message, status) = match reply {
+            crate::send::Reply::Accepted(id) => (id, "accepted"),
+            crate::send::Reply::Rejected => (None, "failed:rejected"),
+        };
+        publish(
+            self.events,
+            LiveEvent::SendResult {
+                request_id,
+                conversation,
+                message,
+                status,
+            },
+        )
+        .await?;
+        self.session
+            .acknowledge(self.short, self.endpoint, inbox_id)
+            .await?;
+        self.clear_correlation()
+    }
+
+    async fn handle_fetch_message(
+        &mut self,
+        conversation: &Conversation,
+        message: &str,
+        fetch_id: u64,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let result = self
+            .await_while_receiving(
+                tokio::time::timeout(
+                    Duration::from_secs(25),
+                    session.message_on_stream(
+                        short,
+                        endpoint,
+                        conversation,
+                        message,
+                        correlation,
+                        reply_rx,
+                    ),
+                ),
+                true,
+            )
+            .await?;
+        match result {
+            Ok(Ok((message, inbox))) => {
+                publish(
+                    self.events,
+                    LiveEvent::MessageLookup {
+                        conversation: conversation.id.local_id.clone(),
+                        message: message.map(Box::new),
+                        fetch_id,
+                    },
+                )
+                .await?;
+                self.session
+                    .acknowledge(self.short, self.endpoint, inbox)
+                    .await?;
+            }
+            Ok(Err(ProbeError::SessionProtocol(SessionError::UnsupportedHistoryContent)))
+            | Err(_) => {
+                publish(
+                    self.events,
+                    LiveEvent::HistoryUnavailable {
+                        fetch_id: Some(fetch_id),
+                    },
+                )
+                .await?;
+                self.clear_correlation_and_drain(reply_rx)?;
+            }
+            Ok(Err(error)) => return Err(error),
+        }
+        Ok(())
+    }
+
+    async fn handle_typing(
+        &mut self,
+        conversation: &str,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        if !self.state.online || !self.state.can_send || !self.has_rcs_conversation(conversation) {
+            return Ok(());
+        }
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let outcome = self
+            .await_while_receiving(
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    session.typing_on_stream(short, endpoint, conversation, correlation, reply_rx),
+                ),
+                true,
+            )
+            .await?;
+        if outcome.is_err() {
+            self.clear_correlation_and_drain(reply_rx)?;
+        }
+        Ok(())
+    }
+
+    async fn handle_open_conversation(
+        &mut self,
+        addresses: &[String],
+        result: oneshot::Sender<bool>,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        if result.is_closed() || !self.state.online || !self.state.can_send {
+            let _ = result.send(false);
+            return Ok(());
+        }
+        // For group chats, try RCS first; fall back to MMS only if
+        // the phone explicitly rejects RCS group creation.
+        let attempts: &[bool] = if addresses.len() > 1 {
+            &[true, false]
+        } else {
+            &[false]
+        };
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let mut final_outcome = None;
+        for &rcs_group in attempts {
+            let outcome = self
+                .await_while_receiving(
+                    tokio::time::timeout(
+                        Duration::from_secs(20),
+                        session.open_conversation_on_stream(
+                            short,
+                            endpoint,
+                            addresses,
+                            rcs_group,
+                            correlation,
+                            reply_rx,
+                        ),
+                    ),
+                    true,
+                )
+                .await?;
+            match outcome {
+                Ok(Ok((None, inbox_id))) if rcs_group => {
+                    self.session
+                        .acknowledge(self.short, self.endpoint, inbox_id)
+                        .await?;
+                    continue;
+                }
+                other => {
+                    final_outcome = Some(other);
+                    break;
+                }
+            }
+        }
+        match final_outcome {
+            Some(Ok(Ok((Some(record), inbox_id)))) => {
+                let mut records = vec![record];
+                self.state.conversations(&mut records, false)?;
+                self.session.rcs.conversations(&self.state.known);
+                publish(self.events, LiveEvent::ConversationUpdates(records)).await?;
+                let _ = result.send(true);
+                self.session
+                    .acknowledge(self.short, self.endpoint, inbox_id)
+                    .await?;
+            }
+            Some(Ok(Ok((None, inbox_id)))) => {
+                let _ = result.send(false);
+                self.session
+                    .acknowledge(self.short, self.endpoint, inbox_id)
+                    .await?;
+            }
+            Some(Ok(Err(error))) => return Err(error),
+            Some(Err(_)) | None => {
+                let _ = result.send(false);
+                self.clear_correlation_and_drain(reply_rx)?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn handle_mark_read(
+        &mut self,
+        conversation: String,
+        message: Option<String>,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        if !self.state.online || !self.state.can_send || !self.has_conversation(&conversation) {
+            return Ok(());
+        }
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let (refreshed, inbox_id) = self
+            .await_while_receiving(
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    session
+                        .mark_read_on_stream(
+                            short,
+                            endpoint,
+                            &conversation,
+                            message.as_deref(),
+                            correlation,
+                            reply_rx,
+                        )
+                        .await?;
+                    session
+                        .fetch_conversation_on_stream(
+                            short,
+                            endpoint,
+                            &conversation,
+                            correlation,
+                            reply_rx,
+                        )
+                        .await
+                }),
+                true,
+            )
+            .await?
+            .map_err(|_| ProbeError::Timeout)??;
+        if let Some(record) = refreshed {
+            let read_state = record.unread_count.map(|count| LiveEvent::Read {
+                conversation: conversation.clone(),
+                last_read_message: if count == 0 { message.clone() } else { None },
+                unread: count > 0,
+            });
+            let mut records = vec![record];
+            self.state.conversations(&mut records, false)?;
+            self.session.rcs.conversations(&self.state.known);
+            publish(self.events, LiveEvent::ConversationUpdates(records)).await?;
+            if let Some(read_state) = read_state {
+                publish(self.events, read_state).await?;
+            }
+        }
+        self.session
+            .acknowledge(self.short, self.endpoint, inbox_id)
+            .await
+    }
+
+    async fn handle_read(
+        &mut self,
+        command: LiveCommand,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<Option<LiveCommand>, ProbeError> {
+        let (conversations, history, fetch_id) = match &command {
+            LiveCommand::SendingCapability => (false, None, None),
+            LiveCommand::Conversations => (true, None, None),
+            LiveCommand::History {
+                conversation,
+                cursor,
+                limit,
+                fetch_id,
+            } => {
+                if conversation.id.account_id.as_str() != self.session.account_id() {
+                    return Err(ProbeError::RegistrationAccountMismatch);
+                }
+                (
+                    false,
+                    Some((
+                        conversation.as_ref(),
+                        crate::history::request(
+                            conversation,
+                            cursor.as_deref().map(String::as_str),
+                            *limit,
+                        )?,
+                    )),
+                    *fetch_id,
+                )
+            }
+            _ => return Err(ProbeError::NativeError),
+        };
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let read_started = tokio::time::Instant::now();
+        // The initial inventory supplies participant identities.
+        // Its bounded startup pushes remain queued until then.
+        let accept_pushes = !self.state.known.is_empty();
+        let result = self
+            .await_while_receiving(
+                tokio::time::timeout(
+                    Duration::from_secs(if conversations { 120 } else { 30 }),
+                    async {
+                        let mut result = session
+                            .read_on_stream(
+                                short,
+                                endpoint,
+                                conversations,
+                                history.map(|(conversation, payload)| {
+                                    (
+                                        conversation,
+                                        payload,
+                                        read_started + Duration::from_secs(30),
+                                    )
+                                }),
+                                correlation,
+                                reply_rx,
+                            )
+                            .await?;
+                        if let ReadResult::History(page, _) = &mut result {
+                            // Optional file enrichment must not turn a valid
+                            // slow history reply into a timed-out request.
+                            let budget = Duration::from_secs(30)
+                                .saturating_sub(read_started.elapsed())
+                                .saturating_sub(Duration::from_millis(500));
+                            crate::media::hydrate_page(&session.pairing.registration, page, budget)
+                                .await;
+                        }
+                        let allowed = if matches!(command, LiveCommand::SendingCapability) {
+                            Some(
+                                session
+                                    .sending_capability(short, endpoint, correlation, reply_rx)
+                                    .await?,
+                            )
+                        } else {
+                            None
+                        };
+                        Ok::<_, ProbeError>((result, allowed))
+                    },
+                ),
+                accept_pushes,
+            )
+            .await?
+            .map_err(|_| ProbeError::Timeout)
+            .and_then(|result| result);
+        let result = match result {
+            Ok(result) => result,
+            Err(ProbeError::SessionProtocol(SessionError::UnsupportedHistoryContent))
+                if matches!(command, LiveCommand::History { .. }) =>
+            {
+                // Reject an unprojectable page without acknowledging it or
+                // replacing the authenticated live receive connection.
+                self.clear_correlation()?;
+                publish(self.events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(allowed) = result.1 {
+            self.state.sending_capability(allowed);
+        }
+        let mut next_pending = None;
+        match result.0 {
+            ReadResult::Conversations(mut records) => {
+                self.state.conversations(&mut records, true)?;
+                self.session.rcs.conversations(&self.state.known);
+                publish(self.events, LiveEvent::Conversations(records)).await?;
+                next_pending = Some(LiveCommand::SendingCapability);
+            }
+            ReadResult::History(page, reply_id) => {
+                let LiveCommand::History {
+                    conversation,
+                    limit,
+                    ..
+                } = &command
+                else {
+                    return Err(ProbeError::UnexpectedResponse);
+                };
+                self.finish_history_read(conversation, *limit, fetch_id, page, reply_id, reply_rx)
+                    .await?;
+            }
+            ReadResult::Startup if matches!(command, LiveCommand::SendingCapability) => {
+                publish(
+                    self.events,
+                    LiveEvent::ConversationUpdates(self.state.known.clone()),
+                )
+                .await?;
+            }
+            ReadResult::Startup => return Err(ProbeError::UnexpectedResponse),
+        }
+        self.clear_correlation()?;
+        Ok(next_pending)
+    }
+
+    async fn finish_history_read(
+        &mut self,
+        conversation: &Conversation,
+        limit: u32,
+        fetch_id: Option<u64>,
+        mut page: crate::history::HistoryPage,
+        reply_id: Zeroizing<String>,
+        reply_rx: &mut mpsc::Receiver<crate::receive::session_reply::SessionReply>,
+    ) -> Result<(), ProbeError> {
+        let session = self.session;
+        let short = self.short;
+        let endpoint = self.endpoint;
+        let correlation = self.correlation;
+        let mut acknowledgements = vec![reply_id];
+        let mut hops = 0;
+        while page.complete
+            && page.messages.is_empty()
+            && page
+                .cursor_next
+                .as_ref()
+                .is_some_and(|cursor| !cursor.is_empty())
+            && hops < 8
+        {
+            hops += 1;
+            let payload =
+                crate::history::request(conversation, page.cursor_next.as_deref(), limit)?;
+            let followed = self
+                .await_while_receiving(
+                    session.read_on_stream(
+                        short,
+                        endpoint,
+                        false,
+                        Some((
+                            conversation,
+                            payload,
+                            tokio::time::Instant::now() + Duration::from_secs(30),
+                        )),
+                        correlation,
+                        reply_rx,
+                    ),
+                    false,
+                )
+                .await??;
+            match followed {
+                ReadResult::History(next, reply_id) => {
+                    acknowledgements.push(reply_id);
+                    page = next;
+                }
+                _ => return Err(ProbeError::UnexpectedResponse),
+            }
+        }
+        let complete = page.complete;
+        if !complete {
+            if !page.messages.is_empty() {
+                publish(
+                    self.events,
+                    LiveEvent::Messages {
+                        records: page.messages,
+                        statuses: Vec::new(),
+                        correlations: Vec::new(),
+                    },
+                )
+                .await?;
+            }
+            publish(self.events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
+        } else if page.messages.is_empty()
+            && page
+                .cursor_next
+                .as_ref()
+                .is_some_and(|cursor| !cursor.is_empty())
+        {
+            publish(self.events, LiveEvent::HistoryUnavailable { fetch_id }).await?;
+        } else {
+            publish(
+                self.events,
+                LiveEvent::History {
+                    conversation: conversation.id.local_id.clone(),
+                    fetch_id,
+                    page,
+                },
+            )
+            .await?;
+        }
+        if complete {
+            for reply_id in acknowledgements {
+                self.session
+                    .acknowledge(self.short, self.endpoint, reply_id)
+                    .await?;
+            }
+        }
+        Ok(())
     }
 }
 
