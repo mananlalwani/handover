@@ -128,15 +128,30 @@ impl Window {
                 }
             )
         }));
-        let strings = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-        self.accounts.set_model(Some(&strings));
-        self.accounts.set_selected(
-            self.filter
-                .borrow()
-                .as_ref()
-                .and_then(|id| model.accounts.iter().position(|a| &a.id == id))
-                .map_or(0, |index| index as u32 + 1),
-        );
+        let model_changed = self
+            .accounts
+            .model()
+            .and_then(|existing| existing.downcast::<gtk::StringList>().ok())
+            .is_none_or(|existing| {
+                existing.n_items() as usize != labels.len()
+                    || labels.iter().enumerate().any(|(index, label)| {
+                        existing.string(index as u32).as_deref() != Some(label.as_str())
+                    })
+            });
+        if model_changed {
+            let strings =
+                gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+            self.accounts.set_model(Some(&strings));
+        }
+        let desired_account = self
+            .filter
+            .borrow()
+            .as_ref()
+            .and_then(|id| model.accounts.iter().position(|a| &a.id == id))
+            .map_or(0, |index| index as u32 + 1);
+        if self.accounts.selected() != desired_account {
+            self.accounts.set_selected(desired_account);
+        }
         self.sidebar_previews.borrow_mut().clear();
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);

@@ -875,8 +875,13 @@ impl Window {
                 });
                 this.result_navigation.set(None);
                 this.model.borrow_mut().offset = 0;
-                this.render_sidebar();
-                this.search_now();
+                let deferred = Rc::downgrade(&this);
+                glib::idle_add_local_once(move || {
+                    if let Some(this) = deferred.upgrade() {
+                        this.render_sidebar();
+                        this.search_now();
+                    }
+                });
             }
         });
         let weak = Rc::downgrade(self);
