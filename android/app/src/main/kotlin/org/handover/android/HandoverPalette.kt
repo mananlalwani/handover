@@ -64,9 +64,39 @@ private val DarkPalette = HandoverPalette(
     ripple = Color.argb(48, 168, 199, 250),
 )
 
+internal enum class HandoverThemeMode(val key: String, val label: String) {
+    SYSTEM("system", "System default"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark");
+
+    companion object {
+        private const val PREFS = "handover_ui"
+        private const val KEY = "theme_mode"
+
+        fun load(context: Context): HandoverThemeMode {
+            val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY, SYSTEM.key)
+            return entries.firstOrNull { it.key == saved } ?: SYSTEM
+        }
+
+        fun save(context: Context, mode: HandoverThemeMode) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY, mode.key)
+                .apply()
+        }
+    }
+}
+
 internal val Context.palette: HandoverPalette
-    get() = if ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) {
-        DarkPalette
-    } else {
-        LightPalette
+    get() = when (HandoverThemeMode.load(this)) {
+        HandoverThemeMode.DARK -> DarkPalette
+        HandoverThemeMode.LIGHT -> LightPalette
+        HandoverThemeMode.SYSTEM -> {
+            if ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) {
+                DarkPalette
+            } else {
+                LightPalette
+            }
+        }
     }

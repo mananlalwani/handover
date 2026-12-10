@@ -715,11 +715,33 @@ class MainActivity : android.app.Activity() {
             menuButton("System volume", "Audio output level") { showPage(volumePage) },
         ))
         addView(navigationGroup("Settings",
+            menuButton("Appearance", "Theme: ${HandoverThemeMode.load(this@MainActivity).label}") { showThemePicker() },
             menuButton("Connection", "Pairing and network settings") { showPage(connectionPage) },
             menuButton("Permissions", "Choose what Handover can access") { showPage(permissionsPage) },
             menuButton("Updates", "App version and downloads") { showPage(updatesPage) },
             menuButton("Diagnostics", "Notification and media test tools") { showPage(diagnosticsPage) },
         ))
+    }
+
+    private fun showThemePicker() {
+        val modes = HandoverThemeMode.entries
+        val current = HandoverThemeMode.load(this)
+        val selected = modes.indexOf(current).coerceAtLeast(0)
+        val labels = modes.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Appearance")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                val chosen = modes[which]
+                if (chosen != current) {
+                    HandoverThemeMode.save(this, chosen)
+                    dialog.dismiss()
+                    recreate()
+                } else {
+                    dialog.dismiss()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun setupWindowAndInsets(savedInstanceState: Bundle?) {
