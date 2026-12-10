@@ -4,6 +4,7 @@ mod media;
 mod media_player;
 mod messaging_notifications;
 mod model;
+mod otp;
 pub(crate) use host::DesktopHost;
 pub(crate) use media::run as run_media;
 pub(crate) use messaging_notifications::run_messages;
@@ -246,7 +247,14 @@ async fn session(
                         }
                         Some("ActionInvoked") => {
                             let (id, key): (u32, String) = signal.body().deserialize()?;
-                            if let Some(command) = model.action(id, &key) {
+                            if key == model::COPY_OTP {
+                                if let Some(code) = model.otp_code(id) {
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        let _ = crate::clipboard::apply_plain(&code);
+                                    })
+                                    .await;
+                                }
+                            } else if let Some(command) = model.action(id, &key) {
                                 // A timeout is ambiguous. Do not retry a remote action.
                                 if !matches!(timeout(CALL_TIMEOUT, host.execute_notification(command)).await, Ok(Ok(()))) {
                                     warn!("desktop notification action was not confirmed by the daemon");

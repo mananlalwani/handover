@@ -4,6 +4,7 @@ use handover_core::{Notification, NotificationCommand, NotificationId};
 
 /// Bounds both visible notifications and remembered local dismissals.
 pub(crate) const MAX_NOTIFICATIONS: usize = 512;
+pub(crate) const COPY_OTP: &str = "copy-otp";
 const DISMISS: &str = "dismiss";
 const ACTION_PREFIX: &str = "action:";
 
@@ -59,6 +60,15 @@ impl Model {
         }
     }
 
+    pub fn otp_code(&self, desktop_id: u32) -> Option<String> {
+        let notification = &self
+            .entries
+            .values()
+            .find(|entry| entry.desktop_id == Some(desktop_id))?
+            .notification;
+        super::otp::extract(&notification.title, &notification.body)
+    }
+
     pub fn action(&self, desktop_id: u32, key: &str) -> Option<NotificationCommand> {
         let notification = &self
             .entries
@@ -84,6 +94,9 @@ impl Model {
 
 pub(crate) fn actions(notification: &Notification) -> Vec<String> {
     let mut actions = Vec::new();
+    if let Some(code) = super::otp::extract(&notification.title, &notification.body) {
+        actions.extend([COPY_OTP.to_owned(), format!("Copy {code}")]);
+    }
     for action in &notification.actions {
         actions.push(format!("{ACTION_PREFIX}{}", action.id));
         actions.push(action.label.clone());
