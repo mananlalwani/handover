@@ -114,9 +114,9 @@ fn build_summary(
     let connected_peer_id =
         primary.and_then(|d| d.id.as_str().strip_prefix("native:").map(str::to_owned));
     let audio_streaming = primary.is_some_and(|device| {
-        audio_streams.iter().any(|stream| {
-            stream.device_id == device.id && stream.state != AudioStreamPhase::Idle
-        })
+        audio_streams
+            .iter()
+            .any(|stream| stream.device_id == device.id && stream.state != AudioStreamPhase::Idle)
     });
     TraySummary {
         status_line,

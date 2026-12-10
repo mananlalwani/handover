@@ -228,15 +228,15 @@ impl DesktopHost {
         let conversation = conversation_id.local_id.clone();
         tokio::spawn(async move {
             let _ = hub
-                .request(
-                    move |request_id| handover_google_messages::contract::HelperCommand::SendText {
+                .request(move |request_id| {
+                    handover_google_messages::contract::HelperCommand::SendText {
                         request_id,
                         account,
                         conversation,
                         text: body,
                         reply_to: None,
-                    },
-                )
+                    }
+                })
                 .await;
         });
         Ok(())
