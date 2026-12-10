@@ -5,8 +5,9 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::{CommandFactory, Parser};
 use handover_core::{
-    AudioProfile, Contact, ConversationId, Device, DeviceId, MediaCommand, MediaSession,
-    MediaSessionId, MessageId, MessagingAccountId, Notification, SharedResource,
+    AudioProfile, AudioStreamPhase, AudioStreamStatus, ConnectivityTransport, Contact,
+    ConversationId, Device, DeviceId, MediaCommand, MediaSession, MediaSessionId, MessageId,
+    MessagingAccount, MessagingAccountId, Notification, SharedResource,
 };
 use handover_ipc::{Client, IpcError, PROTOCOL_VERSION, ServerPayload};
 use handoverctl::Cli;
@@ -40,6 +41,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Some(Command::Status { json }) => status(json).await,
         Some(Command::Remote { command }) => remote(command).await,
         Some(Command::Audio { command }) => audio(command).await,
         Some(Command::Devices) => list_devices().await,
@@ -83,6 +85,165 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+async fn status(json: bool) -> Result<(), CliError> {
+    let mut client = match connected_client().await {
+        Ok(client) => client,
+        Err(error) => {
+            if json {
+                let payload = serde_json::json!({
+                    "daemon": {
+                        "reachable": false,
+                        "error": error.to_string(),
+                    }
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).expect("status JSON serializes")
+                );
+            }
+            return Err(error.into());
+        }
+    };
+
+    let devices = client.devices().await?;
+    let audio_streams = client.audio_streams().await?;
+    let messaging_accounts = client.messaging_accounts().await?;
+    let notifications = client.notifications().await?;
+    let clipboard_mirror = client.clipboard_mirror_status().await?;
+
+    if json {
+        let payload = serde_json::json!({
+            "daemon": {
+                "reachable": true,
+                "protocol_version": PROTOCOL_VERSION,
+            },
+            "devices": devices,
+            "audio_streams": audio_streams,
+            "messaging_accounts": messaging_accounts,
+            "notifications_count": notifications.len(),
+            "clipboard_mirror": clipboard_mirror,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload).expect("status JSON serializes")
+        );
+        return Ok(());
+    }
+
+    print!(
+        "{}",
+        format_status_overview(
+            &devices,
+            &audio_streams,
+            &messaging_accounts,
+            notifications.len(),
+            clipboard_mirror,
+        )
+    );
+    Ok(())
+}
+
+fn format_status_overview(
+    devices: &[Device],
+    audio_streams: &[AudioStreamStatus],
+    messaging_accounts: &[MessagingAccount],
+    notifications_count: usize,
+    clipboard_mirror: bool,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    let _ = writeln!(out, "Daemon: running (protocol v{PROTOCOL_VERSION})");
+
+    let connected_count = devices.iter().filter(|device| device.connected).count();
+    let _ = writeln!(
+        out,
+        "Devices: {connected_count}/{} connected",
+        devices.len()
+    );
+    for device in devices {
+        let state = if device.connected {
+            "connected"
+        } else {
+            "offline"
+        };
+        let battery = device
+            .battery
+            .map(|battery| {
+                if battery.charging {
+                    format!("{}% charging", battery.percentage())
+                } else {
+                    format!("{}%", battery.percentage())
+                }
+            })
+            .unwrap_or_else(|| "-".into());
+        let network = device
+            .connectivity
+            .map(|conn| match conn.transport {
+                ConnectivityTransport::Wifi => "wifi",
+                ConnectivityTransport::Ethernet => "ethernet",
+                ConnectivityTransport::Cellular => "cellular",
+                ConnectivityTransport::Bluetooth => "bluetooth",
+                ConnectivityTransport::Other => "other",
+                ConnectivityTransport::None => "no-net",
+            })
+            .unwrap_or("-");
+        let _ = writeln!(
+            out,
+            "  - {} ({state}, battery {battery}, net {network})",
+            device.name
+        );
+    }
+
+    let active_streams: Vec<_> = audio_streams
+        .iter()
+        .filter(|stream| stream.state != AudioStreamPhase::Idle)
+        .collect();
+    if active_streams.is_empty() {
+        let _ = writeln!(out, "Audio: idle");
+    } else {
+        let _ = writeln!(out, "Audio: {} active", active_streams.len());
+        for stream in active_streams {
+            let device_name = devices
+                .iter()
+                .find(|device| device.id == stream.device_id)
+                .map(|device| device.name.as_str())
+                .unwrap_or_else(|| stream.device_id.as_str());
+            let profile = stream
+                .profile
+                .map(|profile| format!("{profile:?}"))
+                .unwrap_or_else(|| "default".into());
+            let _ = writeln!(
+                out,
+                "  - {device_name}: {:?} (profile {profile})",
+                stream.state
+            );
+        }
+    }
+
+    if messaging_accounts.is_empty() {
+        let _ = writeln!(out, "Messaging: no accounts");
+    } else {
+        let _ = writeln!(out, "Messaging: {} account(s)", messaging_accounts.len());
+        for account in messaging_accounts {
+            let state = match (account.connected, account.authenticated) {
+                (true, true) => "online",
+                (true, false) => "pairing",
+                (false, _) => "offline",
+            };
+            let _ = writeln!(out, "  - {} ({}): {state}", account.label, account.id);
+        }
+    }
+
+    let _ = writeln!(out, "Notifications: {notifications_count} active");
+    let _ = writeln!(
+        out,
+        "Clipboard mirror: {}",
+        if clipboard_mirror { "on" } else { "off" }
+    );
+    out
 }
 
 async fn send_clipboard(selector: &str, text: Option<String>) -> Result<(), CliError> {
@@ -1655,6 +1816,43 @@ mod tests {
             describe_media(&session),
             "phone-a:player-1 Spotify state=paused title=-"
         );
+    }
+
+    #[test]
+    fn formats_status_overview_with_devices_audio_and_messaging() {
+        let device = Device {
+            id: DeviceId::new("native:phone-1"),
+            name: "Pixel".into(),
+            connected: true,
+            paired: true,
+            battery: Some(BatteryState::new(82, true).expect("valid battery")),
+            connectivity: Some(handover_core::ConnectivityState {
+                transport: ConnectivityTransport::Wifi,
+                validated: true,
+                metered: false,
+            }),
+            capabilities: BTreeSet::from([Capability::Battery]),
+        };
+        let mut stream = AudioStreamStatus::idle(device.id.clone());
+        stream.state = AudioStreamPhase::Streaming;
+        stream.profile = Some(AudioProfile::Music);
+        let account = MessagingAccount {
+            id: MessagingAccountId::new("gmessages:default"),
+            label: "Google Messages".into(),
+            connected: true,
+            authenticated: true,
+        };
+
+        let rendered = format_status_overview(&[device], &[stream], &[account], 3, true);
+        assert!(rendered.contains("Daemon: running"));
+        assert!(rendered.contains("Devices: 1/1 connected"));
+        assert!(rendered.contains("Pixel (connected, battery 82% charging, net wifi)"));
+        assert!(rendered.contains("Audio: 1 active"));
+        assert!(rendered.contains("Pixel: Streaming (profile Music)"));
+        assert!(rendered.contains("Messaging: 1 account(s)"));
+        assert!(rendered.contains("Google Messages (gmessages:default): online"));
+        assert!(rendered.contains("Notifications: 3 active"));
+        assert!(rendered.contains("Clipboard mirror: on"));
     }
 }
 

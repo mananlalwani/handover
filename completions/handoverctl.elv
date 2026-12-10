@@ -22,6 +22,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand --help 'Print help (see more with ''--help'')'
             cand -V 'Print version'
             cand --version 'Print version'
+            cand status 'Show an overview of daemon health, devices, audio streams, and messaging'
             cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
             cand audio 'Stream laptop output to a paired phone'
             cand devices 'List devices known to handoverd'
@@ -42,6 +43,11 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;status'= {
+            cand --json 'Output the status snapshot as JSON'
+            cand -h 'Print help (see more with ''--help'')'
+            cand --help 'Print help (see more with ''--help'')'
         }
         &'handoverctl;remote'= {
             cand -h 'Print help'
@@ -600,6 +606,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;messages;help;help'= {
         }
         &'handoverctl;help'= {
+            cand status 'Show an overview of daemon health, devices, audio streams, and messaging'
             cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
             cand audio 'Stream laptop output to a paired phone'
             cand devices 'List devices known to handoverd'
@@ -620,6 +627,8 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;help;status'= {
         }
         &'handoverctl;help;remote'= {
             cand view 'Request a read-only phone screen view. Approval is required on the phone'
