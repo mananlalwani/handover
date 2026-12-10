@@ -13,6 +13,7 @@ mod model;
 mod playback;
 mod setup;
 pub(crate) mod ui;
+mod voice_recorder;
 
 use adw::prelude::*;
 

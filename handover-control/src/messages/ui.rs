@@ -146,6 +146,8 @@ pub struct Window {
     compose: gtk::TextView,
     send: gtk::Button,
     attach: gtk::Button,
+    record_voice: gtk::Button,
+    voice_recorder: RefCell<crate::messages::voice_recorder::VoiceRecorder>,
     history_indicator: gtk::Box,
     history_spinner: gtk::Spinner,
     history_label: gtk::Label,
@@ -230,6 +232,7 @@ struct ComposerWidgets {
     cancel_reply: gtk::Button,
     attachment_row: gtk::Box,
     attach: gtk::Button,
+    record_voice: gtk::Button,
     compose: gtk::TextView,
     placeholder: gtk::Label,
     send: gtk::Button,
@@ -467,9 +470,15 @@ fn build_composer() -> ComposerWidgets {
     attach.add_css_class("flat");
     attach.add_css_class("circular");
     attach.set_valign(gtk::Align::Center);
-    let composer_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let record_voice = gtk::Button::from_icon_name("audio-input-microphone-symbolic");
+    record_voice.set_tooltip_text(Some("Record voice message"));
+    record_voice.add_css_class("flat");
+    record_voice.add_css_class("circular");
+    record_voice.set_valign(gtk::Align::Center);
+    let composer_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     composer_row.add_css_class("composer-row");
     composer_row.append(&attach);
+    composer_row.append(&record_voice);
     let compose = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .accepts_tab(false)
@@ -532,6 +541,7 @@ fn build_composer() -> ComposerWidgets {
         cancel_reply,
         attachment_row,
         attach,
+        record_voice,
         compose,
         placeholder,
         send,
@@ -781,6 +791,8 @@ impl Window {
             compose: composer.compose,
             send: composer.send,
             attach: composer.attach,
+            record_voice: composer.record_voice,
+            voice_recorder: RefCell::new(crate::messages::voice_recorder::VoiceRecorder::new()),
             history_indicator,
             history_spinner,
             history_label,
@@ -1230,6 +1242,12 @@ impl Window {
         self.attach.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.attach_file();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.record_voice.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.toggle_voice_recording();
             }
         });
         let weak = Rc::downgrade(self);
