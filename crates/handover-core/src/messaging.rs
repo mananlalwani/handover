@@ -1029,6 +1029,74 @@ impl fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
+fn messages_prefs_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+        })?;
+    if !base.is_absolute() {
+        return None;
+    }
+    Some(base.join("handover").join("messages.conf"))
+}
+
+fn parse_auto_download_media(contents: &str) -> bool {
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if let Some(value) = trimmed.strip_prefix("auto_download_media=") {
+            return !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "false" | "0" | "no" | "off"
+            );
+        }
+    }
+    true
+}
+
+/// Returns whether incoming message attachments should be downloaded automatically
+/// into local staging (defaults to `true`).
+pub fn auto_download_media_enabled() -> bool {
+    let Some(path) = messages_prefs_path() else {
+        return true;
+    };
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return true;
+    };
+    parse_auto_download_media(&contents)
+}
+
+/// Persists the automatic attachment download preference for Handover Messages.
+pub fn set_auto_download_media(enabled: bool) -> std::io::Result<()> {
+    let path = messages_prefs_path().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "config directory unavailable")
+    })?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let tmp = path.with_extension(format!("conf.tmp.{}", std::process::id()));
+    std::fs::write(
+        &tmp,
+        format!(
+            "auto_download_media={}\n",
+            if enabled { "true" } else { "false" }
+        ),
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,5 +1171,13 @@ mod tests {
         for good in ["gmessages:default", "loopback", "acc-1"] {
             assert!(check_account_id(good).is_ok(), "{good:?} must be accepted");
         }
+    }
+
+    #[test]
+    fn auto_download_media_preference_parses_defaults_and_overrides() {
+        assert!(parse_auto_download_media(""));
+        assert!(parse_auto_download_media("auto_download_media=true\n"));
+        assert!(!parse_auto_download_media("auto_download_media=false\n"));
+        assert!(!parse_auto_download_media("auto_download_media=0\n"));
     }
 }

@@ -1397,7 +1397,9 @@ where
                                 reply_rx,
                             )
                             .await?;
-                        if let ReadResult::History(page, _) = &mut result {
+                        if let ReadResult::History(page, _) = &mut result
+                            && handover_core::messaging::auto_download_media_enabled()
+                        {
                             // Optional file enrichment must not turn a valid
                             // slow history reply into a timed-out request.
                             let budget = Duration::from_secs(30)
