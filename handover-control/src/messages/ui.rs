@@ -147,6 +147,7 @@ pub struct Window {
     send: gtk::Button,
     attach: gtk::Button,
     record_voice: gtk::Button,
+    emoji_button: gtk::MenuButton,
     voice_recorder: RefCell<crate::messages::voice_recorder::VoiceRecorder>,
     history_indicator: gtk::Box,
     history_spinner: gtk::Spinner,
@@ -233,6 +234,7 @@ struct ComposerWidgets {
     attachment_row: gtk::Box,
     attach: gtk::Button,
     record_voice: gtk::Button,
+    emoji_button: gtk::MenuButton,
     compose: gtk::TextView,
     placeholder: gtk::Label,
     send: gtk::Button,
@@ -475,10 +477,20 @@ fn build_composer() -> ComposerWidgets {
     record_voice.add_css_class("flat");
     record_voice.add_css_class("circular");
     record_voice.set_valign(gtk::Align::Center);
+    let emoji_chooser = gtk::EmojiChooser::new();
+    let emoji_button = gtk::MenuButton::builder()
+        .icon_name("face-smile-symbolic")
+        .tooltip_text("Insert emoji")
+        .popover(&emoji_chooser)
+        .valign(gtk::Align::Center)
+        .build();
+    emoji_button.add_css_class("flat");
+    emoji_button.add_css_class("circular");
     let composer_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     composer_row.add_css_class("composer-row");
     composer_row.append(&attach);
     composer_row.append(&record_voice);
+    composer_row.append(&emoji_button);
     let compose = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .accepts_tab(false)
@@ -487,6 +499,16 @@ fn build_composer() -> ComposerWidgets {
         .left_margin(8)
         .right_margin(8)
         .build();
+    let compose_weak = compose.downgrade();
+    emoji_chooser.connect_emoji_picked(move |_, emoji| {
+        if let Some(compose) = compose_weak.upgrade()
+            && compose.is_sensitive()
+            && compose.is_editable()
+        {
+            compose.buffer().insert_at_cursor(emoji);
+            compose.grab_focus();
+        }
+    });
     compose.set_tooltip_text(Some("Enter to send · Shift+Enter for a new line"));
     let compose_scroll = gtk::ScrolledWindow::builder()
         .min_content_height(18)
@@ -542,6 +564,7 @@ fn build_composer() -> ComposerWidgets {
         attachment_row,
         attach,
         record_voice,
+        emoji_button,
         compose,
         placeholder,
         send,
@@ -792,6 +815,7 @@ impl Window {
             send: composer.send,
             attach: composer.attach,
             record_voice: composer.record_voice,
+            emoji_button: composer.emoji_button,
             voice_recorder: RefCell::new(crate::messages::voice_recorder::VoiceRecorder::new()),
             history_indicator,
             history_spinner,
