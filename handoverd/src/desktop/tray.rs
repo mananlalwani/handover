@@ -7,7 +7,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use handover_core::{Device, StateEvent};
+use handover_core::{AudioStreamPhase, AudioStreamStatus, Device, StateEvent};
 use tokio::sync::{broadcast, watch};
 use tokio::time::timeout;
 use zbus::fdo::DBusProxy;
@@ -28,6 +28,8 @@ const MENU_OPEN_MESSAGES: i32 = 3;
 const MENU_SEND_FILE: i32 = 4;
 const MENU_SEPARATOR: i32 = 5;
 const MENU_SEND_CLIPBOARD: i32 = 6;
+const MENU_TOGGLE_AUDIO: i32 = 7;
+const MENU_RING_PHONE: i32 = 8;
 
 type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
@@ -39,6 +41,7 @@ struct TraySummary {
     unread_conversations: usize,
     connected_peer_id: Option<String>,
     connected_device_name: Option<String>,
+    audio_streaming: bool,
 }
 
 #[derive(Default)]
@@ -52,6 +55,7 @@ struct StatusNotifier {
 }
 
 struct TrayMenu {
+    host: DesktopHost,
     shared: Arc<RwLock<SharedTray>>,
 }
 
@@ -71,10 +75,15 @@ fn summarize(host: &DesktopHost) -> TraySummary {
             unread.insert(conv.id.clone());
         }
     }
-    build_summary(&snapshot.devices, unread.len())
+    let streams = crate::native_backend().map_or_else(Vec::new, |native| native.audio_streams());
+    build_summary(&snapshot.devices, &streams, unread.len())
 }
 
-fn build_summary(devices: &[Device], unread_conversations: usize) -> TraySummary {
+fn build_summary(
+    devices: &[Device],
+    audio_streams: &[AudioStreamStatus],
+    unread_conversations: usize,
+) -> TraySummary {
     let connected: Vec<&Device> = devices.iter().filter(|d| d.connected && d.paired).collect();
     let primary = connected.first().copied();
     let status_line = match primary {
@@ -104,12 +113,18 @@ fn build_summary(devices: &[Device], unread_conversations: usize) -> TraySummary
     };
     let connected_peer_id =
         primary.and_then(|d| d.id.as_str().strip_prefix("native:").map(str::to_owned));
+    let audio_streaming = primary.is_some_and(|device| {
+        audio_streams.iter().any(|stream| {
+            stream.device_id == device.id && stream.state != AudioStreamPhase::Idle
+        })
+    });
     TraySummary {
         status_line,
         tooltip_body,
         unread_conversations,
         connected_peer_id,
         connected_device_name: primary.map(|d| d.name.clone()),
+        audio_streaming,
     }
 }
 
@@ -190,6 +205,19 @@ fn build_menu_children(summary: &TraySummary) -> Vec<OwnedValue> {
         Some(name) => format!("Send Clipboard to {name}"),
         None => "Send Clipboard to Phone".to_owned(),
     };
+    let audio_label = if summary.audio_streaming {
+        "Stop Laptop Audio".to_owned()
+    } else {
+        match &summary.connected_device_name {
+            Some(name) => format!("Stream Laptop Audio to {name}"),
+            None => "Stream Laptop Audio".to_owned(),
+        }
+    };
+    let ring_label = match &summary.connected_device_name {
+        Some(name) => format!("Ring {name}"),
+        None => "Ring Phone".to_owned(),
+    };
+    let has_peer = summary.connected_peer_id.is_some();
     let items: Vec<MenuItem> = vec![
         (
             MENU_STATUS,
@@ -214,7 +242,17 @@ fn build_menu_children(summary: &TraySummary) -> Vec<OwnedValue> {
         (MENU_SEPARATOR, menu_separator_props(), Vec::new()),
         (
             MENU_SEND_CLIPBOARD,
-            menu_item_props(&clipboard_label, summary.connected_peer_id.is_some()),
+            menu_item_props(&clipboard_label, has_peer),
+            Vec::new(),
+        ),
+        (
+            MENU_TOGGLE_AUDIO,
+            menu_item_props(&audio_label, has_peer),
+            Vec::new(),
+        ),
+        (
+            MENU_RING_PHONE,
+            menu_item_props(&ring_label, has_peer),
             Vec::new(),
         ),
     ];
@@ -331,7 +369,7 @@ impl TrayMenu {
         let summary = guard
             .summary
             .clone()
-            .unwrap_or_else(|| build_summary(&[], 0));
+            .unwrap_or_else(|| build_summary(&[], &[], 0));
         if parent_id != 0 {
             return (revision, (parent_id, HashMap::new(), Vec::new()));
         }
@@ -355,7 +393,7 @@ impl TrayMenu {
         let summary = guard
             .summary
             .clone()
-            .unwrap_or_else(|| build_summary(&[], 0));
+            .unwrap_or_else(|| build_summary(&[], &[], 0));
         ids.into_iter()
             .map(|id| (id, self.props_for(id, &summary)))
             .collect()
@@ -369,7 +407,7 @@ impl TrayMenu {
         let summary = guard
             .summary
             .clone()
-            .unwrap_or_else(|| build_summary(&[], 0));
+            .unwrap_or_else(|| build_summary(&[], &[], 0));
         self.props_for(id, &summary)
             .remove(name)
             .unwrap_or_else(|| to_owned_value(Value::from("")))
@@ -393,6 +431,34 @@ impl TrayMenu {
                     .and_then(|s| s.connected_peer_id.clone());
                 if let Some(peer) = peer {
                     send_clipboard_to_peer(peer);
+                }
+            }
+            MENU_TOGGLE_AUDIO => {
+                let target = self
+                    .shared
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .summary
+                    .as_ref()
+                    .and_then(|s| {
+                        s.connected_peer_id
+                            .clone()
+                            .map(|peer| (peer, !s.audio_streaming))
+                    });
+                if let Some((peer, enable)) = target {
+                    self.host.set_laptop_audio(&peer, enable);
+                }
+            }
+            MENU_RING_PHONE => {
+                let peer = self
+                    .shared
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .summary
+                    .as_ref()
+                    .and_then(|s| s.connected_peer_id.clone());
+                if let Some(peer) = peer {
+                    self.host.ring_peer(&peer);
                 }
             }
             _ => {}
@@ -430,6 +496,24 @@ impl TrayMenu {
                 let label = match &summary.connected_device_name {
                     Some(name) => format!("Send Clipboard to {name}"),
                     None => "Send Clipboard to Phone".to_owned(),
+                };
+                menu_item_props(&label, summary.connected_peer_id.is_some())
+            }
+            MENU_TOGGLE_AUDIO => {
+                let label = if summary.audio_streaming {
+                    "Stop Laptop Audio".to_owned()
+                } else {
+                    match &summary.connected_device_name {
+                        Some(name) => format!("Stream Laptop Audio to {name}"),
+                        None => "Stream Laptop Audio".to_owned(),
+                    }
+                };
+                menu_item_props(&label, summary.connected_peer_id.is_some())
+            }
+            MENU_RING_PHONE => {
+                let label = match &summary.connected_device_name {
+                    Some(name) => format!("Ring {name}"),
+                    None => "Ring Phone".to_owned(),
                 };
                 menu_item_props(&label, summary.connected_peer_id.is_some())
             }
@@ -476,6 +560,7 @@ pub(crate) async fn run_tray(
         .at(
             MENU_PATH,
             TrayMenu {
+                host: host.clone(),
                 shared: Arc::clone(&shared),
             },
         )
@@ -497,7 +582,11 @@ pub(crate) async fn run_tray(
     loop {
         tokio::select! {
             event = events.recv() => match event {
-                Ok(StateEvent::Device(_) | StateEvent::Messaging(_)) => {
+                Ok(
+                    StateEvent::Device(_)
+                    | StateEvent::Messaging(_)
+                    | StateEvent::AudioStream(_),
+                ) => {
                     update_tray(&host, &connection, &shared).await;
                 }
                 Ok(_) => {}
@@ -580,12 +669,16 @@ mod tests {
 
     #[test]
     fn summary_formats_disconnected_connected_and_unread_states() {
-        let empty = build_summary(&[], 0);
+        let empty = build_summary(&[], &[], 0);
         assert_eq!(empty.status_line, "No phone connected");
         assert!(empty.connected_peer_id.is_none());
+        assert!(!empty.audio_streaming);
 
+        let mut stream = AudioStreamStatus::idle(DeviceId::new("native:abc"));
+        stream.state = AudioStreamPhase::Streaming;
         let one = build_summary(
             &[device("native:abc", "Pixel 9", true, Some((84, true)))],
+            &[stream],
             2,
         );
         assert_eq!(one.status_line, "Pixel 9 · 84% (Charging)");
@@ -594,8 +687,9 @@ mod tests {
             "Pixel 9 · 84% (Charging)\n2 unread conversations"
         );
         assert_eq!(one.connected_peer_id.as_deref(), Some("abc"));
+        assert!(one.audio_streaming);
 
         let children = build_menu_children(&one);
-        assert_eq!(children.len(), 6);
+        assert_eq!(children.len(), 8);
     }
 }
