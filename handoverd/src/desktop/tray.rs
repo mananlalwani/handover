@@ -32,7 +32,90 @@ const MENU_TOGGLE_AUDIO: i32 = 7;
 const MENU_RING_PHONE: i32 = 8;
 
 type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
-type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
+type IconPixmapEntry = (i32, i32, Vec<u8>);
+type ToolTip = (String, Vec<IconPixmapEntry>, String, String);
+
+/// Renders a crisp 32x32 ARGB32 (network byte order) smartphone tray icon.
+/// Uses a light foreground with a subtle dark halo so it stays legible on both
+/// dark (Quickshell/Hyprland) and light panels.
+fn render_tray_icon(connected: bool, unread: bool) -> Vec<IconPixmapEntry> {
+    const SIZE: usize = 32;
+    let mut pixels = vec![0u8; SIZE * SIZE * 4];
+    let mut put = |x: usize, y: usize, a: u8, r: u8, g: u8, b: u8| {
+        if x < SIZE && y < SIZE {
+            let idx = (y * SIZE + x) * 4;
+            pixels[idx] = a;
+            pixels[idx + 1] = r;
+            pixels[idx + 2] = g;
+            pixels[idx + 3] = b;
+        }
+    };
+
+    // Phone silhouette centered in 32x32: x in 7..25, y in 3..29.
+    let (fg_r, fg_g, fg_b) = if connected {
+        (0xf0, 0xf4, 0xf8)
+    } else {
+        (0x9a, 0xa4, 0xb2)
+    };
+    let (bg_a, bg_r, bg_g, bg_b) = (0xd0, 0x16, 0x1b, 0x22);
+
+    for y in 3..29usize {
+        for x in 7..25usize {
+            // Round the 4 outer corners by skipping corner pixels.
+            let corner = (x == 7 || x == 24) && (y == 3 || y == 28);
+            if corner {
+                continue;
+            }
+            let border = x == 7
+                || x == 8
+                || x == 23
+                || x == 24
+                || y == 3
+                || y == 4
+                || y == 27
+                || y == 28
+                || ((x == 9 || x == 22) && (y == 5 || y == 26));
+            if border {
+                put(x, y, 0xff, fg_r, fg_g, fg_b);
+            } else {
+                put(x, y, bg_a, bg_r, bg_g, bg_b);
+            }
+        }
+    }
+
+    // Speaker notch at top (y = 6, x = 14..18) and home bar at bottom (y = 25, x = 13..19).
+    for x in 14..18 {
+        put(x, 6, 0xff, fg_r, fg_g, fg_b);
+    }
+    for x in 13..19 {
+        put(x, 25, 0xff, fg_r, fg_g, fg_b);
+    }
+
+    // Status badge in top-right corner: accent dot for unread messages, green dot when connected.
+    if unread || connected {
+        let (dr, dg, db) = if unread {
+            (0x38, 0xbd, 0xf8)
+        } else {
+            (0x4a, 0xde, 0x80)
+        };
+        let cx = 24i32;
+        let cy = 7i32;
+        for dy in -4..=4i32 {
+            for dx in -4..=4i32 {
+                let dist2 = dx * dx + dy * dy;
+                let px = (cx + dx) as usize;
+                let py = (cy + dy) as usize;
+                if dist2 <= 9 {
+                    put(px, py, 0xff, dr, dg, db);
+                } else if dist2 <= 16 {
+                    put(px, py, 0xe0, 0x16, 0x1b, 0x22);
+                }
+            }
+        }
+    }
+
+    vec![(SIZE as i32, SIZE as i32, pixels)]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TraySummary {
@@ -286,12 +369,60 @@ impl StatusNotifier {
 
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        "phone-symbolic"
+        ""
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn icon_pixmap(&self) -> Vec<IconPixmapEntry> {
+        let (connected, unread) = self
+            .shared
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .summary
+            .as_ref()
+            .map(|s| (s.connected_peer_id.is_some(), s.unread_conversations > 0))
+            .unwrap_or((false, false));
+        render_tray_icon(connected, unread)
+    }
+
+    #[zbus(property)]
+    fn overlay_icon_name(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn overlay_icon_pixmap(&self) -> Vec<IconPixmapEntry> {
+        Vec::new()
+    }
+
+    #[zbus(property)]
+    fn attention_icon_name(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn attention_icon_pixmap(&self) -> Vec<IconPixmapEntry> {
+        Vec::new()
+    }
+
+    #[zbus(property)]
+    fn attention_movie_name(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn window_id(&self) -> i32 {
+        0
     }
 
     #[zbus(property)]
     fn item_is_menu(&self) -> bool {
-        false
+        true
     }
 
     #[zbus(property)]
@@ -303,15 +434,20 @@ impl StatusNotifier {
 
     #[zbus(property)]
     fn tool_tip(&self) -> ToolTip {
-        let body = self
+        let (title, body) = self
             .shared
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .summary
             .as_ref()
-            .map(|s| s.tooltip_body.clone())
-            .unwrap_or_else(|| "Handover".into());
-        ("phone-symbolic".into(), Vec::new(), "Handover".into(), body)
+            .map(|s| {
+                (
+                    format!("Handover · {}", s.status_line),
+                    s.tooltip_body.clone(),
+                )
+            })
+            .unwrap_or_else(|| ("Handover".into(), "Handover".into()));
+        (String::new(), Vec::new(), title, body)
     }
 
     fn activate(&self, _x: i32, _y: i32) {
@@ -325,6 +461,12 @@ impl StatusNotifier {
     fn context_menu(&self, _x: i32, _y: i32) {}
 
     fn scroll(&self, _delta: i32, _orientation: &str) {}
+
+    #[zbus(signal)]
+    async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn new_title(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn new_tool_tip(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
@@ -413,10 +555,40 @@ impl TrayMenu {
             .unwrap_or_else(|| to_owned_value(Value::from("")))
     }
 
+    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+        for (id, event_id, _data, _timestamp) in events {
+            if event_id == "clicked" {
+                self.handle_click(id);
+            }
+        }
+        Vec::new()
+    }
+
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
         if event_id != "clicked" {
             return;
         }
+        self.handle_click(id);
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        (Vec::new(), Vec::new())
+    }
+
+    #[zbus(signal)]
+    async fn layout_updated(
+        emitter: &SignalEmitter<'_>,
+        revision: u32,
+        parent: i32,
+    ) -> zbus::Result<()>;
+}
+
+impl TrayMenu {
+    fn handle_click(&self, id: i32) {
         match id {
             MENU_OPEN_HANDOVER => launch_ui(&[]),
             MENU_OPEN_MESSAGES => launch_ui(&["--messages"]),
@@ -465,19 +637,6 @@ impl TrayMenu {
         }
     }
 
-    fn about_to_show(&self, _id: i32) -> bool {
-        false
-    }
-
-    #[zbus(signal)]
-    async fn layout_updated(
-        emitter: &SignalEmitter<'_>,
-        revision: u32,
-        parent: i32,
-    ) -> zbus::Result<()>;
-}
-
-impl TrayMenu {
     fn props_for(&self, id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
         match id {
             MENU_STATUS => menu_item_props(&summary.status_line, false),
@@ -638,7 +797,9 @@ async fn update_tray(
         .interface::<_, StatusNotifier>(SNI_PATH)
         .await
     {
-        let _ = StatusNotifier::new_tool_tip(iface.signal_emitter()).await;
+        let emitter = iface.signal_emitter();
+        let _ = StatusNotifier::new_icon(emitter).await;
+        let _ = StatusNotifier::new_tool_tip(emitter).await;
     }
     if let Ok(iface) = connection
         .object_server()
@@ -691,5 +852,11 @@ mod tests {
 
         let children = build_menu_children(&one);
         assert_eq!(children.len(), 8);
+
+        let pixmap = render_tray_icon(true, false);
+        assert_eq!(pixmap.len(), 1);
+        assert_eq!(pixmap[0].0, 32);
+        assert_eq!(pixmap[0].1, 32);
+        assert_eq!(pixmap[0].2.len(), 32 * 32 * 4);
     }
 }
