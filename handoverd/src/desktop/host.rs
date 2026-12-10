@@ -241,4 +241,25 @@ impl DesktopHost {
         });
         Ok(())
     }
+
+    pub(crate) fn ring_peer(&self, peer_id: &str) {
+        if let Some(native) = crate::native_backend() {
+            let _ = native.ring(peer_id);
+        }
+    }
+
+    pub(crate) fn set_laptop_audio(&self, peer_id: &str, enable: bool) {
+        let Some(native) = crate::native_backend() else {
+            return;
+        };
+        let audio_state = Arc::clone(&self.state);
+        let audio_events = self.events.clone();
+        let callback =
+            Arc::new(move |event| crate::apply_backend_event(&audio_state, &audio_events, event));
+        let _ = if enable {
+            native.start_audio(peer_id, callback)
+        } else {
+            native.stop_audio(peer_id, callback)
+        };
+    }
 }
