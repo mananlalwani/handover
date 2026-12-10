@@ -16,8 +16,8 @@ import android.widget.TextView
 internal fun MainActivity.openNotificationForwarding() {
     val activity = this
     val settings = NotificationForwarding(this)
-    val ink = Color.rgb(28, 34, 48)
-    val muted = Color.rgb(92, 99, 116)
+    val ink = palette.onSurface
+    val muted = palette.onSurfaceVariant
     val search = EditText(this).apply {
         hint = "Search apps"
         setSingleLine(true)
@@ -93,7 +93,7 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         filtered.take(limit).forEachIndexed { index, app ->
             if (index > 0) rows.addView(View(activity).apply {
-                setBackgroundColor(Color.rgb(224, 227, 235))
+                setBackgroundColor(palette.divider)
             }, LinearLayout.LayoutParams(-1, activity.dp(1)).apply { marginStart = activity.dp(56) })
             val toggle = Switch(activity).apply {
                 tag = app.packageName

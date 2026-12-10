@@ -18,24 +18,26 @@ internal fun android.app.Activity.dp(value: Int) = (value * resources.displayMet
 internal fun android.app.Activity.description(value: String) = TextView(this).apply {
     text = value
     textSize = 15f
-    setTextColor(Color.rgb(92, 99, 116))
+    setTextColor(palette.onSurfaceVariant)
     setLineSpacing(dp(3).toFloat(), 1f)
 }
 
 internal fun android.app.Activity.cardBackground() = GradientDrawable().apply {
-    setColor(Color.WHITE)
+    val p = palette
+    setColor(p.surfaceCard)
     cornerRadius = dp(18).toFloat()
-    setStroke(dp(1), Color.rgb(226, 229, 236))
+    setStroke(dp(1), p.outline)
 }
 
 internal fun android.app.Activity.panel(vararg children: View) = LinearLayout(this).apply {
+    val p = palette
     orientation = LinearLayout.VERTICAL
     setPadding(dp(16), dp(16), dp(16), dp(16))
     background = cardBackground()
     children.forEachIndexed { index, child ->
         if (child is Switch) {
             child.minHeight = dp(48)
-            child.setTextColor(Color.rgb(28, 34, 48))
+            child.setTextColor(p.onSurface)
             child.textSize = 15f
         }
         addView(child, LinearLayout.LayoutParams(-1, -2).apply {
@@ -47,12 +49,13 @@ internal fun android.app.Activity.panel(vararg children: View) = LinearLayout(th
 internal fun android.app.Activity.sectionTitle(text: String) = TextView(this).apply {
     this.text = text
     textSize = 17f
-    setTextColor(Color.rgb(28, 34, 48))
+    setTextColor(palette.onSurface)
     setTypeface(typeface, Typeface.BOLD)
     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
 }
 
 private fun android.app.Activity.actionButton(button: Button, prominent: Boolean) = button.apply {
+    val p = palette
     isAllCaps = false
     textSize = 15f
     setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -65,13 +68,13 @@ private fun android.app.Activity.actionButton(button: Button, prominent: Boolean
     stateListAnimator = null
     elevation = 0f
     backgroundTintList = null
-    background = RippleDrawable(ColorStateList.valueOf(Color.argb(32, 48, 84, 210)), GradientDrawable().apply {
-        setColor(if (prominent) Color.rgb(48, 84, 210) else Color.rgb(238, 242, 253))
-        cornerRadius = dp(12).toFloat()
+    background = RippleDrawable(ColorStateList.valueOf(p.ripple), GradientDrawable().apply {
+        setColor(if (prominent) p.primary else p.secondaryContainer)
+        cornerRadius = dp(14).toFloat()
     }, null)
     setTextColor(ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(Color.rgb(130, 139, 159), if (prominent) Color.WHITE else Color.rgb(42, 72, 170)),
+        intArrayOf(p.disabledText, if (prominent) p.onPrimary else p.onSecondaryContainer),
     ))
 }
 
@@ -80,6 +83,7 @@ internal fun android.app.Activity.primary(button: Button) = actionButton(button,
 internal fun android.app.Activity.secondary(button: Button) = actionButton(button, false)
 
 internal fun MainActivity.refreshPermissionButtons() {
+    val p = palette
     permissionButtons.forEach { (button, granted) ->
         val enabled = granted()
         val label = (button.tag as? String) ?: button.text.toString().also { button.tag = it }
@@ -94,9 +98,9 @@ internal fun MainActivity.refreshPermissionButtons() {
         }
         button.text = "$name: ${if (enabled) allowed else denied}"
         button.backgroundTintList = ColorStateList.valueOf(
-            if (enabled) Color.rgb(232, 245, 237) else Color.rgb(238, 242, 253),
+            if (enabled) p.successContainer else p.secondaryContainer,
         )
-        button.setTextColor(if (enabled) Color.rgb(32, 105, 62) else Color.rgb(42, 72, 170))
+        button.setTextColor(if (enabled) p.onSuccessContainer else p.onSecondaryContainer)
     }
 }
 
@@ -113,34 +117,39 @@ internal fun MainActivity.startHandoverConnection() {
 
 internal fun MainActivity.menuButton(title: String, description: String, action: () -> Unit): LinearLayout {
     val activity = this
+    val p = palette
     return LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(activity.dp(16), activity.dp(14), activity.dp(16), activity.dp(14))
         minimumHeight = activity.dp(64)
         isClickable = true
         isFocusable = true
-        foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(24, 48, 84, 210)), null, null)
+        foreground = RippleDrawable(ColorStateList.valueOf(p.ripple), null, null)
         addView(TextView(activity).apply {
             text = title
             textSize = 16f
-            setTextColor(Color.rgb(28, 34, 48))
+            setTextColor(p.onSurface)
             setTypeface(typeface, Typeface.BOLD)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, activity.getDrawable(R.drawable.ic_chevron_right), null)
+            val chevron = activity.getDrawable(R.drawable.ic_chevron_right)?.mutate()?.apply {
+                setTint(p.onSurfaceVariant)
+            }
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null)
         })
         addView(TextView(activity).apply {
             text = description
             textSize = 13f
-            setTextColor(Color.rgb(90, 98, 114))
+            setTextColor(p.onSurfaceVariant)
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
         setOnClickListener { action() }
     }
 }
 
 internal fun MainActivity.navigationGroup(title: String, vararg rows: View) = LinearLayout(this).apply {
+    val p = palette
     orientation = LinearLayout.VERTICAL
     addView(sectionTitle(title).apply {
         textSize = 14f
-        setTextColor(Color.rgb(92, 99, 116))
+        setTextColor(p.onSurfaceVariant)
         setPadding(dp(4), dp(20), 0, dp(8))
     })
     addView(LinearLayout(this@navigationGroup).apply {
@@ -149,7 +158,7 @@ internal fun MainActivity.navigationGroup(title: String, vararg rows: View) = Li
         clipToOutline = true
         rows.forEachIndexed { index, row ->
             if (index > 0) addView(View(this@navigationGroup).apply {
-                setBackgroundColor(Color.rgb(234, 236, 242))
+                setBackgroundColor(p.divider)
             }, LinearLayout.LayoutParams(-1, dp(1)).apply { marginStart = dp(16) })
             addView(row, LinearLayout.LayoutParams(-1, -2))
         }

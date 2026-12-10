@@ -25,7 +25,7 @@ internal fun MainActivity.featurePage(
         addView(TextView(activity).apply {
             text = title
             textSize = 28f
-            setTextColor(Color.rgb(24, 30, 44))
+            setTextColor(activity.palette.onSurface)
             setTypeface(typeface, Typeface.BOLD)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
             setPadding(0, activity.dp(10), 0, activity.dp(4))
@@ -33,7 +33,7 @@ internal fun MainActivity.featurePage(
         addView(TextView(activity).apply {
             text = description
             textSize = 15f
-            setTextColor(Color.rgb(92, 99, 116))
+            setTextColor(activity.palette.onSurfaceVariant)
             setPadding(0, 0, 0, activity.dp(10))
         })
         sections.forEach { section ->
