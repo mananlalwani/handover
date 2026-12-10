@@ -1,4 +1,5 @@
 //! In-process Linux desktop integration (notifications and MPRIS).
+mod call_media;
 mod host;
 mod media;
 mod media_player;
@@ -6,6 +7,7 @@ mod messaging_notifications;
 mod model;
 mod otp;
 mod tray;
+pub(crate) use call_media::run_call_media;
 pub(crate) use host::DesktopHost;
 pub(crate) use media::run as run_media;
 pub(crate) use messaging_notifications::run_messages;
@@ -97,12 +99,16 @@ pub(crate) fn spawn(
             let msg_rx = session_rx.clone();
             let tray_host = host.clone();
             let tray_conn = connection.clone();
+            let tray_rx = session_rx.clone();
+            let call_host = host.clone();
+            let call_conn = connection.clone();
             let workers = async {
                 tokio::join!(
                     run(run_host, run_conn, run_rx),
                     run_media(media_host, address, media_rx),
                     run_messages(msg_host, msg_conn, msg_rx),
-                    run_tray(tray_host, tray_conn, session_rx),
+                    run_tray(tray_host, tray_conn, tray_rx),
+                    run_call_media(call_host, call_conn, session_rx),
                 );
             };
             tokio::select! {
