@@ -107,6 +107,7 @@ async fn session(
         seen: VecDeque::new(),
         visible: VecDeque::new(),
         ids: HashMap::new(),
+        otps: HashMap::new(),
     };
     seed_latest(&notifier.conversations, &mut notifier.seen);
     merge_settings(&mut notifier.settings, initial_settings);
@@ -160,6 +161,7 @@ struct NotificationSession<'a> {
     seen: VecDeque<MessageId>,
     visible: VecDeque<u32>,
     ids: HashMap<u32, (String, String)>,
+    otps: HashMap<u32, String>,
 }
 
 impl NotificationSession<'_> {
@@ -356,6 +358,17 @@ impl NotificationSession<'_> {
         } else {
             body.to_string()
         };
+        let otp = super::otp::extract(&title, body);
+        let mut actions = vec![
+            "default".to_string(),
+            "Open conversation".to_string(),
+            "reply".to_string(),
+            "Reply".to_string(),
+        ];
+        if let Some(code) = &otp {
+            actions.push(super::model::COPY_OTP.to_string());
+            actions.push(format!("Copy {code}"));
+        }
         let mut hints = HashMap::<&str, Value<'_>>::new();
         hints.insert("desktop-entry", "handover-messages".into());
         let id: u32 = timeout(
@@ -368,12 +381,7 @@ impl NotificationSession<'_> {
                     "mail-message-new",
                     title,
                     escaped,
-                    vec![
-                        "default".to_string(),
-                        "Open conversation".to_string(),
-                        "reply".to_string(),
-                        "Reply".to_string(),
-                    ],
+                    actions,
                     hints,
                     -1i32,
                 ),
@@ -392,10 +400,14 @@ impl NotificationSession<'_> {
                     message.id.conversation_id.local_id.clone(),
                 ),
             );
+            if let Some(code) = otp {
+                self.otps.insert(id, code);
+            }
             self.visible.push_back(id);
             while self.visible.len() > VISIBLE {
                 if let Some(old) = self.visible.pop_front() {
                     self.ids.remove(&old);
+                    self.otps.remove(&old);
                     self.visible.retain(|visible_id| *visible_id != old);
                     let _ = timeout(
                         TIMEOUT,
@@ -420,13 +432,21 @@ impl NotificationSession<'_> {
         {
             Some("ActionInvoked") => {
                 let (id, key): (u32, String) = signal.body().deserialize()?;
-                if let Some((account, thread)) = action_target(id, &key, &self.ids) {
+                if key == super::model::COPY_OTP {
+                    if let Some(code) = self.otps.get(&id).cloned() {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = crate::clipboard::apply_plain(&code);
+                        })
+                        .await;
+                    }
+                } else if let Some((account, thread)) = action_target(id, &key, &self.ids) {
                     launch_with(self.launcher, &account, &thread, key == "reply").await;
                 }
             }
             Some("NotificationClosed") => {
                 let (id, _reason): (u32, u32) = signal.body().deserialize()?;
                 self.ids.remove(&id);
+                self.otps.remove(&id);
                 self.visible.retain(|visible_id| *visible_id != id);
             }
             _ => {}
