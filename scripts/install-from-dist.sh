@@ -43,6 +43,18 @@ install -Dm644 "$ROOT/share/applications/handover-send.desktop" \
 	"$USER_DATA_HOME/applications/handover-send.desktop"
 install -Dm644 "$ROOT/share/applications/handover-messages.desktop" \
 	"$USER_DATA_HOME/applications/handover-messages.desktop"
+if test -f "$ROOT/share/kio/servicemenus/handover-send.desktop"; then
+	install -Dm644 "$ROOT/share/kio/servicemenus/handover-send.desktop" \
+		"$USER_DATA_HOME/kio/servicemenus/handover-send.desktop"
+fi
+if test -f "$ROOT/share/nautilus/scripts/Send to Phone"; then
+	install -Dm755 "$ROOT/share/nautilus/scripts/Send to Phone" \
+		"$USER_DATA_HOME/nautilus/scripts/Send to Phone"
+fi
+if test -f "$ROOT/share/nemo/actions/handover-send.nemo_action"; then
+	install -Dm644 "$ROOT/share/nemo/actions/handover-send.nemo_action" \
+		"$USER_DATA_HOME/nemo/actions/handover-send.nemo_action"
+fi
 install -Dm644 "$ROOT/share/man/man1/handoverctl.1" "$PREFIX/share/man/man1/handoverctl.1"
 install -Dm644 "$ROOT/share/man/man8/handoverd.8" "$PREFIX/share/man/man8/handoverd.8"
 install -Dm644 "$ROOT/share/bash-completion/completions/handoverctl" \

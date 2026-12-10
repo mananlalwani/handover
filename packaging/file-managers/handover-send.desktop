@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+Actions=SendToPhone;
+X-KDE-Priority=TopLevel
+
+[Desktop Action SendToPhone]
+Name=Send to Phone
+Icon=network-wireless
+Exec=handover-gui --send %f

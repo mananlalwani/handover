@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+	printf '%s\n' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | while IFS= read -r path; do
+		[ -n "$path" ] || continue
+		[ -f "$path" ] || continue
+		handover-gui --send "$path" &
+	done
+else
+	for path in "$@"; do
+		[ -f "$path" ] || continue
+		handover-gui --send "$path" &
+	done
+fi
