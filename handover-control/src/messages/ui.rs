@@ -273,10 +273,7 @@ fn build_sidebar() -> SidebarWidgets {
     );
     menu.append(Some("Reconnect"), Some("win.reconnect"));
     menu.append(Some("Select messages"), Some("win.select-messages"));
-    menu.append(
-        Some("Auto-download attachments"),
-        Some("win.auto-download-media"),
-    );
+    menu.append(Some("Preferences…"), Some("win.preferences"));
     menu.append(
         Some("Reload conversation organization"),
         Some("win.reload-organization"),
@@ -1443,31 +1440,99 @@ impl Window {
             });
             self.window.add_action(&action);
         }
-        let auto_download_initial = handover_core::messaging::auto_download_media_enabled();
-        let auto_download = gio::SimpleAction::new_stateful(
-            "auto-download-media",
-            None,
-            &auto_download_initial.to_variant(),
-        );
+        let preferences = gio::SimpleAction::new("preferences", None);
         let weak = Rc::downgrade(self);
-        auto_download.connect_activate(move |action, _| {
-            let current = action
-                .state()
-                .and_then(|value| value.get::<bool>())
-                .unwrap_or(true);
-            let next = !current;
-            action.set_state(&next.to_variant());
-            let notice = match handover_core::messaging::set_auto_download_media(next) {
-                Ok(()) if next => "Auto-download attachments enabled.".to_owned(),
-                Ok(()) => "Auto-download attachments disabled.".to_owned(),
-                Err(_) => "Could not save auto-download preference.".to_owned(),
-            };
+        preferences.connect_activate(move |_, _| {
             if let Some(this) = weak.upgrade() {
-                this.model.borrow_mut().notice = notice;
+                this.show_preferences();
+            }
+        });
+        self.window.add_action(&preferences);
+    }
+
+    fn show_preferences(self: &Rc<Self>) {
+        let prefs = handover_core::DesktopSettings::load();
+        #[allow(deprecated)]
+        let dialog = adw::PreferencesWindow::builder()
+            .title("Preferences")
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(520)
+            .default_height(460)
+            .search_enabled(false)
+            .build();
+
+        let page = adw::PreferencesPage::new();
+        page.set_title("Messages");
+        page.set_icon_name(Some("mail-unread-symbolic"));
+
+        let attachments_group = adw::PreferencesGroup::builder()
+            .title("Attachments")
+            .description("Control how incoming media and files are handled")
+            .build();
+        let auto_download = adw::SwitchRow::builder()
+            .title("Auto-download attachments")
+            .subtitle("Automatically download incoming photos, voice notes, and files")
+            .active(prefs.auto_download_media)
+            .build();
+        let weak = Rc::downgrade(self);
+        auto_download.connect_active_notify(move |row| {
+            let mut settings = handover_core::DesktopSettings::load();
+            settings.auto_download_media = row.is_active();
+            if settings.save().is_err()
+                && let Some(this) = weak.upgrade()
+            {
+                this.model.borrow_mut().notice = "Could not save preferences.".into();
                 this.render_status();
             }
         });
-        self.window.add_action(&auto_download);
+        attachments_group.add(&auto_download);
+        page.add(&attachments_group);
+
+        let notif_group = adw::PreferencesGroup::builder()
+            .title("Notifications")
+            .description("Desktop notification actions for incoming messages")
+            .build();
+        let inline_reply = adw::SwitchRow::builder()
+            .title("Inline reply on notifications")
+            .subtitle("Reply directly from desktop notification toasts when supported")
+            .active(prefs.inline_reply_messages)
+            .build();
+        let weak = Rc::downgrade(self);
+        inline_reply.connect_active_notify(move |row| {
+            let mut settings = handover_core::DesktopSettings::load();
+            settings.inline_reply_messages = row.is_active();
+            if settings.save().is_err()
+                && let Some(this) = weak.upgrade()
+            {
+                this.model.borrow_mut().notice = "Could not save preferences.".into();
+                this.render_status();
+            }
+        });
+        notif_group.add(&inline_reply);
+
+        let otp_copy = adw::SwitchRow::builder()
+            .title("One-click OTP copy")
+            .subtitle("Detect verification codes in notifications and add a Copy button")
+            .active(prefs.otp_notifications)
+            .build();
+        let weak = Rc::downgrade(self);
+        otp_copy.connect_active_notify(move |row| {
+            let mut settings = handover_core::DesktopSettings::load();
+            settings.otp_notifications = row.is_active();
+            if settings.save().is_err()
+                && let Some(this) = weak.upgrade()
+            {
+                this.model.borrow_mut().notice = "Could not save preferences.".into();
+                this.render_status();
+            }
+        });
+        notif_group.add(&otp_copy);
+        page.add(&notif_group);
+
+        #[allow(deprecated)]
+        dialog.add(&page);
+        dialog.present();
     }
 
     fn reconnect(&self) {

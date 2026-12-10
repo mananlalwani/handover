@@ -21,6 +21,7 @@ mod pages;
 mod phone;
 mod phone_audio;
 mod phone_files;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -50,6 +51,7 @@ pub(super) enum Page {
     Clipboard,
     Media,
     Connection,
+    Settings,
 }
 impl Page {
     fn name(self) -> &'static str {
@@ -63,6 +65,7 @@ impl Page {
             Self::Clipboard => "Clipboard",
             Self::Media => "Media",
             Self::Connection => "Devices & pairing",
+            Self::Settings => "Settings",
         }
     }
     fn description(self) -> &'static str {
@@ -76,6 +79,7 @@ impl Page {
             Self::Clipboard => "Send text and manage clipboard history",
             Self::Media => "Laptop audio and phone playback",
             Self::Connection => "Trusted devices and pairing requests",
+            Self::Settings => "Desktop integration, notifications, sharing, and commands",
         }
     }
 }
@@ -221,7 +225,8 @@ impl Window {
             (Page::Clipboard, "edit-paste-symbolic"),
             (Page::Contacts, "system-users-symbolic"),
             (Page::Media, "multimedia-player-symbolic"),
-            (Page::Connection, "preferences-system-symbolic"),
+            (Page::Connection, "network-wireless-symbolic"),
+            (Page::Settings, "preferences-system-symbolic"),
         ] {
             let tab = gtk::ToggleButton::new();
             if let Some(first) = &first {
@@ -626,6 +631,10 @@ impl Window {
             Page::Sharing => self.request(Request::Transfers),
             Page::Contacts => self.request(Request::Contacts),
             Page::Clipboard => self.request(Request::ClipboardHistory),
+            Page::Settings => {
+                self.request(Request::Tools);
+                self.request(Request::ClipboardHistory);
+            }
             _ => {}
         }
     }
@@ -1206,6 +1215,7 @@ impl Window {
             self.page.get(),
             Page::Overview
                 | Page::Connection
+                | Page::Settings
                 | Page::Sharing
                 | Page::Clipboard
                 | Page::Media
@@ -1239,6 +1249,7 @@ impl Window {
             Page::Clipboard => self.clipboard_history(),
             Page::Media => self.media(),
             Page::Connection => self.pairing(),
+            Page::Settings => self.settings_page(),
         }
         self.rendering.set(false);
     }

@@ -1,0 +1,328 @@
+use super::*;
+
+const LOW_BATTERY_OPTIONS: [u8; 5] = [10, 15, 20, 25, 30];
+
+impl Window {
+    pub(super) fn settings_page(self: &Rc<Self>) {
+        let prefs = DesktopSettings::load();
+
+        // 1. Desktop integration
+        let desktop = card(
+            "Desktop integration",
+            "Automatic behavior on this Linux desktop when your phone is connected",
+        );
+        desktop.append(&self.settings_switch_row(
+            "Auto-pause media on phone call",
+            "Pause local Linux media players when your phone rings or is in a call, and resume when the call ends.",
+            prefs.auto_pause_media_on_call,
+            |settings, value| settings.auto_pause_media_on_call = value,
+        ));
+        desktop.append(&self.settings_switch_row(
+            "Phone battery alerts",
+            "Show a desktop notification when a connected phone drops to low battery or reaches 100%.",
+            prefs.battery_alerts,
+            |settings, value| settings.battery_alerts = value,
+        ));
+        desktop.append(
+            &self.low_battery_threshold_row(prefs.low_battery_threshold, prefs.battery_alerts),
+        );
+
+        let sleep_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        sleep_row.add_css_class("settings-row");
+        let sleep_copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        sleep_copy.set_hexpand(true);
+        sleep_copy.append(&text("Desktop idle inhibitor", "body-copy"));
+        sleep_copy.append(&text(
+            "Override whether Handover keeps this computer awake.",
+            "card-subtitle",
+        ));
+        sleep_row.append(&sleep_copy);
+        let sleep_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        sleep_controls.set_valign(gtk::Align::Center);
+        let connected = self.model.borrow().connected;
+        for (label, policy) in [
+            ("Automatic", None),
+            ("Keep awake", Some(true)),
+            ("Allow sleep", Some(false)),
+        ] {
+            sleep_controls.append(&self.button(label, connected, Request::Screensaver(policy)));
+        }
+        sleep_row.append(&sleep_controls);
+        desktop.append(&sleep_row);
+        self.body.append(&desktop);
+
+        // 2. Notifications & Messages
+        let messaging = card(
+            "Notifications & Messages",
+            "Desktop notification actions and Google Messages attachment handling",
+        );
+        messaging.append(&self.settings_switch_row(
+            "One-click OTP copy",
+            "Detect verification codes in incoming notifications and add a Copy action.",
+            prefs.otp_notifications,
+            |settings, value| settings.otp_notifications = value,
+        ));
+        messaging.append(&self.settings_switch_row(
+            "Inline reply on Messages notifications",
+            "Reply directly from Google Messages desktop notification toasts when supported.",
+            prefs.inline_reply_messages,
+            |settings, value| settings.inline_reply_messages = value,
+        ));
+        messaging.append(&self.settings_switch_row(
+            "Auto-download message attachments",
+            "Automatically download incoming photos, voice notes, and files in Handover Messages.",
+            prefs.auto_download_media,
+            |settings, value| settings.auto_download_media = value,
+        ));
+        self.body.append(&messaging);
+
+        // 3. Clipboard & File Sharing
+        let sharing = card(
+            "Clipboard & File sharing",
+            "Background clipboard mirroring and read-only desktop folder access",
+        );
+        let mirror_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        mirror_row.add_css_class("settings-row");
+        let mirror_copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        mirror_copy.set_hexpand(true);
+        mirror_copy.append(&text("Background clipboard mirroring", "body-copy"));
+        mirror_copy.append(&text(
+            "Automatically send copied Linux text to connected phones (text only, off by default).",
+            "card-subtitle",
+        ));
+        mirror_row.append(&mirror_copy);
+        let mirror_switch = gtk::Switch::new();
+        mirror_switch.set_valign(gtk::Align::Center);
+        let mirror_enabled = self.model.borrow().clipboard_mirror;
+        mirror_switch.set_sensitive(connected && mirror_enabled.is_some());
+        mirror_switch.set_active(mirror_enabled.unwrap_or(false));
+        let weak = Rc::downgrade(self);
+        mirror_switch.connect_state_set(move |_, active| {
+            if let Some(this) = weak.upgrade()
+                && this.model.borrow().clipboard_mirror != Some(active)
+            {
+                this.request(Request::Mirror(active));
+            }
+            glib::Propagation::Proceed
+        });
+        mirror_row.append(&mirror_switch);
+        sharing.append(&mirror_row);
+
+        let selected_native = self.selected.borrow().clone().and_then(|id| {
+            id.as_str()
+                .strip_prefix("native:")
+                .map(|peer| (id.clone(), peer.to_owned()))
+        });
+        if let Some((id, peer)) = selected_native {
+            let folder_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            folder_row.add_css_class("settings-row");
+            let folder_copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            folder_copy.set_hexpand(true);
+            folder_copy.append(&text(
+                &format!("Shared desktop folder ({})", self.model.borrow().name(&id)),
+                "body-copy",
+            ));
+            let current = tools::read_desktop_browse_root(&peer);
+            folder_copy.append(&text(
+                &current
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "Not sharing a desktop folder with this phone.".into()),
+                "card-subtitle",
+            ));
+            folder_row.append(&folder_copy);
+            let folder_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            folder_actions.set_valign(gtk::Align::Center);
+            let choose = gtk::Button::with_label("Choose folder…");
+            let weak = Rc::downgrade(self);
+            let peer_owned = peer.clone();
+            choose.connect_clicked(move |_| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                let dialog = gtk::FileDialog::builder()
+                    .title("Choose desktop folder to share")
+                    .build();
+                let weak_inner = Rc::downgrade(&this);
+                let peer_inner = peer_owned.clone();
+                dialog.select_folder(
+                    Some(&this.window),
+                    None::<&gio::Cancellable>,
+                    move |result| {
+                        let (Some(this), Ok(folder)) = (weak_inner.upgrade(), result) else {
+                            return;
+                        };
+                        let Some(path) = folder.path() else {
+                            return;
+                        };
+                        match tools::write_desktop_browse_root(&peer_inner, &path) {
+                            Ok(()) => {
+                                this.model.borrow_mut().notice =
+                                    format!("Shared desktop folder: {}", path.display());
+                            }
+                            Err(_) => {
+                                this.model.borrow_mut().notice =
+                                    "Could not save desktop folder setting.".into();
+                            }
+                        }
+                        this.schedule();
+                    },
+                );
+            });
+            folder_actions.append(&choose);
+            if current.is_some() {
+                let stop = gtk::Button::with_label("Stop sharing");
+                let weak = Rc::downgrade(self);
+                let peer_owned = peer.clone();
+                stop.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        tools::clear_desktop_browse_root(&peer_owned);
+                        this.model.borrow_mut().notice = "Stopped sharing desktop folder.".into();
+                        this.schedule();
+                    }
+                });
+                folder_actions.append(&stop);
+            }
+            folder_row.append(&folder_actions);
+            sharing.append(&folder_row);
+        }
+        self.body.append(&sharing);
+
+        // 4. Custom commands
+        let commands_card = card(
+            "Custom commands",
+            "Commands exposed to your phone from custom-commands.toml",
+        );
+        let model = self.model.borrow();
+        match &model.commands {
+            None => commands_card.append(&text(
+                "Refresh to load configured commands.",
+                "card-subtitle",
+            )),
+            Some(commands) if commands.is_empty() => {
+                commands_card.append(&text("No commands configured.", "card-subtitle"));
+            }
+            Some(commands) => {
+                for command in commands {
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    row.add_css_class("settings-row");
+                    let name = text(&command.name, "body-copy");
+                    name.set_hexpand(true);
+                    row.append(&name);
+                    row.append(&self.button(
+                        "Run",
+                        model.connected,
+                        Request::RunCommand(command.name.clone()),
+                    ));
+                    commands_card.append(&row);
+                }
+            }
+        }
+        drop(model);
+        let open_config = gtk::Button::with_label("Edit commands file");
+        open_config.set_halign(gtk::Align::Start);
+        let weak = Rc::downgrade(self);
+        open_config.connect_clicked(move |_| {
+            let Some(path) = tools::custom_commands_config_path() else {
+                return;
+            };
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if !path.exists() {
+                let _ = std::fs::write(
+                    &path,
+                    "# Handover custom commands allowlist\n# [[commands]]\n# name = \"Lock screen\"\n# argv = [\"loginctl\", \"lock-session\"]\n",
+                );
+            }
+            let uri = gio::File::for_path(&path).uri();
+            if gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>).is_err()
+                && let Some(this) = weak.upgrade()
+            {
+                this.model.borrow_mut().notice = format!("Edit {}", path.display());
+                this.schedule_chrome();
+            }
+        });
+        commands_card.append(&open_config);
+        self.body.append(&commands_card);
+    }
+
+    fn settings_switch_row(
+        self: &Rc<Self>,
+        title: &str,
+        subtitle: &str,
+        initial: bool,
+        apply: impl Fn(&mut DesktopSettings, bool) + 'static,
+    ) -> gtk::Box {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.add_css_class("settings-row");
+        let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        copy.set_hexpand(true);
+        copy.append(&text(title, "body-copy"));
+        copy.append(&text(subtitle, "card-subtitle"));
+        row.append(&copy);
+        let switch = gtk::Switch::new();
+        switch.set_valign(gtk::Align::Center);
+        switch.set_active(initial);
+        let weak = Rc::downgrade(self);
+        switch.connect_state_set(move |_, active| {
+            let mut settings = DesktopSettings::load();
+            apply(&mut settings, active);
+            if settings.save().is_err()
+                && let Some(this) = weak.upgrade()
+            {
+                this.model.borrow_mut().notice = "Could not save settings.".into();
+                this.schedule_chrome();
+            } else if let Some(this) = weak.upgrade() {
+                this.schedule();
+            }
+            glib::Propagation::Proceed
+        });
+        row.append(&switch);
+        row
+    }
+
+    fn low_battery_threshold_row(self: &Rc<Self>, current: u8, alerts_enabled: bool) -> gtk::Box {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.add_css_class("settings-row");
+        let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        copy.set_hexpand(true);
+        copy.append(&text("Low-battery alert threshold", "body-copy"));
+        copy.append(&text(
+            "Notify when a discharging phone drops to or below this level.",
+            "card-subtitle",
+        ));
+        row.append(&copy);
+        let labels: Vec<String> = LOW_BATTERY_OPTIONS
+            .iter()
+            .map(|v| format!("{v}%"))
+            .collect();
+        let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let dropdown = gtk::DropDown::from_strings(&label_refs);
+        dropdown.set_valign(gtk::Align::Center);
+        dropdown.set_sensitive(alerts_enabled);
+        let selected_idx = LOW_BATTERY_OPTIONS
+            .iter()
+            .position(|&v| v == current)
+            .unwrap_or(1) as u32;
+        dropdown.set_selected(selected_idx);
+        let weak = Rc::downgrade(self);
+        dropdown.connect_selected_notify(move |dd| {
+            let idx = dd.selected() as usize;
+            if let Some(&threshold) = LOW_BATTERY_OPTIONS.get(idx) {
+                let mut settings = DesktopSettings::load();
+                if settings.low_battery_threshold != threshold {
+                    settings.low_battery_threshold = threshold;
+                    if settings.save().is_err()
+                        && let Some(this) = weak.upgrade()
+                    {
+                        this.model.borrow_mut().notice = "Could not save settings.".into();
+                        this.schedule_chrome();
+                    }
+                }
+            }
+        });
+        row.append(&dropdown);
+        row
+    }
+}
