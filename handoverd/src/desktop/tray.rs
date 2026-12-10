@@ -1,0 +1,601 @@
+//! In-process StatusNotifierItem (`org.kde.StatusNotifierItem`) and DBusMenu
+//! (`com.canonical.dbusmenu`) system tray integration.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use handover_core::{Device, StateEvent};
+use tokio::sync::{broadcast, watch};
+use tokio::time::timeout;
+use zbus::fdo::DBusProxy;
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, Proxy, interface};
+
+use super::{CALL_TIMEOUT, DesktopHost};
+
+const WATCHER_SERVICE: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+const SNI_PATH: &str = "/StatusNotifierItem";
+const MENU_PATH: &str = "/MenuBar";
+
+const MENU_STATUS: i32 = 1;
+const MENU_OPEN_HANDOVER: i32 = 2;
+const MENU_OPEN_MESSAGES: i32 = 3;
+const MENU_SEND_FILE: i32 = 4;
+const MENU_SEPARATOR: i32 = 5;
+const MENU_SEND_CLIPBOARD: i32 = 6;
+
+type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TraySummary {
+    status_line: String,
+    tooltip_body: String,
+    unread_conversations: usize,
+    connected_peer_id: Option<String>,
+    connected_device_name: Option<String>,
+}
+
+#[derive(Default)]
+struct SharedTray {
+    revision: u32,
+    summary: Option<TraySummary>,
+}
+
+struct StatusNotifier {
+    shared: Arc<RwLock<SharedTray>>,
+}
+
+struct TrayMenu {
+    shared: Arc<RwLock<SharedTray>>,
+}
+
+fn summarize(host: &DesktopHost) -> TraySummary {
+    let snapshot = host.snapshot();
+    let (_, conversations, read_states) = host.messaging_snapshot();
+    let mut unread = HashSet::new();
+    for state in &read_states {
+        if state.unread {
+            unread.insert(state.conversation_id.clone());
+        }
+    }
+    for conv in &conversations {
+        if conv.unread_count.is_some_and(|n| n > 0)
+            && !read_states.iter().any(|r| r.conversation_id == conv.id)
+        {
+            unread.insert(conv.id.clone());
+        }
+    }
+    build_summary(&snapshot.devices, unread.len())
+}
+
+fn build_summary(devices: &[Device], unread_conversations: usize) -> TraySummary {
+    let connected: Vec<&Device> = devices.iter().filter(|d| d.connected && d.paired).collect();
+    let primary = connected.first().copied();
+    let status_line = match primary {
+        Some(device) => {
+            let battery = device.battery.as_ref().map(|b| {
+                if b.charging {
+                    format!(" · {}% (Charging)", b.percentage())
+                } else {
+                    format!(" · {}%", b.percentage())
+                }
+            });
+            let extra = if connected.len() > 1 {
+                format!(" (+{} more)", connected.len() - 1)
+            } else {
+                String::new()
+            };
+            format!("{}{}{}", device.name, battery.unwrap_or_default(), extra)
+        }
+        None => "No phone connected".into(),
+    };
+    let tooltip_body = if unread_conversations == 0 {
+        status_line.clone()
+    } else if unread_conversations == 1 {
+        format!("{status_line}\n1 unread conversation")
+    } else {
+        format!("{status_line}\n{unread_conversations} unread conversations")
+    };
+    let connected_peer_id =
+        primary.and_then(|d| d.id.as_str().strip_prefix("native:").map(str::to_owned));
+    TraySummary {
+        status_line,
+        tooltip_body,
+        unread_conversations,
+        connected_peer_id,
+        connected_device_name: primary.map(|d| d.name.clone()),
+    }
+}
+
+fn launcher_exe() -> PathBuf {
+    if let Some(path) = std::env::var_os("HANDOVER_GUI_BIN").filter(|v| !v.is_empty()) {
+        return PathBuf::from(path);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in ["handover-gui", "handover-control"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("handover-gui")
+}
+
+fn launch_ui(args: &[&str]) {
+    let exe = launcher_exe();
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    tokio::spawn(async move {
+        let mut command = tokio::process::Command::new(exe);
+        command
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = command.spawn();
+    });
+}
+
+fn send_clipboard_to_peer(peer_id: String) {
+    tokio::spawn(async move {
+        let Some(text) = crate::clipboard::read_text_mime("text/plain").await else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let Some(native) = crate::native_backend() else {
+            return;
+        };
+        let _ = native.clipboard_set(&peer_id, &text, None, None);
+    });
+}
+
+fn to_owned_value(value: Value<'_>) -> OwnedValue {
+    value
+        .try_to_owned()
+        .unwrap_or_else(|_| OwnedValue::from(0i32))
+}
+
+fn menu_item_props(label: &str, enabled: bool) -> HashMap<String, OwnedValue> {
+    let mut props = HashMap::new();
+    props.insert("label".into(), to_owned_value(Value::from(label)));
+    props.insert("enabled".into(), to_owned_value(Value::from(enabled)));
+    props.insert("visible".into(), to_owned_value(Value::from(true)));
+    props
+}
+
+fn menu_separator_props() -> HashMap<String, OwnedValue> {
+    let mut props = HashMap::new();
+    props.insert("type".into(), to_owned_value(Value::from("separator")));
+    props.insert("visible".into(), to_owned_value(Value::from(true)));
+    props
+}
+
+fn build_menu_children(summary: &TraySummary) -> Vec<OwnedValue> {
+    let messages_label = if summary.unread_conversations == 0 {
+        "Open Messages".to_owned()
+    } else {
+        format!("Open Messages ({})", summary.unread_conversations)
+    };
+    let clipboard_label = match &summary.connected_device_name {
+        Some(name) => format!("Send Clipboard to {name}"),
+        None => "Send Clipboard to Phone".to_owned(),
+    };
+    let items: Vec<MenuItem> = vec![
+        (
+            MENU_STATUS,
+            menu_item_props(&summary.status_line, false),
+            Vec::new(),
+        ),
+        (
+            MENU_OPEN_HANDOVER,
+            menu_item_props("Open Handover", true),
+            Vec::new(),
+        ),
+        (
+            MENU_OPEN_MESSAGES,
+            menu_item_props(&messages_label, true),
+            Vec::new(),
+        ),
+        (
+            MENU_SEND_FILE,
+            menu_item_props("Send File or Link…", true),
+            Vec::new(),
+        ),
+        (MENU_SEPARATOR, menu_separator_props(), Vec::new()),
+        (
+            MENU_SEND_CLIPBOARD,
+            menu_item_props(&clipboard_label, summary.connected_peer_id.is_some()),
+            Vec::new(),
+        ),
+    ];
+    items
+        .into_iter()
+        .map(|item| to_owned_value(Value::from(item)))
+        .collect()
+}
+
+#[interface(name = "org.kde.StatusNotifierItem")]
+impl StatusNotifier {
+    #[zbus(property)]
+    fn category(&self) -> &str {
+        "Communications"
+    }
+
+    #[zbus(property)]
+    fn id(&self) -> String {
+        handover_core::channel::application_id("handover", "handover-dev").to_owned()
+    }
+
+    #[zbus(property)]
+    fn title(&self) -> &str {
+        "Handover"
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "Active"
+    }
+
+    #[zbus(property)]
+    fn icon_name(&self) -> &str {
+        "phone-symbolic"
+    }
+
+    #[zbus(property)]
+    fn item_is_menu(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn menu(&self) -> OwnedObjectPath {
+        ObjectPath::try_from(MENU_PATH)
+            .expect("static menu path")
+            .into()
+    }
+
+    #[zbus(property)]
+    fn tool_tip(&self) -> ToolTip {
+        let body = self
+            .shared
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .summary
+            .as_ref()
+            .map(|s| s.tooltip_body.clone())
+            .unwrap_or_else(|| "Handover".into());
+        ("phone-symbolic".into(), Vec::new(), "Handover".into(), body)
+    }
+
+    fn activate(&self, _x: i32, _y: i32) {
+        launch_ui(&[]);
+    }
+
+    fn secondary_activate(&self, _x: i32, _y: i32) {
+        launch_ui(&["--messages"]);
+    }
+
+    fn context_menu(&self, _x: i32, _y: i32) {}
+
+    fn scroll(&self, _delta: i32, _orientation: &str) {}
+
+    #[zbus(signal)]
+    async fn new_tool_tip(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn new_status(emitter: &SignalEmitter<'_>, status: &str) -> zbus::Result<()>;
+}
+
+#[interface(name = "com.canonical.dbusmenu")]
+impl TrayMenu {
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[zbus(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn get_layout(
+        &self,
+        parent_id: i32,
+        _recursion_depth: i32,
+        _property_names: Vec<String>,
+    ) -> (u32, MenuItem) {
+        let guard = self
+            .shared
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let revision = guard.revision;
+        let summary = guard
+            .summary
+            .clone()
+            .unwrap_or_else(|| build_summary(&[], 0));
+        if parent_id != 0 {
+            return (revision, (parent_id, HashMap::new(), Vec::new()));
+        }
+        let mut root_props = HashMap::new();
+        root_props.insert(
+            "children-display".into(),
+            to_owned_value(Value::from("submenu")),
+        );
+        (revision, (0, root_props, build_menu_children(&summary)))
+    }
+
+    fn get_group_properties(
+        &self,
+        ids: Vec<i32>,
+        _property_names: Vec<String>,
+    ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
+        let guard = self
+            .shared
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let summary = guard
+            .summary
+            .clone()
+            .unwrap_or_else(|| build_summary(&[], 0));
+        ids.into_iter()
+            .map(|id| (id, self.props_for(id, &summary)))
+            .collect()
+    }
+
+    fn get_property(&self, id: i32, name: &str) -> OwnedValue {
+        let guard = self
+            .shared
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let summary = guard
+            .summary
+            .clone()
+            .unwrap_or_else(|| build_summary(&[], 0));
+        self.props_for(id, &summary)
+            .remove(name)
+            .unwrap_or_else(|| to_owned_value(Value::from("")))
+    }
+
+    fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
+        if event_id != "clicked" {
+            return;
+        }
+        match id {
+            MENU_OPEN_HANDOVER => launch_ui(&[]),
+            MENU_OPEN_MESSAGES => launch_ui(&["--messages"]),
+            MENU_SEND_FILE => launch_ui(&["--send"]),
+            MENU_SEND_CLIPBOARD => {
+                let peer = self
+                    .shared
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .summary
+                    .as_ref()
+                    .and_then(|s| s.connected_peer_id.clone());
+                if let Some(peer) = peer {
+                    send_clipboard_to_peer(peer);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    #[zbus(signal)]
+    async fn layout_updated(
+        emitter: &SignalEmitter<'_>,
+        revision: u32,
+        parent: i32,
+    ) -> zbus::Result<()>;
+}
+
+impl TrayMenu {
+    fn props_for(&self, id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
+        match id {
+            MENU_STATUS => menu_item_props(&summary.status_line, false),
+            MENU_OPEN_HANDOVER => menu_item_props("Open Handover", true),
+            MENU_OPEN_MESSAGES => {
+                let label = if summary.unread_conversations == 0 {
+                    "Open Messages".to_owned()
+                } else {
+                    format!("Open Messages ({})", summary.unread_conversations)
+                };
+                menu_item_props(&label, true)
+            }
+            MENU_SEND_FILE => menu_item_props("Send File or Link…", true),
+            MENU_SEPARATOR => menu_separator_props(),
+            MENU_SEND_CLIPBOARD => {
+                let label = match &summary.connected_device_name {
+                    Some(name) => format!("Send Clipboard to {name}"),
+                    None => "Send Clipboard to Phone".to_owned(),
+                };
+                menu_item_props(&label, summary.connected_peer_id.is_some())
+            }
+            _ => HashMap::new(),
+        }
+    }
+}
+
+async fn register_with_watcher(connection: &Connection) {
+    let Ok(proxy) = Proxy::new(connection, WATCHER_SERVICE, WATCHER_PATH, WATCHER_SERVICE).await
+    else {
+        return;
+    };
+    let _ = timeout(
+        CALL_TIMEOUT,
+        proxy.call::<_, _, ()>("RegisterStatusNotifierItem", &(SNI_PATH,)),
+    )
+    .await;
+}
+
+pub(crate) async fn run_tray(
+    host: DesktopHost,
+    connection: Connection,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let shared = Arc::new(RwLock::new(SharedTray {
+        revision: 1,
+        summary: Some(summarize(&host)),
+    }));
+    let server = connection.object_server();
+    if server
+        .at(
+            SNI_PATH,
+            StatusNotifier {
+                shared: Arc::clone(&shared),
+            },
+        )
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if server
+        .at(
+            MENU_PATH,
+            TrayMenu {
+                shared: Arc::clone(&shared),
+            },
+        )
+        .await
+        .is_err()
+    {
+        let _ = server.remove::<StatusNotifier, _>(SNI_PATH).await;
+        return;
+    }
+    register_with_watcher(&connection).await;
+    let mut watcher_changes = match DBusProxy::new(&connection).await {
+        Ok(bus) => bus
+            .receive_name_owner_changed_with_args(&[(0, WATCHER_SERVICE)])
+            .await
+            .ok(),
+        Err(_) => None,
+    };
+    let mut events = host.subscribe();
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(StateEvent::Device(_) | StateEvent::Messaging(_)) => {
+                    update_tray(&host, &connection, &shared).await;
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    events = host.subscribe();
+                    update_tray(&host, &connection, &shared).await;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            Some(_) = async {
+                match watcher_changes.as_mut() {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                register_with_watcher(&connection).await;
+            }
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = server.remove::<StatusNotifier, _>(SNI_PATH).await;
+    let _ = server.remove::<TrayMenu, _>(MENU_PATH).await;
+}
+
+async fn update_tray(
+    host: &DesktopHost,
+    connection: &Connection,
+    shared: &Arc<RwLock<SharedTray>>,
+) {
+    let next = summarize(host);
+    let revision = {
+        let mut guard = shared
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.summary.as_ref() == Some(&next) {
+            return;
+        }
+        guard.revision = guard.revision.saturating_add(1);
+        guard.summary = Some(next);
+        guard.revision
+    };
+    if let Ok(iface) = connection
+        .object_server()
+        .interface::<_, StatusNotifier>(SNI_PATH)
+        .await
+    {
+        let _ = StatusNotifier::new_tool_tip(iface.signal_emitter()).await;
+    }
+    if let Ok(iface) = connection
+        .object_server()
+        .interface::<_, TrayMenu>(MENU_PATH)
+        .await
+    {
+        let _ = TrayMenu::layout_updated(iface.signal_emitter(), revision, 0).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use handover_core::{BatteryState, DeviceId};
+    use std::collections::BTreeSet;
+
+    fn device(id: &str, name: &str, connected: bool, battery: Option<(u8, bool)>) -> Device {
+        Device {
+            id: DeviceId::new(id),
+            name: name.into(),
+            connected,
+            paired: true,
+            battery: battery.map(|(pct, charging)| BatteryState::new(pct, charging).unwrap()),
+            connectivity: None,
+            capabilities: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn summary_formats_disconnected_connected_and_unread_states() {
+        let empty = build_summary(&[], 0);
+        assert_eq!(empty.status_line, "No phone connected");
+        assert!(empty.connected_peer_id.is_none());
+
+        let one = build_summary(
+            &[device("native:abc", "Pixel 9", true, Some((84, true)))],
+            2,
+        );
+        assert_eq!(one.status_line, "Pixel 9 · 84% (Charging)");
+        assert_eq!(
+            one.tooltip_body,
+            "Pixel 9 · 84% (Charging)\n2 unread conversations"
+        );
+        assert_eq!(one.connected_peer_id.as_deref(), Some("abc"));
+
+        let children = build_menu_children(&one);
+        assert_eq!(children.len(), 6);
+    }
+}
