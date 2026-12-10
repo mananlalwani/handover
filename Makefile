@@ -12,6 +12,9 @@ BASH_COMPLETION_DIR := $(DESTDIR)$(USER_DATA_HOME)/bash-completion/completions
 ZSH_COMPLETION_DIR := $(DESTDIR)$(USER_DATA_HOME)/zsh/site-functions
 FISH_COMPLETION_DIR := $(DESTDIR)$(USER_DATA_HOME)/fish/vendor_completions.d
 APPLICATIONS_DIR := $(DESTDIR)$(USER_DATA_HOME)/applications
+KIO_SERVICEMENUS_DIR := $(DESTDIR)$(USER_DATA_HOME)/kio/servicemenus
+NAUTILUS_SCRIPTS_DIR := $(DESTDIR)$(USER_DATA_HOME)/nautilus/scripts
+NEMO_ACTIONS_DIR := $(DESTDIR)$(USER_DATA_HOME)/nemo/actions
 BIN_DIR := $(DESTDIR)$(PREFIX)/bin
 
 .PHONY: install-user uninstall-user systemd-smoke dist install-files install-google-messages-setup
@@ -38,6 +41,9 @@ install-files:
 	install -Dm644 packaging/handover.desktop $(APPLICATIONS_DIR)/handover.desktop
 	install -Dm644 packaging/handover-send.desktop $(APPLICATIONS_DIR)/handover-send.desktop
 	install -Dm644 packaging/handover-messages.desktop $(APPLICATIONS_DIR)/handover-messages.desktop
+	install -Dm644 packaging/file-managers/handover-send.desktop $(KIO_SERVICEMENUS_DIR)/handover-send.desktop
+	install -Dm755 packaging/file-managers/nautilus-send-to-phone "$(NAUTILUS_SCRIPTS_DIR)/Send to Phone"
+	install -Dm644 packaging/file-managers/handover-send.nemo_action $(NEMO_ACTIONS_DIR)/handover-send.nemo_action
 	install -Dm644 docs/man/handoverctl.1 $(MAN_DIR)/handoverctl.1
 	install -Dm644 docs/man/handoverd.8 $(MAN8_DIR)/handoverd.8
 	install -Dm644 completions/handoverctl.bash $(BASH_COMPLETION_DIR)/handoverctl
@@ -77,6 +83,9 @@ uninstall-user:
 	rm -f $(APPLICATIONS_DIR)/handover.desktop
 	rm -f $(APPLICATIONS_DIR)/handover-send.desktop
 	rm -f $(APPLICATIONS_DIR)/handover-messages.desktop
+	rm -f $(KIO_SERVICEMENUS_DIR)/handover-send.desktop
+	rm -f "$(NAUTILUS_SCRIPTS_DIR)/Send to Phone"
+	rm -f $(NEMO_ACTIONS_DIR)/handover-send.nemo_action
 	rm -f $(MAN_DIR)/handoverctl.1
 	rm -f $(MAN8_DIR)/handoverd.8
 	rm -f $(LICENSE_DIR)/LICENSE $(LICENSE_DIR)/ukey2/LICENSE $(LICENSE_DIR)/ukey2/README.md

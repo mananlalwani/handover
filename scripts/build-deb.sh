@@ -58,6 +58,12 @@ printf '%s\n' '/usr/share' > "$PKG/usr/bin/handover-gui.data-home"
 
 install -Dm644 "$UNPACK/share/handover/google-messages/tools/"*.py "$PKG/usr/share/handover/google-messages/tools/"
 install -Dm644 "$UNPACK/share/applications/"*.desktop "$PKG/usr/share/applications/"
+if [ -f "$UNPACK/share/kio/servicemenus/handover-send.desktop" ]; then
+	install -Dm644 "$UNPACK/share/kio/servicemenus/handover-send.desktop" "$PKG/usr/share/kio/servicemenus/handover-send.desktop"
+fi
+if [ -f "$UNPACK/share/nemo/actions/handover-send.nemo_action" ]; then
+	install -Dm644 "$UNPACK/share/nemo/actions/handover-send.nemo_action" "$PKG/usr/share/nemo/actions/handover-send.nemo_action"
+fi
 install -Dm644 "$UNPACK/share/man/man1/handoverctl.1" "$PKG/usr/share/man/man1/handoverctl.1"
 install -Dm644 "$UNPACK/share/man/man8/handoverd.8" "$PKG/usr/share/man/man8/handoverd.8"
 install -Dm644 "$UNPACK/share/bash-completion/completions/handoverctl" "$PKG/usr/share/bash-completion/completions/handoverctl"

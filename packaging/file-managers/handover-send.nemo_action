@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Send to Phone
+Comment=Send the selected file to a paired Handover phone
+Exec=handover-gui --send %F
+Icon-Name=network-wireless
+Selection=s
+Extensions=nodirs;
