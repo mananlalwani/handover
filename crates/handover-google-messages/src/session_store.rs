@@ -77,6 +77,15 @@ pub fn account_key_for_identity(identity: &[u8]) -> Result<String, SessionStoreE
 
 impl SessionStore {
     pub fn default_store() -> Result<Self, SessionStoreError> {
+        if let Some(override_dir) = std::env::var_os("HANDOVER_GMESSAGES_STATE_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+        {
+            if !override_dir.is_absolute() {
+                return Err(SessionStoreError::UnsafeDirectory);
+            }
+            return Ok(Self::new(override_dir));
+        }
         let base = std::env::var_os("XDG_STATE_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
