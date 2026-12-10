@@ -26,7 +26,7 @@ private fun MainActivity.remoteSessionPage(presentation: Boolean): View = featur
         TextView(this).apply {
             text = "Choose the screen and approve the session on your computer. Allow control there when you want to use the keyboard or touchpad."
             textSize = 15f
-            setTextColor(Color.rgb(92, 99, 116))
+            setTextColor(palette.onSurfaceVariant)
         },
         primary(
             Button(this).apply {
@@ -55,7 +55,7 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
     }
     remoteResult = TextView(this).apply {
         text = "Results appear here after the daemon replies."
-        setTextColor(Color.rgb(70, 77, 94))
+        setTextColor(palette.onSurfaceVariant)
     }
     return featurePage(
         "Files & commands",
@@ -65,7 +65,7 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
             TextView(this).apply {
                 sharedFolderStatus = this
                 refreshSharedFolderStatus()
-                setTextColor(Color.rgb(70, 77, 94))
+                setTextColor(palette.onSurfaceVariant)
             },
             secondary(
                 Button(this).apply {
@@ -75,7 +75,7 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
             ),
             TextView(this).apply {
                 text = "Includes Downloads, photos, documents, and mounted storage. Android keeps other apps' private files and protected system files inaccessible."
-                setTextColor(Color.rgb(70, 77, 94))
+                setTextColor(palette.onSurfaceVariant)
             },
             secondary(
                 Button(this).apply {

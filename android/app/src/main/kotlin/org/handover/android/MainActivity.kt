@@ -239,7 +239,7 @@ class MainActivity : android.app.Activity() {
                 else -> "Connect to desktop"
             }
             homeConnect.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (reconnect) Color.rgb(232, 139, 22) else Color.rgb(48, 84, 210),
+                if (reconnect) Color.rgb(232, 139, 22) else palette.primary,
             )
         }
         refreshPermissionButtons()
@@ -253,7 +253,7 @@ class MainActivity : android.app.Activity() {
             transferStatus.addView(TextView(this).apply {
                 text = "No transfers"
                 textSize = 14f
-                setTextColor(Color.rgb(70, 77, 94))
+                setTextColor(palette.onSurfaceVariant)
             })
             return
         }
@@ -269,7 +269,7 @@ class MainActivity : android.app.Activity() {
                     "${label.take(120)}\n" +
                     (if (record.status == "failed") "${TransferHistory.failureMessage(record.reason)}\n" else "") + timestamp
                 textSize = 14f
-                setTextColor(Color.rgb(28, 34, 48))
+                setTextColor(palette.onSurface)
             }
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -610,7 +610,7 @@ class MainActivity : android.app.Activity() {
             HandoverForegroundService.startIfPaired(this)
         }
         status = bodyText()
-        connectionDetails = bodyText(size = 13f, color = Color.rgb(92, 99, 116), selectable = true)
+        connectionDetails = bodyText(size = 13f, color = palette.onSurfaceVariant, selectable = true)
         notificationStatus = bodyText()
         mediaStatus = bodyText()
         awakeStatus = bodyText()
@@ -684,13 +684,13 @@ class MainActivity : android.app.Activity() {
         addView(TextView(this@MainActivity).apply {
             text = getString(R.string.app_name)
             textSize = 34f
-            setTextColor(Color.rgb(24, 30, 44))
+            setTextColor(palette.onSurface)
             setTypeface(typeface, Typeface.BOLD)
         })
         addView(TextView(this@MainActivity).apply {
             text = "Your phone, available on Linux"
             textSize = 16f
-            setTextColor(Color.rgb(92, 99, 116))
+            setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(2), 0, dp(16))
         })
         addView(panel(sectionTitle("Status"), status, homeConnect), LinearLayout.LayoutParams(-1, -2))
@@ -723,19 +723,23 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun setupWindowAndInsets(savedInstanceState: Bundle?) {
+        val p = palette
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        window.statusBarColor = Color.rgb(238, 241, 247)
-        window.navigationBarColor = Color.rgb(238, 241, 247)
+        window.statusBarColor = p.surface
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = p.surface
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !p.isDark
+            isAppearanceLightNavigationBars = !p.isDark
+        }
         pageScroll = ScrollView(this).apply {
             clipToPadding = false
-            setBackgroundColor(Color.rgb(238, 241, 247))
+            setBackgroundColor(p.surface)
             addView(pageHost)
         }
         val content = android.widget.FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(238, 241, 247))
+            setBackgroundColor(p.surface)
             addView(pageScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
         }
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -859,7 +863,7 @@ class MainActivity : android.app.Activity() {
     internal fun bodyText(
         content: String = "",
         size: Float = 14f,
-        color: Int = Color.rgb(70, 77, 94),
+        color: Int = palette.onSurfaceVariant,
         selectable: Boolean = false,
     ): TextView = TextView(this).apply {
         if (content.isNotEmpty()) text = content

@@ -14,7 +14,7 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
     val audio = HandoverForegroundService.laptopAudioStatus()
     if (audio == null) {
         laptopAudioStatus.text = "Status unavailable. Connect to your laptop to read stream state.\n\nAudible delay, including Bluetooth, is not measured."
-        laptopAudioProfileButtons.values.forEach { it.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(238, 240, 246)) }
+        laptopAudioProfileButtons.values.forEach { it.backgroundTintList = android.content.res.ColorStateList.valueOf(palette.unselectedChip) }
         return
     }
     val state = audio.optString("state").takeIf { it.isNotBlank() } ?: "unavailable"
@@ -63,9 +63,10 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
         append("Packets received: ${metric(receiver, "packets_received")}\nPackets lost: ${metric(receiver, "packets_lost")}")
         append("\n\nAudible delay, including Bluetooth, is not measured.")
     }
+    val p = palette
     laptopAudioProfileButtons.forEach { (key, button) ->
         button.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (key == profile) Color.rgb(205, 218, 255) else Color.rgb(238, 240, 246),
+            if (key == profile) p.selectedChip else p.unselectedChip,
         )
     }
 }
@@ -161,7 +162,7 @@ internal fun MainActivity.refreshLaptopAudioControls() {
             addView(secondary(Button(this@refreshLaptopAudioControls).apply {
                 text = label
                 isEnabled = true
-                backgroundTintList = android.content.res.ColorStateList.valueOf(if (output == value) Color.rgb(205, 218, 255) else Color.rgb(238, 240, 246))
+                backgroundTintList = android.content.res.ColorStateList.valueOf(if (output == value) palette.selectedChip else palette.unselectedChip)
                 setOnClickListener { patch(org.json.JSONObject().put("output", value), "Output") }
             }), LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -211,7 +212,7 @@ internal fun MainActivity.refreshLaptopAudioControls() {
 private fun MainActivity.audioNote(message: String) = TextView(this).apply {
     text = message
     textSize = 14f
-    setTextColor(Color.rgb(70, 77, 94))
+    setTextColor(palette.onSurfaceVariant)
     setPadding(0, dp(4), 0, dp(4))
 }
 
