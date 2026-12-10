@@ -30,11 +30,15 @@ pub enum Command {
     ///
     /// Connects to handoverd and prints the current snapshot of paired devices,
     /// active laptop audio streams, messaging accounts, and clipboard mirror
-    /// state. Pass --json for machine-readable output.
+    /// state. Pass --json for machine-readable output or --waybar for a
+    /// Waybar custom-module JSON payload.
     Status {
         /// Output the status snapshot as JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "waybar")]
         json: bool,
+        /// Output a single-line JSON payload formatted for Waybar custom modules.
+        #[arg(long, conflicts_with = "json")]
+        waybar: bool,
     },
     /// View a phone screen after approval, or inspect/stop remote sessions.
     Remote {

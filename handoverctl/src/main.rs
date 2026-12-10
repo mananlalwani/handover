@@ -41,7 +41,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
-        Some(Command::Status { json }) => status(json).await,
+        Some(Command::Status { json, waybar }) => status(json, waybar).await,
         Some(Command::Remote { command }) => remote(command).await,
         Some(Command::Audio { command }) => audio(command).await,
         Some(Command::Devices) => list_devices().await,
@@ -87,7 +87,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn status(json: bool) -> Result<(), CliError> {
+async fn status(json: bool, waybar: bool) -> Result<(), CliError> {
     let mut client = match connected_client().await {
         Ok(client) => client,
         Err(error) => {
@@ -101,6 +101,16 @@ async fn status(json: bool) -> Result<(), CliError> {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&payload).expect("status JSON serializes")
+                );
+            } else if waybar {
+                let payload = serde_json::json!({
+                    "text": "Handover offline",
+                    "tooltip": format!("handoverd unreachable: {error}"),
+                    "class": "offline",
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string(&payload).expect("waybar JSON serializes")
                 );
             }
             return Err(error.into());
@@ -132,6 +142,21 @@ async fn status(json: bool) -> Result<(), CliError> {
         return Ok(());
     }
 
+    if waybar {
+        let payload = format_waybar_status(
+            &devices,
+            &audio_streams,
+            &messaging_accounts,
+            notifications.len(),
+            clipboard_mirror,
+        );
+        println!(
+            "{}",
+            serde_json::to_string(&payload).expect("waybar JSON serializes")
+        );
+        return Ok(());
+    }
+
     print!(
         "{}",
         format_status_overview(
@@ -143,6 +168,65 @@ async fn status(json: bool) -> Result<(), CliError> {
         )
     );
     Ok(())
+}
+
+fn format_waybar_status(
+    devices: &[Device],
+    audio_streams: &[AudioStreamStatus],
+    messaging_accounts: &[MessagingAccount],
+    notifications_count: usize,
+    clipboard_mirror: bool,
+) -> serde_json::Value {
+    let primary = devices.iter().find(|d| d.connected && d.paired);
+    let active_audio = audio_streams
+        .iter()
+        .any(|stream| stream.state != AudioStreamPhase::Idle);
+    let (text, class, percentage) = match primary {
+        Some(device) => {
+            let battery_part = device
+                .battery
+                .map(|b| {
+                    if b.charging {
+                        format!(" {}%+", b.percentage())
+                    } else {
+                        format!(" {}%", b.percentage())
+                    }
+                })
+                .unwrap_or_default();
+            let audio_part = if active_audio { " · Audio" } else { "" };
+            let text = format!("{}{battery_part}{audio_part}", device.name);
+            let class = if active_audio {
+                "streaming"
+            } else if device
+                .battery
+                .is_some_and(|b| !b.charging && b.percentage() <= 15)
+            {
+                "low-battery"
+            } else {
+                "connected"
+            };
+            (text, class, device.battery.map(|b| b.percentage()))
+        }
+        None => ("No phone".to_owned(), "disconnected", None),
+    };
+    let tooltip = format_status_overview(
+        devices,
+        audio_streams,
+        messaging_accounts,
+        notifications_count,
+        clipboard_mirror,
+    )
+    .trim_end()
+    .to_owned();
+    let mut obj = serde_json::json!({
+        "text": text,
+        "tooltip": tooltip,
+        "class": class,
+    });
+    if let Some(pct) = percentage {
+        obj["percentage"] = serde_json::json!(pct);
+    }
+    obj
 }
 
 fn format_status_overview(
@@ -1843,7 +1927,13 @@ mod tests {
             authenticated: true,
         };
 
-        let rendered = format_status_overview(&[device], &[stream], &[account], 3, true);
+        let rendered = format_status_overview(
+            std::slice::from_ref(&device),
+            std::slice::from_ref(&stream),
+            std::slice::from_ref(&account),
+            3,
+            true,
+        );
         assert!(rendered.contains("Daemon: running"));
         assert!(rendered.contains("Devices: 1/1 connected"));
         assert!(rendered.contains("Pixel (connected, battery 82% charging, net wifi)"));
@@ -1853,6 +1943,22 @@ mod tests {
         assert!(rendered.contains("Google Messages (gmessages:default): online"));
         assert!(rendered.contains("Notifications: 3 active"));
         assert!(rendered.contains("Clipboard mirror: on"));
+
+        let waybar = format_waybar_status(&[device], &[stream], &[account], 3, true);
+        assert_eq!(waybar["text"], "Pixel 82%+ · Audio");
+        assert_eq!(waybar["class"], "streaming");
+        assert_eq!(waybar["percentage"], 82);
+        assert!(
+            waybar["tooltip"]
+                .as_str()
+                .unwrap()
+                .contains("Devices: 1/1 connected")
+        );
+
+        let disconnected = format_waybar_status(&[], &[], &[], 0, false);
+        assert_eq!(disconnected["text"], "No phone");
+        assert_eq!(disconnected["class"], "disconnected");
+        assert!(disconnected.get("percentage").is_none());
     }
 }
 

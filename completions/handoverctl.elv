@@ -46,6 +46,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         }
         &'handoverctl;status'= {
             cand --json 'Output the status snapshot as JSON'
+            cand --waybar 'Output a single-line JSON payload formatted for Waybar custom modules'
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
         }

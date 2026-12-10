@@ -50,6 +50,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         }
         'handoverctl;status' {
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'Output the status snapshot as JSON')
+            [CompletionResult]::new('--waybar', '--waybar', [CompletionResultType]::ParameterName, 'Output a single-line JSON payload formatted for Waybar custom modules')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             break
