@@ -1,4 +1,5 @@
 //! In-process Linux desktop integration (notifications and MPRIS).
+mod battery_alerts;
 mod call_media;
 mod host;
 mod media;
@@ -7,6 +8,7 @@ mod messaging_notifications;
 mod model;
 mod otp;
 mod tray;
+pub(crate) use battery_alerts::run_battery_alerts;
 pub(crate) use call_media::run_call_media;
 pub(crate) use host::DesktopHost;
 pub(crate) use media::run as run_media;
@@ -102,13 +104,17 @@ pub(crate) fn spawn(
             let tray_rx = session_rx.clone();
             let call_host = host.clone();
             let call_conn = connection.clone();
+            let call_rx = session_rx.clone();
+            let battery_host = host.clone();
+            let battery_conn = connection.clone();
             let workers = async {
                 tokio::join!(
                     run(run_host, run_conn, run_rx),
                     run_media(media_host, address, media_rx),
                     run_messages(msg_host, msg_conn, msg_rx),
                     run_tray(tray_host, tray_conn, tray_rx),
-                    run_call_media(call_host, call_conn, session_rx),
+                    run_call_media(call_host, call_conn, call_rx),
+                    run_battery_alerts(battery_host, battery_conn, session_rx),
                 );
             };
             tokio::select! {
