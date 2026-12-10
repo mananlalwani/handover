@@ -136,7 +136,8 @@ impl Window {
                 .set_tooltip_text(Some("Record voice message"));
             match outcome {
                 Ok(path) => {
-                    if let Some(id) = self.model.borrow().selected.clone() {
+                    let selected = self.model.borrow().selected.clone();
+                    if let Some(id) = selected {
                         self.stage_files(id, &[gio::File::for_path(&path)]);
                     }
                 }
