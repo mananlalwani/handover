@@ -112,6 +112,16 @@
             </intent-filter>
         </service>
         <service
+            android:name=".LaptopAudioTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_handover"
+            android:label="Laptop audio"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
             android:name=".HandoverNotificationService"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
