@@ -5,6 +5,109 @@ const LOW_BATTERY_OPTIONS: [u8; 5] = [10, 15, 20, 25, 30];
 impl Window {
     pub(super) fn settings_page(self: &Rc<Self>) {
         let prefs = DesktopSettings::load();
+        let connected = self.model.borrow().connected;
+
+        // 0. Accounts
+        let accounts_card = card(
+            "Accounts",
+            "Google Messages accounts connected to Handover on this computer",
+        );
+        let accounts_snapshot = self.model.borrow().messaging_accounts.clone();
+        match accounts_snapshot {
+            None => {
+                accounts_card.append(&text("Loading accounts…", "card-subtitle"));
+            }
+            Some(accounts) if accounts.is_empty() => {
+                accounts_card.append(&text(
+                    "No Google Messages accounts connected.",
+                    "card-subtitle",
+                ));
+            }
+            Some(accounts) => {
+                for account in accounts {
+                    let status = match (account.connected, account.authenticated) {
+                        (true, true) => "Online",
+                        (true, false) => "Pairing",
+                        (false, _) => "Offline",
+                    };
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    row.add_css_class("settings-row");
+                    let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                    copy.set_hexpand(true);
+                    copy.append(&text(&account.label, "body-copy"));
+                    copy.append(&text(
+                        &format!("{status} · {}", account.id),
+                        "card-subtitle",
+                    ));
+                    row.append(&copy);
+
+                    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    actions.set_valign(gtk::Align::Center);
+                    actions.append(&self.button(
+                        "Sync",
+                        connected,
+                        Request::MessagingSync(account.id.clone()),
+                    ));
+                    let sign_out = gtk::Button::with_label("Sign out");
+                    sign_out.add_css_class("destructive-action");
+                    sign_out.set_sensitive(connected);
+                    let weak = Rc::downgrade(self);
+                    let logout_id = account.id.clone();
+                    let logout_label = account.label.clone();
+                    sign_out.connect_clicked(move |_| {
+                        let Some(this) = weak.upgrade() else {
+                            return;
+                        };
+                        let confirm = adw::MessageDialog::new(
+                            Some(&this.window),
+                            Some(&format!("Sign out of {logout_label}?")),
+                            Some("This disconnects the account from Handover on this computer."),
+                        );
+                        confirm.add_response("cancel", "Cancel");
+                        confirm.add_response("logout", "Sign out");
+                        confirm.set_response_appearance(
+                            "logout",
+                            adw::ResponseAppearance::Destructive,
+                        );
+                        confirm.set_default_response(Some("cancel"));
+                        confirm.set_close_response("cancel");
+                        let weak_inner = Rc::downgrade(&this);
+                        let logout_id = logout_id.clone();
+                        confirm.connect_response(None, move |_, response| {
+                            if response == "logout"
+                                && let Some(this) = weak_inner.upgrade()
+                            {
+                                this.request(Request::MessagingLogout(logout_id.clone()));
+                            }
+                        });
+                        confirm.present();
+                    });
+                    actions.append(&sign_out);
+                    row.append(&actions);
+                    accounts_card.append(&row);
+                }
+            }
+        }
+        let account_footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let connect_button = gtk::Button::with_label("Connect Google Messages…");
+        connect_button.set_halign(gtk::Align::Start);
+        let weak = Rc::downgrade(self);
+        connect_button.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                crate::messages::setup::present(&this.window);
+            }
+        });
+        account_footer.append(&connect_button);
+        let pairing_button = gtk::Button::with_label("Manage paired phones");
+        let weak = Rc::downgrade(self);
+        pairing_button.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.navigate(Page::Connection);
+            }
+        });
+        account_footer.append(&pairing_button);
+        accounts_card.append(&account_footer);
+        self.body.append(&accounts_card);
 
         // 1. Desktop integration
         let desktop = card(
@@ -39,7 +142,6 @@ impl Window {
         sleep_row.append(&sleep_copy);
         let sleep_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         sleep_controls.set_valign(gtk::Align::Center);
-        let connected = self.model.borrow().connected;
         for (label, policy) in [
             ("Automatic", None),
             ("Keep awake", Some(true)),

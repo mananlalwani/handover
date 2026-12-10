@@ -10,6 +10,7 @@ pub enum Request {
     SaveSettings(ConversationSettings),
     Contacts,
     Sync(MessagingAccountId),
+    Logout(MessagingAccountId),
     Select(Option<MessagingLocation>),
     Draft(ConversationId),
     SaveDraft(MessageDraft),
@@ -270,6 +271,10 @@ async fn execute(path: PathBuf, request: Request) -> Result<Reply, Failure> {
             Request::Contacts => Reply::Contacts(client.contacts().await?),
             Request::Sync(account) => {
                 client.messaging_sync(account).await?;
+                Reply::Accepted
+            }
+            Request::Logout(account) => {
+                client.messaging_logout(account).await?;
                 Reply::Accepted
             }
             Request::Select(location) => {

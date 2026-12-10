@@ -51,6 +51,9 @@ pub enum Request {
     RemoteInput(RemoteInputCommand),
     Screensaver(Option<bool>),
     CallAudio,
+    MessagingAccounts,
+    MessagingSync(MessagingAccountId),
+    MessagingLogout(MessagingAccountId),
 }
 impl Request {
     pub fn read_key(&self) -> Option<u8> {
@@ -65,6 +68,7 @@ impl Request {
             Self::CallAudio => Some(6),
             Self::Volumes => Some(7),
             Self::CallAudioControls => Some(8),
+            Self::MessagingAccounts => Some(9),
             _ => None,
         }
     }
@@ -91,6 +95,7 @@ pub enum Reply {
     FolderQueued(String),
     Downloads(Vec<FileDownload>, Vec<String>),
     DownloadUpdated(FileDownload),
+    MessagingAccounts(Vec<MessagingAccount>),
     Accepted,
     Share(Option<String>),
     Download,
@@ -287,6 +292,17 @@ async fn execute(
         }
         Request::Media(command) => {
             client.media_command(command).await?;
+            Ok(Reply::Accepted)
+        }
+        Request::MessagingAccounts => {
+            Ok(Reply::MessagingAccounts(client.messaging_accounts().await?))
+        }
+        Request::MessagingSync(account) => {
+            client.messaging_sync(account).await?;
+            Ok(Reply::Accepted)
+        }
+        Request::MessagingLogout(account) => {
+            client.messaging_logout(account).await?;
             Ok(Reply::Accepted)
         }
     }

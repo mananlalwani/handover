@@ -24,7 +24,7 @@ struct Setup {
     completed: Cell<bool>,
 }
 
-pub fn present(parent: &adw::ApplicationWindow) {
+pub fn present(parent: &impl IsA<gtk::Window>) {
     let window = adw::ApplicationWindow::builder()
         .application(&parent.application().unwrap())
         .transient_for(parent)
