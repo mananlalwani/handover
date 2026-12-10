@@ -11,7 +11,7 @@ mod media_browser;
 mod message_text;
 mod model;
 mod playback;
-mod setup;
+pub(crate) mod setup;
 pub(crate) mod ui;
 mod voice_recorder;
 

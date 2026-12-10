@@ -632,6 +632,7 @@ impl Window {
             Page::Contacts => self.request(Request::Contacts),
             Page::Clipboard => self.request(Request::ClipboardHistory),
             Page::Settings => {
+                self.request(Request::MessagingAccounts);
                 self.request(Request::Tools);
                 self.request(Request::ClipboardHistory);
             }
@@ -790,10 +791,11 @@ impl Window {
                     Some(0) => matches!(self.page.get(), Page::Connection | Page::Overview),
                     Some(1) => self.page.get() == Page::Contacts,
                     Some(2) => self.page.get() == Page::Sharing,
-                    Some(3) => self.page.get() == Page::Clipboard,
+                    Some(3) => matches!(self.page.get(), Page::Clipboard | Page::Settings),
                     Some(4) => self.page.get() == Page::Media,
-                    Some(5) => self.page.get() == Page::Connection,
+                    Some(5) => matches!(self.page.get(), Page::Connection | Page::Settings),
                     Some(6) => self.page.get() == Page::Calls,
+                    Some(9) => self.page.get() == Page::Settings,
                     _ => true,
                 };
                 match result {
@@ -813,6 +815,9 @@ impl Window {
                     }
                     Ok(Reply::Contacts(contacts)) => {
                         self.model.borrow_mut().contacts = contacts;
+                    }
+                    Ok(Reply::MessagingAccounts(accounts)) => {
+                        self.model.borrow_mut().messaging_accounts = Some(accounts);
                     }
                     Ok(Reply::ClipboardHistory(entries, mirror)) => {
                         let mut model = self.model.borrow_mut();
@@ -955,6 +960,16 @@ impl Window {
                         if matches!(request, Some(Request::Pair(..) | Request::Forget(..))) {
                             self.request(Request::Pairing);
                         }
+                        if matches!(request, Some(Request::MessagingSync(..))) {
+                            self.transient_notice("Account sync requested.");
+                            self.request(Request::MessagingAccounts);
+                        }
+                        if matches!(request, Some(Request::MessagingLogout(..))) {
+                            self.transient_notice(
+                                "Sign-out requested; account access ends on revoke.",
+                            );
+                            self.request(Request::MessagingAccounts);
+                        }
                     }
                     Err(failure) if key == Some(4) => {
                         self.model.borrow_mut().audio_error = Some(failure.message)
@@ -971,6 +986,7 @@ impl Window {
                         3 => Request::ClipboardHistory,
                         4 => Request::Audio,
                         5 => Request::Tools,
+                        9 => Request::MessagingAccounts,
                         _ => Request::CallAudio,
                     });
                 }

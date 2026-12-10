@@ -509,6 +509,10 @@ impl Window {
                 Request::Sync(_) => {
                     self.model.borrow_mut().notice = "Reconnect requested.".into();
                 }
+                Request::Logout(_) => {
+                    self.model.borrow_mut().notice =
+                        "Sign-out requested; account access ends on revoke.".into();
+                }
                 Request::OpenConversation(..) => {
                     let existing = self
                         .model

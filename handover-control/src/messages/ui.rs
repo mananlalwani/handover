@@ -1466,6 +1466,103 @@ impl Window {
         page.set_title("Messages");
         page.set_icon_name(Some("mail-unread-symbolic"));
 
+        let accounts_group = adw::PreferencesGroup::builder()
+            .title("Accounts")
+            .description("Manage connected Google Messages accounts")
+            .build();
+        let (connected, accounts) = {
+            let model = self.model.borrow();
+            (model.connected, model.accounts.clone())
+        };
+        if accounts.is_empty() {
+            let empty_row = adw::ActionRow::builder()
+                .title("No accounts connected")
+                .subtitle("Connect Google Messages to send and receive texts from this computer.")
+                .build();
+            accounts_group.add(&empty_row);
+        } else {
+            for account in accounts {
+                let status = match (account.connected, account.authenticated) {
+                    (true, true) => "Online",
+                    (true, false) => "Pairing",
+                    (false, _) => "Offline",
+                };
+                let row = adw::ActionRow::builder()
+                    .title(&account.label)
+                    .subtitle(format!("{status} · {}", account.id))
+                    .build();
+                let sync_button = gtk::Button::with_label("Sync");
+                sync_button.set_valign(gtk::Align::Center);
+                sync_button.set_sensitive(connected);
+                let weak = Rc::downgrade(self);
+                let sync_id = account.id.clone();
+                sync_button.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.request(Request::Sync(sync_id.clone()));
+                    }
+                });
+                row.add_suffix(&sync_button);
+
+                let logout_button = gtk::Button::with_label("Sign out");
+                logout_button.add_css_class("destructive-action");
+                logout_button.set_valign(gtk::Align::Center);
+                logout_button.set_sensitive(connected);
+                let weak = Rc::downgrade(self);
+                let dialog_weak = dialog.downgrade();
+                let logout_id = account.id.clone();
+                let logout_label = account.label.clone();
+                logout_button.connect_clicked(move |_| {
+                    let Some(parent) = dialog_weak.upgrade() else {
+                        return;
+                    };
+                    let confirm = adw::MessageDialog::new(
+                        Some(&parent),
+                        Some(&format!("Sign out of {logout_label}?")),
+                        Some("This disconnects the account from Handover on this computer."),
+                    );
+                    confirm.add_response("cancel", "Cancel");
+                    confirm.add_response("logout", "Sign out");
+                    confirm.set_response_appearance("logout", adw::ResponseAppearance::Destructive);
+                    confirm.set_default_response(Some("cancel"));
+                    confirm.set_close_response("cancel");
+                    let weak = weak.clone();
+                    let dialog_weak = dialog_weak.clone();
+                    let logout_id = logout_id.clone();
+                    confirm.connect_response(None, move |_, response| {
+                        if response == "logout"
+                            && let Some(this) = weak.upgrade()
+                        {
+                            this.request(Request::Logout(logout_id.clone()));
+                            if let Some(dialog) = dialog_weak.upgrade() {
+                                dialog.close();
+                            }
+                        }
+                    });
+                    confirm.present();
+                });
+                row.add_suffix(&logout_button);
+                accounts_group.add(&row);
+            }
+        }
+        let connect_row = adw::ActionRow::builder()
+            .title("Connect Google Messages…")
+            .subtitle("Pair or sign in with a Google Messages account")
+            .activatable(true)
+            .build();
+        connect_row.add_suffix(&gtk::Image::from_icon_name("list-add-symbolic"));
+        let weak = Rc::downgrade(self);
+        let dialog_weak = dialog.downgrade();
+        connect_row.connect_activated(move |_| {
+            if let Some(dialog) = dialog_weak.upgrade() {
+                dialog.close();
+            }
+            if let Some(this) = weak.upgrade() {
+                this.connect_account();
+            }
+        });
+        accounts_group.add(&connect_row);
+        page.add(&accounts_group);
+
         let attachments_group = adw::PreferencesGroup::builder()
             .title("Attachments")
             .description("Control how incoming media and files are handled")
