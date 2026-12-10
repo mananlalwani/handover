@@ -35,6 +35,8 @@ def workspace():
 
 def environment():
     env = dict(os.environ, HANDOVER_CHANNEL="dev")
+    real_state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+    env.setdefault("HANDOVER_GMESSAGES_STATE_DIR", str(real_state / "handover/gmessages-native"))
     for name, default in [
         ("STATE", ".local/state"),
         ("CONFIG", ".config"),
