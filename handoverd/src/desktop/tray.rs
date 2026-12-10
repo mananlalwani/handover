@@ -422,7 +422,7 @@ impl StatusNotifier {
 
     #[zbus(property)]
     fn item_is_menu(&self) -> bool {
-        true
+        false
     }
 
     #[zbus(property)]
