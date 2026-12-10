@@ -125,6 +125,49 @@ impl Window {
             }
         });
     }
+    pub(super) fn toggle_voice_recording(self: &Rc<Self>) {
+        let recording = self.voice_recorder.borrow().is_recording();
+        if recording {
+            let outcome = self.voice_recorder.borrow_mut().stop();
+            self.record_voice
+                .set_icon_name("audio-input-microphone-symbolic");
+            self.record_voice.remove_css_class("destructive-action");
+            self.record_voice
+                .set_tooltip_text(Some("Record voice message"));
+            match outcome {
+                Ok(path) => {
+                    if let Some(id) = self.model.borrow().selected.clone() {
+                        self.stage_files(id, &[gio::File::for_path(&path)]);
+                    }
+                }
+                Err(error) => {
+                    self.model.borrow_mut().notice = error;
+                    self.render_status();
+                }
+            }
+            return;
+        }
+        if self.model.borrow().selected.is_none() {
+            return;
+        }
+        match self.voice_recorder.borrow_mut().start() {
+            Ok(()) => {
+                self.record_voice
+                    .set_icon_name("media-playback-stop-symbolic");
+                self.record_voice.add_css_class("destructive-action");
+                self.record_voice
+                    .set_tooltip_text(Some("Stop recording voice message"));
+                self.model.borrow_mut().notice =
+                    "Recording voice message… Click Stop to attach.".into();
+                self.render_status();
+            }
+            Err(error) => {
+                self.model.borrow_mut().notice = error;
+                self.render_status();
+            }
+        }
+    }
+
     pub(super) fn attach_file(self: &Rc<Self>) {
         let Some(id) = self.model.borrow().selected.clone() else {
             return;

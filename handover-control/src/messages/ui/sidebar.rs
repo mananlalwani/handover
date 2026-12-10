@@ -663,23 +663,24 @@ impl Window {
                             || model.can(MessagingCapability::Replies))
                 }),
         );
-        self.attach.set_sensitive(
-            model.can(MessagingCapability::Media)
-                && !pending
-                && !attachment_busy
-                && !text_busy
-                && model.selected.as_ref().is_none_or(|id| {
-                    self.attachments
-                        .borrow()
-                        .get(id)
-                        .is_none_or(|head| head.files().count() < 10)
-                })
-                && model.selected.as_ref().is_some_and(|id| {
-                    self.attachment_state.borrow().contains_key(id)
-                        && !self.attachment_loading(id)
-                        && !self.attachment_saving(id)
-                }),
-        );
+        let can_attach = model.can(MessagingCapability::Media)
+            && !pending
+            && !attachment_busy
+            && !text_busy
+            && model.selected.as_ref().is_none_or(|id| {
+                self.attachments
+                    .borrow()
+                    .get(id)
+                    .is_none_or(|head| head.files().count() < 10)
+            })
+            && model.selected.as_ref().is_some_and(|id| {
+                self.attachment_state.borrow().contains_key(id)
+                    && !self.attachment_loading(id)
+                    && !self.attachment_saving(id)
+            });
+        self.attach.set_sensitive(can_attach);
+        self.record_voice
+            .set_sensitive(can_attach || self.voice_recorder.borrow().is_recording());
         self.render_history_status();
         self.render_context_bar();
         self.reload
