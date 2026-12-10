@@ -26,6 +26,16 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Show an overview of daemon health, devices, audio streams, and messaging.
+    ///
+    /// Connects to handoverd and prints the current snapshot of paired devices,
+    /// active laptop audio streams, messaging accounts, and clipboard mirror
+    /// state. Pass --json for machine-readable output.
+    Status {
+        /// Output the status snapshot as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// View a phone screen after approval, or inspect/stop remote sessions.
     Remote {
         #[command(subcommand)]

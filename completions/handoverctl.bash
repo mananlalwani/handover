@@ -76,6 +76,9 @@ _handoverctl() {
             handoverctl,send-url)
                 cmd="handoverctl__subcmd__send__subcmd__url"
                 ;;
+            handoverctl,status)
+                cmd="handoverctl__subcmd__status"
+                ;;
             handoverctl__subcmd__audio,controls)
                 cmd="handoverctl__subcmd__audio__subcmd__controls"
                 ;;
@@ -249,6 +252,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,send-url)
                 cmd="handoverctl__subcmd__help__subcmd__send__subcmd__url"
+                ;;
+            handoverctl__subcmd__help,status)
+                cmd="handoverctl__subcmd__help__subcmd__status"
                 ;;
             handoverctl__subcmd__help__subcmd__audio,controls)
                 cmd="handoverctl__subcmd__help__subcmd__audio__subcmd__controls"
@@ -668,7 +674,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version status remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1340,7 +1346,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help)
-            opts="remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="status remote audio devices native notifications contacts media monitor send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2362,6 +2368,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__send__subcmd__url)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__status)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3699,6 +3719,20 @@ _handoverctl() {
             ;;
         handoverctl__subcmd__send__subcmd__url)
             opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__status)
+            opts="-h --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
