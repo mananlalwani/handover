@@ -1212,16 +1212,15 @@ impl Window {
                 | Page::Calls
         ));
         self.search
-            .set_placeholder_text(Some(if self.page.get() == Page::Contacts {
-                "Search contacts"
-            } else if self.page.get() == Page::Clipboard {
-                "Search clipboard history"
-            } else {
-                "Search notifications"
+            .set_placeholder_text(Some(match self.page.get() {
+                Page::Contacts => "Search contacts",
+                Page::Clipboard => "Search clipboard history",
+                Page::PhoneFiles => "Filter phone files",
+                _ => "Search notifications",
             }));
         self.search.set_visible(matches!(
             self.page.get(),
-            Page::Notifications | Page::Contacts | Page::Clipboard
+            Page::Notifications | Page::Contacts | Page::Clipboard | Page::PhoneFiles
         ));
         if !rebuild {
             self.rendering.set(false);
