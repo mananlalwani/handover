@@ -107,6 +107,7 @@ async fn session(
         seen: VecDeque::new(),
         visible: VecDeque::new(),
         ids: HashMap::new(),
+        message_ids: HashMap::new(),
         otps: HashMap::new(),
     };
     seed_latest(&notifier.conversations, &mut notifier.seen);
@@ -161,6 +162,7 @@ struct NotificationSession<'a> {
     seen: VecDeque<MessageId>,
     visible: VecDeque<u32>,
     ids: HashMap<u32, (String, String)>,
+    message_ids: HashMap<u32, MessageId>,
     otps: HashMap<u32, String>,
 }
 
@@ -359,12 +361,23 @@ impl NotificationSession<'_> {
             body.to_string()
         };
         let otp = super::otp::extract(&title, body);
+        let can_mark_read = self
+            .conversations
+            .get(&message.id.conversation_id)
+            .is_some_and(|c| {
+                c.capabilities
+                    .contains(&handover_core::MessagingCapability::ReadReceipts)
+            });
         let mut actions = vec![
             "default".to_string(),
             "Open conversation".to_string(),
             "reply".to_string(),
             "Reply".to_string(),
         ];
+        if can_mark_read {
+            actions.push("mark-read".to_string());
+            actions.push("Mark read".to_string());
+        }
         if let Some(code) = &otp {
             actions.push(super::model::COPY_OTP.to_string());
             actions.push(format!("Copy {code}"));
@@ -400,6 +413,7 @@ impl NotificationSession<'_> {
                     message.id.conversation_id.local_id.clone(),
                 ),
             );
+            self.message_ids.insert(id, message.id);
             if let Some(code) = otp {
                 self.otps.insert(id, code);
             }
@@ -407,6 +421,7 @@ impl NotificationSession<'_> {
             while self.visible.len() > VISIBLE {
                 if let Some(old) = self.visible.pop_front() {
                     self.ids.remove(&old);
+                    self.message_ids.remove(&old);
                     self.otps.remove(&old);
                     self.visible.retain(|visible_id| *visible_id != old);
                     let _ = timeout(
@@ -439,6 +454,10 @@ impl NotificationSession<'_> {
                         })
                         .await;
                     }
+                } else if key == "mark-read" {
+                    if let Some(message_id) = self.message_ids.get(&id).cloned() {
+                        let _ = self.host.mark_message_read(&message_id).await;
+                    }
                 } else if let Some((account, thread)) = action_target(id, &key, &self.ids) {
                     launch_with(self.launcher, &account, &thread, key == "reply").await;
                 }
@@ -446,6 +465,7 @@ impl NotificationSession<'_> {
             Some("NotificationClosed") => {
                 let (id, _reason): (u32, u32) = signal.body().deserialize()?;
                 self.ids.remove(&id);
+                self.message_ids.remove(&id);
                 self.otps.remove(&id);
                 self.visible.retain(|visible_id| *visible_id != id);
             }

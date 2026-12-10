@@ -35,6 +35,7 @@ pub(crate) struct TestHooks {
 pub(crate) struct DesktopHost {
     state: Arc<RwLock<StateStore>>,
     events: broadcast::Sender<StateEvent>,
+    messaging: Option<crate::messaging_backend::MessagingHub>,
     #[cfg(test)]
     hooks: Option<Arc<TestHooks>>,
 }
@@ -47,9 +48,18 @@ impl DesktopHost {
         Self {
             state,
             events,
+            messaging: None,
             #[cfg(test)]
             hooks: None,
         }
+    }
+
+    pub(crate) fn with_messaging(
+        mut self,
+        messaging: crate::messaging_backend::MessagingHub,
+    ) -> Self {
+        self.messaging = Some(messaging);
+        self
     }
 
     #[cfg(test)]
@@ -61,6 +71,7 @@ impl DesktopHost {
         Self {
             state,
             events,
+            messaging: None,
             hooks: Some(Arc::new(hooks)),
         }
     }
@@ -156,5 +167,34 @@ impl DesktopHost {
             .ok_or_else(|| Error::from("native backend unavailable"))?
             .execute_media(peer_id, &command)
             .map_err(|_| Error::from("native media command not accepted"))
+    }
+
+    pub(crate) async fn mark_message_read(
+        &self,
+        message_id: &handover_core::MessageId,
+    ) -> Result<(), Error> {
+        let command = handover_core::MessagingCommand::MarkRead {
+            conversation_id: message_id.conversation_id.clone(),
+            message_id: Some(message_id.clone()),
+        };
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messaging()
+            .validate_messaging_command(&command)
+            .map_err(|_| Error::from("mark-read command rejected"))?;
+        let hub = self
+            .messaging
+            .as_ref()
+            .ok_or_else(|| Error::from("messaging backend unavailable"))?;
+        hub.fire(
+            handover_google_messages::contract::HelperCommand::MarkRead {
+                account: message_id.conversation_id.account_id.as_str().to_owned(),
+                conversation: message_id.conversation_id.local_id.clone(),
+                message: Some(message_id.local_id.clone()),
+            },
+        )
+        .await
+        .map_err(|_| Error::from("messaging backend rejected mark-read"))
     }
 }

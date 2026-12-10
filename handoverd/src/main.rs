@@ -244,7 +244,8 @@ async fn main() {
     let server = server.with_messaging(messaging_hub.clone());
     let (desktop_shutdown, desktop_shutdown_rx) = tokio::sync::watch::channel(false);
     let desktop_task = Some(desktop::spawn(
-        desktop::DesktopHost::new(Arc::clone(&state), events.clone()),
+        desktop::DesktopHost::new(Arc::clone(&state), events.clone())
+            .with_messaging(messaging_hub.clone()),
         desktop_shutdown_rx,
     ));
     tokio::select! {
