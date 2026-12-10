@@ -363,7 +363,7 @@ fn config_home() -> Option<std::path::PathBuf> {
         })
 }
 
-fn custom_commands_config_path() -> Option<std::path::PathBuf> {
+pub(super) fn custom_commands_config_path() -> Option<std::path::PathBuf> {
     Some(config_home()?.join("handover/custom-commands.toml"))
 }
 
@@ -382,13 +382,13 @@ fn desktop_browse_file(peer: &str) -> Option<std::path::PathBuf> {
     )
 }
 
-fn read_desktop_browse_root(peer: &str) -> Option<std::path::PathBuf> {
+pub(super) fn read_desktop_browse_root(peer: &str) -> Option<std::path::PathBuf> {
     let raw = std::fs::read_to_string(desktop_browse_file(peer)?).ok()?;
     let path = std::path::PathBuf::from(raw.trim_end_matches(['\r', '\n']));
     path.is_absolute().then_some(path)
 }
 
-fn write_desktop_browse_root(peer: &str, path: &std::path::Path) -> std::io::Result<()> {
+pub(super) fn write_desktop_browse_root(peer: &str, path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if !path.is_absolute() {
         return Err(std::io::Error::new(
@@ -408,7 +408,7 @@ fn write_desktop_browse_root(peer: &str, path: &std::path::Path) -> std::io::Res
     Ok(())
 }
 
-fn clear_desktop_browse_root(peer: &str) {
+pub(super) fn clear_desktop_browse_root(peer: &str) {
     if let Some(file) = desktop_browse_file(peer) {
         let _ = std::fs::remove_file(file);
     }

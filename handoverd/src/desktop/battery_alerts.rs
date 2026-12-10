@@ -12,7 +12,6 @@ use super::host::DesktopHost;
 use super::{CALL_TIMEOUT, PATH, SERVICE, disabled_from_env};
 
 const LOW_THRESHOLD: u8 = 15;
-const LOW_RESET_THRESHOLD: u8 = 20;
 const FULL_THRESHOLD: u8 = 100;
 const FULL_RESET_THRESHOLD: u8 = 95;
 
@@ -52,7 +51,12 @@ impl BatteryAlertTracker {
         }
     }
 
-    fn apply(&mut self, event: &DeviceEvent) -> Option<BatteryAlert> {
+    fn apply_with_threshold(
+        &mut self,
+        event: &DeviceEvent,
+        low_threshold: u8,
+    ) -> Option<BatteryAlert> {
+        let low_reset = low_threshold.saturating_add(5);
         match event {
             DeviceEvent::Removed(id) => {
                 self.states.remove(id);
@@ -66,14 +70,14 @@ impl BatteryAlertTracker {
                 let pct = battery.percentage();
                 let entry = self.states.entry(device.id.clone()).or_default();
 
-                if battery.charging || pct >= LOW_RESET_THRESHOLD {
+                if battery.charging || pct >= low_reset {
                     entry.low_alerted = false;
                 }
                 if !battery.charging || pct <= FULL_RESET_THRESHOLD {
                     entry.full_alerted = false;
                 }
 
-                if !battery.charging && pct <= LOW_THRESHOLD && !entry.low_alerted {
+                if !battery.charging && pct <= low_threshold && !entry.low_alerted {
                     entry.low_alerted = true;
                     return Some(BatteryAlert::Low {
                         device_name: device.name.clone(),
@@ -89,6 +93,11 @@ impl BatteryAlertTracker {
                 None
             }
         }
+    }
+
+    #[cfg(test)]
+    fn apply(&mut self, event: &DeviceEvent) -> Option<BatteryAlert> {
+        self.apply_with_threshold(event, LOW_THRESHOLD)
     }
 }
 
@@ -115,7 +124,11 @@ pub(crate) async fn run_battery_alerts(
             received = events.recv() => {
                 match received {
                     Ok(StateEvent::Device(event)) => {
-                        if let Some(alert) = tracker.apply(&event) {
+                        let prefs = handover_core::DesktopSettings::load();
+                        if let Some(alert) =
+                            tracker.apply_with_threshold(&event, prefs.low_battery_threshold)
+                            && prefs.battery_alerts
+                        {
                             post_alert(&connection, &alert).await;
                         }
                     }

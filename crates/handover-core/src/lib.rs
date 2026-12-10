@@ -3,6 +3,9 @@
 mod remote_desktop;
 pub use remote_desktop::*;
 
+pub mod settings;
+pub use settings::DesktopSettings;
+
 mod transfer_activity;
 pub use transfer_activity::{
     DownloadControl, DownloadProgress, FileDownload, FileDownloadFailure, FileDownloadKind,

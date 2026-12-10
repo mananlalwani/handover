@@ -110,7 +110,9 @@ pub(crate) async fn run_call_media(
                 match transition {
                     Transition::None => {}
                     Transition::PauseLocalMedia => {
-                        paused_players = pause_playing_mpris(&connection).await;
+                        if handover_core::DesktopSettings::load().auto_pause_media_on_call {
+                            paused_players = pause_playing_mpris(&connection).await;
+                        }
                     }
                     Transition::ResumePausedMedia => {
                         resume_paused_mpris(&connection, &mut paused_players).await;

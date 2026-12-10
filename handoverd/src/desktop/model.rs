@@ -94,7 +94,9 @@ impl Model {
 
 pub(crate) fn actions(notification: &Notification) -> Vec<String> {
     let mut actions = Vec::new();
-    if let Some(code) = super::otp::extract(&notification.title, &notification.body) {
+    if handover_core::DesktopSettings::load().otp_notifications
+        && let Some(code) = super::otp::extract(&notification.title, &notification.body)
+    {
         actions.extend([COPY_OTP.to_owned(), format!("Copy {code}")]);
     }
     for action in &notification.actions {

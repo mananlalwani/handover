@@ -363,7 +363,12 @@ impl NotificationSession<'_> {
         } else {
             body.to_string()
         };
-        let otp = super::otp::extract(&title, body);
+        let prefs = handover_core::DesktopSettings::load();
+        let otp = if prefs.otp_notifications {
+            super::otp::extract(&title, body)
+        } else {
+            None
+        };
         let can_mark_read = self
             .conversations
             .get(&message.id.conversation_id)
@@ -372,6 +377,7 @@ impl NotificationSession<'_> {
                     .contains(&handover_core::MessagingCapability::ReadReceipts)
             });
         let can_inline_reply = self.inline_reply
+            && prefs.inline_reply_messages
             && self
                 .conversations
                 .get(&message.id.conversation_id)
