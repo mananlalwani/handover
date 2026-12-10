@@ -624,8 +624,9 @@ impl Window {
         let editable = draft.is_some_and(|draft| draft.loaded);
         self.compose.set_sensitive(editable);
         let text_busy = draft.is_some_and(|draft| draft.value.pending_operation.is_some());
-        self.compose
-            .set_editable(!pending && !attachment_busy && !text_busy);
+        let can_edit_text = !pending && !attachment_busy && !text_busy;
+        self.compose.set_editable(can_edit_text);
+        self.emoji_button.set_sensitive(editable && can_edit_text);
         self.placeholder.set_visible(draft.is_none_or(|draft| {
             draft.value.text.is_empty() || draft.value.pending_operation.is_some()
         }));
