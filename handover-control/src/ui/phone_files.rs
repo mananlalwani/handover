@@ -359,6 +359,32 @@ impl Window {
         });
         toolbar.append(&refresh);
         self.body.append(&toolbar);
+        let shortcuts = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let current_folder = self.folder_path.borrow().clone();
+        for (label, target_path) in [
+            ("Root", "."),
+            ("Camera", "DCIM/Camera"),
+            ("Screenshots", "Pictures/Screenshots"),
+            ("Downloads", "Download"),
+            ("Documents", "Documents"),
+        ] {
+            let button = gtk::Button::with_label(label);
+            button.add_css_class("pill");
+            if current_folder == target_path {
+                button.add_css_class("selected-choice");
+            }
+            button.set_sensitive(ready);
+            let weak = Rc::downgrade(self);
+            let device = id.clone();
+            let dest = target_path.to_owned();
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.browse_folder(device.clone(), dest.clone(), None);
+                }
+            });
+            shortcuts.append(&button);
+        }
+        self.body.append(&shortcuts);
         if !can_download {
             self.body.append(&text("This phone app does not support downloads yet. Update the phone app to download files.", "card-subtitle"));
         }
