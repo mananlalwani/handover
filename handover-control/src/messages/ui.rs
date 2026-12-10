@@ -274,6 +274,10 @@ fn build_sidebar() -> SidebarWidgets {
     menu.append(Some("Reconnect"), Some("win.reconnect"));
     menu.append(Some("Select messages"), Some("win.select-messages"));
     menu.append(
+        Some("Auto-download attachments"),
+        Some("win.auto-download-media"),
+    );
+    menu.append(
         Some("Reload conversation organization"),
         Some("win.reload-organization"),
     );
@@ -1439,6 +1443,31 @@ impl Window {
             });
             self.window.add_action(&action);
         }
+        let auto_download_initial = handover_core::messaging::auto_download_media_enabled();
+        let auto_download = gio::SimpleAction::new_stateful(
+            "auto-download-media",
+            None,
+            &auto_download_initial.to_variant(),
+        );
+        let weak = Rc::downgrade(self);
+        auto_download.connect_activate(move |action, _| {
+            let current = action
+                .state()
+                .and_then(|value| value.get::<bool>())
+                .unwrap_or(true);
+            let next = !current;
+            action.set_state(&next.to_variant());
+            let notice = match handover_core::messaging::set_auto_download_media(next) {
+                Ok(()) if next => "Auto-download attachments enabled.".to_owned(),
+                Ok(()) => "Auto-download attachments disabled.".to_owned(),
+                Err(_) => "Could not save auto-download preference.".to_owned(),
+            };
+            if let Some(this) = weak.upgrade() {
+                this.model.borrow_mut().notice = notice;
+                this.render_status();
+            }
+        });
+        self.window.add_action(&auto_download);
     }
 
     fn reconnect(&self) {
