@@ -197,4 +197,48 @@ impl DesktopHost {
         .await
         .map_err(|_| Error::from("messaging backend rejected mark-read"))
     }
+
+    pub(crate) async fn send_message_reply(
+        &self,
+        conversation_id: &handover_core::ConversationId,
+        text: String,
+    ) -> Result<(), Error> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err("inline reply text is empty".into());
+        }
+        let body = trimmed.to_owned();
+        let command = handover_core::MessagingCommand::SendText {
+            conversation_id: conversation_id.clone(),
+            text: body.clone(),
+            reply_to: None,
+        };
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messaging()
+            .validate_messaging_command(&command)
+            .map_err(|_| Error::from("inline reply command rejected"))?;
+        let hub = self
+            .messaging
+            .as_ref()
+            .ok_or_else(|| Error::from("messaging backend unavailable"))?
+            .clone();
+        let account = conversation_id.account_id.as_str().to_owned();
+        let conversation = conversation_id.local_id.clone();
+        tokio::spawn(async move {
+            let _ = hub
+                .request(
+                    move |request_id| handover_google_messages::contract::HelperCommand::SendText {
+                        request_id,
+                        account,
+                        conversation,
+                        text: body,
+                        reply_to: None,
+                    },
+                )
+                .await;
+        });
+        Ok(())
+    }
 }

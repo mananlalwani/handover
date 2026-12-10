@@ -79,6 +79,7 @@ async fn session(
     let mut signals = proxy.receive_all_signals().await?;
     let capabilities: Vec<String> = timeout(TIMEOUT, proxy.call("GetCapabilities", &())).await??;
     let markup = capabilities.iter().any(|c| c == "body-markup");
+    let inline_reply = capabilities.iter().any(|c| c == "inline-reply");
     let connected_at = now_ms();
     // Subscribe before taking the initial snapshot so no live event is missed.
     let mut events = host.subscribe();
@@ -90,6 +91,7 @@ async fn session(
         connection,
         proxy: &proxy,
         markup,
+        inline_reply,
         connected_at,
         accounts: initial_accounts
             .into_iter()
@@ -154,6 +156,7 @@ struct NotificationSession<'a> {
     connection: &'a Connection,
     proxy: &'a Proxy<'a>,
     markup: bool,
+    inline_reply: bool,
     connected_at: i64,
     accounts: HashMap<handover_core::MessagingAccountId, MessagingAccount>,
     conversations: HashMap<ConversationId, Conversation>,
@@ -368,10 +371,22 @@ impl NotificationSession<'_> {
                 c.capabilities
                     .contains(&handover_core::MessagingCapability::ReadReceipts)
             });
+        let can_inline_reply = self.inline_reply
+            && self
+                .conversations
+                .get(&message.id.conversation_id)
+                .is_some_and(|c| {
+                    c.capabilities
+                        .contains(&handover_core::MessagingCapability::Text)
+                });
         let mut actions = vec![
             "default".to_string(),
             "Open conversation".to_string(),
-            "reply".to_string(),
+            if can_inline_reply {
+                "inline-reply".to_string()
+            } else {
+                "reply".to_string()
+            },
             "Reply".to_string(),
         ];
         if can_mark_read {
@@ -460,6 +475,16 @@ impl NotificationSession<'_> {
                     }
                 } else if let Some((account, thread)) = action_target(id, &key, &self.ids) {
                     launch_with(self.launcher, &account, &thread, key == "reply").await;
+                }
+            }
+            Some("NotificationReplied") => {
+                let (id, text): (u32, String) = signal.body().deserialize()?;
+                if let Some((account, thread)) = self.ids.get(&id).cloned() {
+                    let cid = ConversationId::new(
+                        handover_core::MessagingAccountId::new(account),
+                        thread,
+                    );
+                    let _ = self.host.send_message_reply(&cid, text).await;
                 }
             }
             Some("NotificationClosed") => {
