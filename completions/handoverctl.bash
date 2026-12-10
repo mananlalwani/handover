@@ -3732,7 +3732,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__status)
-            opts="-h --json --help"
+            opts="-h --json --waybar --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
