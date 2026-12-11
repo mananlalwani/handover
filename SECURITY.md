@@ -32,6 +32,6 @@ Run the Android advisory check locally with these commands.
 python3 scripts/check-android-advisories.py
 ```
 
-The check sends Maven coordinates and versions to OSV. A match on the release runtime classpath blocks publication. Other matches appear as warnings for maintainers to review, including build tools and test dependencies. A failed query or missing runtime inventory blocks publication.
+The check sends Maven coordinates and versions to OSV. Any match in the Gradle inventory blocks publication, including matches on build tools and test dependencies. The report counts release runtime matches separately. A failed query or missing runtime inventory blocks publication.
 
 The Linux installer verifies the archive against the GitHub release workflow and tag before extraction. The initial installer script itself comes from the repository's main branch. Review it before running it if you need to verify the bootstrap step separately.

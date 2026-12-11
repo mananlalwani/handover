@@ -26,7 +26,7 @@ def main():
         raise SystemExit("Release runtime dependencies missing from verification inventory")
 
     findings = 0
-    blocking = 0
+    runtime_matches = 0
     for start in range(0, len(queries), 100):
         batch = queries[start:start + 100]
         request = urllib.request.Request(
@@ -40,14 +40,13 @@ def main():
             for advisory in result.get("vulns", []):
                 coordinate = query["package"]["name"] + ":" + query["version"]
                 shipped = coordinate in runtime
-                blocking += int(shipped)
-                level = "error" if shipped else "warning"
-                print(f"::{level}::{coordinate} {advisory['id']}")
+                runtime_matches += int(shipped)
+                print(f"::error::{coordinate} {advisory['id']}")
                 findings += 1
 
     print(f"Checked {len(queries)} Gradle components, found {findings} advisories")
-    print(f"{blocking} matches in {len(runtime)} release runtime dependencies")
-    if blocking:
+    print(f"{runtime_matches} matches in {len(runtime)} release runtime dependencies")
+    if findings:
         raise SystemExit(1)
 
 

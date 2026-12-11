@@ -168,6 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: ./android/gradlew -p android :app:writeReleaseDependencies
+      - run: python3 scripts/test-android-advisories.py
       - run: python3 scripts/check-android-advisories.py
 
   cargo-deny:
