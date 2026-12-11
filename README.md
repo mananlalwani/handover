@@ -38,6 +38,30 @@ Use an authenticated GitHub CLI (`gh auth login`) with attestation support. The 
 )
 ```
 
+#### Debian or Ubuntu (`amd64`)
+
+This installs the 0.5.3 package. It checks the published SHA-256 checksum and GitHub build attestation for tag `v0.5.3` at commit `40ebd973fac6b68f6b825f5250e73a2a70f0bea7`. `apt` runs only after both checks pass.
+
+```sh
+(
+  set -eu
+  repo=mananlalwani/handover
+  package=handover_0.5.3_amd64.deb
+  test "$(dpkg --print-architecture)" = amd64
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  gh release download v0.5.3 --repo "$repo" --pattern "$package" --pattern SHA256SUMS --dir "$work"
+  cd "$work"
+  sha256sum --check --ignore-missing SHA256SUMS
+  gh attestation verify "$package" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref refs/tags/v0.5.3 --source-digest 40ebd973fac6b68f6b825f5250e73a2a70f0bea7
+  sudo apt install "./$package"
+)
+```
+
+#### Standalone Linux installer
+
 For releases that include a standalone installer, verify it before running it. The installer checks the archive checksum and provenance for the same tag. This command stops if the latest release lacks the installer.
 
 ```sh
@@ -57,9 +81,8 @@ For releases that include a standalone installer, verify it before running it. T
 )
 ```
 
-Or install using a package or from source:
+Or install from source:
 
-- **Ubuntu / Debian:** download the `.deb` from [Releases](https://github.com/mananlalwani/handover/releases) and run `sudo apt install ./handover_*_amd64.deb`.
 - **Arch Linux:** `cd packaging/arch/handover-git && makepkg -si`.
 - **From source:** `git clone https://github.com/mananlalwani/handover.git && cd handover && make install-user`.
 

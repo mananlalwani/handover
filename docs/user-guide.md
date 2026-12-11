@@ -20,13 +20,18 @@ Browser setup is included by default (requires Python 3 and an installed Chromiu
 2. Sign in, then choose **Exit** from the browser menu.
 3. Setup finishes authentication in a temporary profile, deletes it, and starts pairing. Confirm the symbol on your phone if prompted.
 
-Your regular browser profile stays untouched, and Google credentials are stored in your desktop Secret Service keyring. To disconnect, choose **Disconnect → Disconnect and unpair**. From a terminal, run `handover-google-messages-setup`.
+Your regular browser profile stays untouched. To start setup from a terminal, run `handover-google-messages-setup`.
+
+Handover stores Google credentials in your desktop keyring. Locking the keyring prevents a new session from loading those credentials. An existing session can keep syncing. Programs running under your Linux account may also access locally saved messages and attachments.
+
+To disconnect, open **Settings → Accounts** and choose **Sign out**. Handover keeps the saved credentials until the phone confirms unpairing. If the phone is offline, reconnect it and try again.
 
 If you opened Google Messages in a web browser, close that tab and choose **Reconnect** in the Messages menu to resume syncing.
 
 ## Notifications and media
 
 - On Android's **Notifications** page, allow or block forwarding per app (new apps are allowed by default). Blocking removes desktop entries without dismissing phone notifications.
+- An action may still appear on your desktop while your phone is locked. Unlock the phone before invoking the action or sending a reply.
 - `handoverd` mirrors notifications and MPRIS media controls to your Linux desktop automatically when a D-Bus session bus is available.
 - **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 

@@ -1518,7 +1518,7 @@ impl Window {
                     let confirm = adw::MessageDialog::new(
                         Some(&parent),
                         Some(&format!("Sign out of {logout_label}?")),
-                        Some("This disconnects the account from Handover on this computer."),
+                        Some(crate::messages::SIGN_OUT_NOTICE),
                     );
                     confirm.add_response("cancel", "Cancel");
                     confirm.add_response("logout", "Sign out");

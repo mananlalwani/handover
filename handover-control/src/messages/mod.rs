@@ -17,6 +17,8 @@ mod voice_recorder;
 
 use adw::prelude::*;
 
+pub(crate) const SIGN_OUT_NOTICE: &str = "Locking the keyring leaves this session active. Handover keeps saved credentials until your phone confirms unpairing. If the phone is offline, reconnect it and try again.";
+
 pub(crate) fn run(args: &[String]) -> gtk::glib::ExitCode {
     let application = adw::Application::builder()
         .application_id(handover_core::channel::application_id(
