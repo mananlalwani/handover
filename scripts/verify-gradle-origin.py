@@ -66,6 +66,8 @@ if __name__ == "__main__":
     elif sys.argv[1:]:
         raise SystemExit("usage: verify-gradle-origin.py [--report]")
     else:
+        if report != METADATA.with_name("verified-origins.txt").read_text():
+            raise SystemExit("Gradle origin report differs from the checked-in inventory")
         if digest != METADATA.with_name("verified-origins.sha256").read_text().strip():
             raise SystemExit("Gradle origin report changed. Review the upstream hashes before updating the receipt.")
         print(f"Verified {len(records)} upstream artifacts. Origin report SHA-256 {digest}")
