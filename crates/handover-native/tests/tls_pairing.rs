@@ -2149,6 +2149,10 @@ fn resumed_folder_listing_discards_directories_from_the_abandoned_manifest() {
         terminal_download(&harness, &download.transfer_id).state,
         FileDownloadState::Paused { .. }
     ));
+    // Paused state can be visible before the peer receives the old request's close.
+    let close = recv(&mut peer);
+    assert_eq!(close["type"], "file_close_v2");
+    assert_eq!(close["transfer_id"], next["request_id"]);
     harness
         .backend
         .control_download(
@@ -2157,12 +2161,8 @@ fn resumed_folder_listing_discards_directories_from_the_abandoned_manifest() {
             DownloadControl::Resume,
         )
         .unwrap();
-    let resumed = loop {
-        let frame = recv(&mut peer);
-        if frame["type"] == "filesystem_list" {
-            break frame;
-        }
-    };
+    let resumed = recv(&mut peer);
+    assert_eq!(resumed["type"], "filesystem_list");
     assert!(resumed.get("cursor").is_none());
     send(
         &mut peer,
