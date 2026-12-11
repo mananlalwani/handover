@@ -20,7 +20,15 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
 	*/SHA256SUMS)
-		printf '%s  handover-1.2.3-x86_64-unknown-linux-gnu.tar.gz\n' "$ARCHIVE_SHA256" >"$output"
+		case "${CHECKSUM_MODE:-valid}" in
+			omitted) printf '%s  some-other-archive.tar.gz\n' "$ARCHIVE_SHA256" >"$output" ;;
+			wrong) printf '%064d  handover-1.2.3-x86_64-unknown-linux-gnu.tar.gz\n' 0 >"$output" ;;
+			duplicate)
+				printf '%s  handover-1.2.3-x86_64-unknown-linux-gnu.tar.gz\n' "$ARCHIVE_SHA256" >"$output"
+				printf '%s  handover-1.2.3-x86_64-unknown-linux-gnu.tar.gz\n' "$ARCHIVE_SHA256" >>"$output"
+				;;
+			*) printf '%s  handover-1.2.3-x86_64-unknown-linux-gnu.tar.gz\n' "$ARCHIVE_SHA256" >"$output" ;;
+		esac
 		;;
 	*) printf 'fixture archive\n' >"$output" ;;
 esac
@@ -77,9 +85,23 @@ fi
 [ -f "$INSTALL_MARKER" ]
 
 rm -f "$INSTALL_MARKER"
+for mode in omitted wrong duplicate; do
+	if CHECKSUM_MODE="$mode" sh "$repo_root/scripts/install.sh" >"$tmp/$mode.log" 2>&1; then
+		echo "installer succeeded with $mode checksum entry" >&2
+		exit 1
+	fi
+	[ ! -e "$INSTALL_MARKER" ]
+done
+
+if HANDOVER_VERSION=v1.2.3-extra sh "$repo_root/scripts/install.sh" >"$tmp/malformed-tag.log" 2>&1; then
+	echo 'installer accepted a malformed explicit release tag' >&2
+	exit 1
+fi
+[ ! -e "$INSTALL_MARKER" ]
+
 if GH_VERIFY_FAIL=1 sh "$repo_root/scripts/install.sh" >"$tmp/failure.log" 2>&1; then
 	echo 'installer succeeded despite failed attestation verification' >&2
 	exit 1
 fi
 [ ! -e "$INSTALL_MARKER" ]
-echo 'installer success and attestation-failure cases passed'
+echo 'installer checksum, tag, success, and attestation-failure cases passed'
