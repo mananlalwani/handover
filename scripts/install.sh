@@ -16,6 +16,7 @@ need() {
 }
 
 need curl
+need gh
 need tar
 need sha256sum
 
@@ -53,6 +54,11 @@ curl -fsSL --retry 2 "$base_url/SHA256SUMS" -o "$tmp/SHA256SUMS"
 
 echo "Verifying SHA-256 checksum..."
 (cd "$tmp" && sha256sum --check --ignore-missing SHA256SUMS)
+
+echo "Verifying GitHub build provenance..."
+gh attestation verify "$tmp/$archive" --repo "$REPO" \
+	--signer-workflow "$REPO/.github/workflows/release.yml" \
+	--source-ref "refs/tags/$tag"
 
 mkdir -p "$tmp/unpack"
 tar -xzf "$tmp/$archive" -C "$tmp/unpack" --strip-components=1

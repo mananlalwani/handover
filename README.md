@@ -17,7 +17,7 @@ Handover is pre-1.0. Some features depend on Android permissions or phone hardwa
 
 ### Linux
 
-Install or upgrade with one command (downloads the latest release, verifies its SHA-256 checksum, and starts Handover):
+The Linux installer requires an authenticated GitHub CLI (`gh auth login`) with support for `gh attestation verify --source-ref`. It checks the archive checksum and verifies the release workflow and tag before installing and starting Handover.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mananlalwani/handover/main/scripts/install.sh | sh
