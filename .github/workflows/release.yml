@@ -32,6 +32,8 @@ jobs:
           command: check
       - name: Test pairing, trust revocation, file access and remote control
         run: cargo test --locked -p handover-native -p handoverd -- --test-threads=2
+      - name: Test TLS admission limits and paired Dev updates in isolation
+        run: sh scripts/test-native-security.sh
       - name: Test credential storage and installer verification
         run: |
           python3 scripts/test-secret-service.py

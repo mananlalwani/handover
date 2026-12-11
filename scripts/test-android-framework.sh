@@ -21,3 +21,7 @@ done
 ./gradlew connectedDebugAndroidTest
 python3 ../scripts/android-workflow-validation.py instrumentation "$permission" \
     app/build/outputs/androidTest-results/connected/debug
+
+if [[ "$permission" == granted && "${2:-}" == --security ]]; then
+    bash ../scripts/test-android-security.sh
+fi

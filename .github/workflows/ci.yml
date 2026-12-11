@@ -33,6 +33,7 @@ jobs:
           filters: |
             android:
               - 'android/**'
+              - 'scripts/test-android-security.sh'
               - 'crates/handover-native/**'
               - 'handoverd/src/ipc_server/**'
               - '.github/workflows/ci.yml'
@@ -95,6 +96,8 @@ jobs:
           mkdir -p target
           cargo test --locked --workspace --no-run --message-format=json > "$HANDOVER_TEST_ARTIFACTS"
       - run: cargo test --locked --workspace
+      - name: Test TLS admission limits and paired Dev updates in isolation
+        run: sh scripts/test-native-security.sh
       - name: Test credentials against a private GNOME Keyring service
         run: python3 scripts/test-secret-service.py
       - name: Test native messaging app on a private display
@@ -218,7 +221,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           force-avd-creation: false
-          script: bash scripts/test-android-framework.sh ${{ matrix.storage_permission }}
+          script: bash scripts/test-android-framework.sh ${{ matrix.storage_permission }} --security
 
   launcher:
     runs-on: ubuntu-latest

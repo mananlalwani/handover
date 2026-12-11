@@ -56,6 +56,7 @@ class WorkflowValidationTests(unittest.TestCase):
                 scripts.mkdir()
                 for name in ("test-android-framework.sh", "android-workflow-validation.py"):
                     (scripts / name).symlink_to(root / "scripts" / name)
+                (scripts / "test-android-security.sh").write_text('touch "$FIXTURE_ANDROID/security-ran"\n')
                 self.write_reports(android / "app/build/outputs/androidTest-results/connected/debug")
                 apk = android / "app/build/outputs/apk/debug/app-debug.apk"
                 apk.parent.mkdir(parents=True)
@@ -77,6 +78,7 @@ class WorkflowValidationTests(unittest.TestCase):
                 result = subprocess.run(["sh", "-c", command], cwd=fixture, env=env, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual((fixture / "attempts").read_text(), "2")
+                self.assertEqual((android / "security-ran").exists(), permission == "granted")
 
     def signature_check(self, certificate_output, signature_valid):
         root = SCRIPT.parent.parent

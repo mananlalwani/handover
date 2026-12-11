@@ -35,3 +35,7 @@ python3 scripts/check-android-advisories.py
 The check sends Maven coordinates and versions to OSV. Any match in the Gradle inventory blocks publication, including matches on build tools and test dependencies. The report counts release runtime matches separately. A failed query or missing runtime inventory blocks publication.
 
 The Linux installer verifies the archive against the GitHub release workflow and tag before extraction. The initial installer script itself comes from the repository's main branch. Review it before running it if you need to verify the bootstrap step separately.
+
+Run `sh scripts/test-native-security.sh` for the isolated TLS admission and paired Dev update tests. CI and release builds run both checks.
+
+On a fresh, disposable Android 15 emulator, run `bash scripts/test-android-framework.sh granted --security` with `ANDROID_HOME` set. This changes the emulator's keyboard, accessibility and storage settings. The additional CI checks exercise approved remote input, reject an update for the wrong package or signer, and verify that an in-place Dev update preserves device identity. They generate temporary signing keys. Rebuild the Dev APK with your usual key before using it outside the emulator.
