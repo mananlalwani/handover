@@ -59,6 +59,11 @@ fn mock_daemon(path: std::path::PathBuf) -> DaemonFixture {
                             *count
                         };
                         let mut stream = stream;
+                        // Publish the handle before the client can observe Connected.
+                        if number == 1 {
+                            *subscription_for_server.lock().unwrap() =
+                                Some(stream.try_clone().unwrap());
+                        }
                         writeln!(
                             stream,
                             "{}",
@@ -78,8 +83,6 @@ fn mock_daemon(path: std::path::PathBuf) -> DaemonFixture {
                         .unwrap();
                         stream.flush().unwrap();
                         if number == 1 {
-                            *subscription_for_server.lock().unwrap() =
-                                Some(stream.try_clone().unwrap());
                             let _ = disconnected
                                 .lock()
                                 .unwrap()
