@@ -33,6 +33,12 @@ def main(tag: str) -> None:
         )
 
     tags = subprocess.check_output(["git", "tag", "--list", "v*"], cwd=ROOT, text=True)
+    if tag in tags.splitlines():
+        tagged, head = subprocess.check_output(
+            ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}", "HEAD"], cwd=ROOT, text=True
+        ).splitlines()
+        if tagged != head:
+            raise ValueError(f"{tag} already identifies another commit. Bump the release version and Android versionCode.")
     older = [
         (tuple(map(int, match.groups())), candidate)
         for candidate in tags.splitlines()

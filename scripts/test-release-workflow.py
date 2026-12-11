@@ -14,12 +14,48 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class AndroidPublicationTest(unittest.TestCase):
+    def test_release_version_cannot_be_reused_on_another_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "scripts/check-android-release.py"
+            script.parent.mkdir()
+            script.write_bytes((ROOT / "scripts" / script.name).read_bytes())
+            cargo = root / "handoverd/Cargo.toml"
+            build = root / "android/app/build.gradle.kts"
+            for path in (cargo, build):
+                path.parent.mkdir(parents=True)
+            cargo.write_text('[package]\nversion = "0.5.3"\n')
+            build.write_text('versionName = "0.5.3"\nversionCode = 69\n')
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                               cwd=root, check=True, capture_output=True)
+
+            def validate(tag):
+                return subprocess.run(["python3", script, tag], cwd=root, capture_output=True, text=True)
+
+            git("init")
+            git("add", "android", "handoverd")
+            git("commit", "-m", "fixture")
+            git("tag", "v0.5.3")
+            self.assertEqual(validate("v0.5.3").returncode, 0)
+            git("commit", "--allow-empty", "-m", "candidate")
+            self.assertIn("another commit", validate("v0.5.3").stderr)
+            cargo.write_text('[package]\nversion = "0.5.4"\n')
+            build.write_text('versionName = "0.5.4"\nversionCode = 69\n')
+            self.assertIn("must exceed", validate("v0.5.4").stderr)
+            build.write_text('versionName = "0.5.4"\nversionCode = 70\n')
+            self.assertEqual(validate("v0.5.4").returncode, 0)
+
     def test_framework_matrix_blocks_signing_and_publication(self):
         release = (ROOT / ".github/workflows/release.yml").read_text()
         framework = (ROOT / ".github/workflows/android-framework.yml").read_text()
         self.assertIn("  framework:\n    uses: ./.github/workflows/android-framework.yml", release)
         self.assertIn("  android:\n    needs: framework\n", release)
         self.assertIn("  publish:\n    needs: [linux, android, framework]\n", release)
+        self.assertIn("api: [34, 35]", framework)
+        self.assertIn("api-level: ${{ matrix.api }}", framework)
         self.assertIn("storage_permission: [denied, granted]", framework)
         self.assertIn("bash scripts/test-android-framework.sh ${{ matrix.storage_permission }} --security", framework)
         self.assertNotIn("continue-on-error:", framework)

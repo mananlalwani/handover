@@ -27,6 +27,8 @@ class WorkflowValidationTests(unittest.TestCase):
             case = ElementTree.SubElement(storage, "testcase", name=name)
             if verdict is not None:
                 ElementTree.SubElement(case, verdict)
+        notifications = ElementTree.SubElement(suites, "testsuite", name="org.handover.android.NotificationForwardingInstrumentedTest")
+        ElementTree.SubElement(notifications, "testcase", name="notificationActionsRecheckKeyguardWhenInvoked")
         files = ElementTree.SubElement(suites, "testsuite", name="org.handover.android.PhoneFileTransfersInstrumentedTest")
         ElementTree.SubElement(files, "testcase", name="pagedSnapshotReturnsEveryEntryBeyondLegacyLimit")
         ElementTree.ElementTree(suites).write(directory / "TEST-fixture.xml")
@@ -41,6 +43,19 @@ class WorkflowValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
                 MODULE.validate_instrumentation("denied", directory)
+
+    def test_keyguard_regression_cannot_be_skipped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "reports"
+            self.write_reports(path)
+            report = path / "TEST-fixture.xml"
+            tree = ElementTree.parse(report)
+            case = tree.find(".//testcase[@name='notificationActionsRecheckKeyguardWhenInvoked']")
+            ElementTree.SubElement(case, "skipped")
+            tree.write(report)
+            for mode in ("denied", "granted"):
+                with self.assertRaisesRegex(ValueError, "notificationActionsRecheck"):
+                    MODULE.validate_instrumentation(mode, path)
 
     def test_framework_action_runs_one_shell_with_directory_retries_and_validated_reports(self):
         root = SCRIPT.parent.parent

@@ -240,4 +240,69 @@ class NotificationForwardingInstrumentedTest {
         }
     }
 
+    @Test
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    fun notificationActionsRecheckKeyguardWhenInvoked() {
+        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+        org.junit.Assume.assumeTrue(android.os.Build.HARDWARE in setOf("ranchu", "goldfish") && !keyguard.isDeviceSecure)
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            automation.executeShellCommand(command),
+        ).bufferedReader().use { it.readText().trim() }
+
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val settings = NotificationForwarding(context)
+        val pkg = context.packageName
+        val previous = settings.isAllowed(pkg)
+        val listenerEnabled = HandoverNotificationService.isEnabled(context)
+        val disabled = shell("locksettings get-disabled")
+        check(disabled in setOf("true", "false"))
+        val channel = "keyguard_fixture"
+        val intent = android.app.PendingIntent.getBroadcast(context, 172,
+            android.content.Intent("org.handover.android.TEST_REPLY").setPackage(pkg),
+            android.app.PendingIntent.FLAG_MUTABLE)
+        val icon = android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_send)
+        val action = Notification.Action.Builder(icon, "Reply", intent)
+            .addRemoteInput(android.app.RemoteInput.Builder("reply").build()).build()
+        val protected = Notification.Action.Builder(icon, "Private", intent)
+            .setAuthenticationRequired(true).build()
+        try {
+            shell("locksettings set-disabled false")
+            shell("pm grant $pkg android.permission.POST_NOTIFICATIONS")
+            shell("cmd notification allow_listener $pkg/.HandoverNotificationService")
+            settings.setAllowed(pkg, true)
+            manager.createNotificationChannel(NotificationChannel(channel, "Keyguard test", NotificationManager.IMPORTANCE_LOW))
+            manager.notify(channel, 172, Notification.Builder(context, channel)
+                .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(channel)
+                .addAction(protected).addAction(action).build())
+            fun snapshot() = HandoverNotificationService.snapshotFor(context).second.firstOrNull { it.title == channel }
+            awaitCondition("Listener should expose the reply fixture") { snapshot() != null }
+            val posted = requireNotNull(snapshot())
+            assertEquals(listOf(WireNotificationAction("1", "Reply")), posted.actions)
+            assertTrue(posted.replySupported)
+            assertFalse(HandoverNotificationService.invokeAction(posted.key, "0"))
+            assertTrue(HandoverNotificationService.invokeAction(posted.key, "1"))
+            assertTrue(HandoverNotificationService.reply(posted.key, "before lock"))
+
+            shell("input keyevent KEYCODE_SLEEP")
+            awaitCondition("Emulator did not lock") { keyguard.isKeyguardLocked }
+            assertEquals(posted.actions, requireNotNull(snapshot()).actions)
+            assertFalse(HandoverNotificationService.invokeAction(posted.key, "1"))
+            assertFalse(HandoverNotificationService.reply(posted.key, "while locked"))
+
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            awaitCondition("Emulator did not unlock") { !keyguard.isKeyguardLocked }
+            assertTrue(HandoverNotificationService.reply(posted.key, "after unlock"))
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            shell("locksettings set-disabled $disabled")
+            manager.cancel(channel, 172)
+            manager.deleteNotificationChannel(channel)
+            intent.cancel()
+            settings.setAllowed(pkg, previous)
+            if (!listenerEnabled) shell("cmd notification disallow_listener $pkg/.HandoverNotificationService")
+        }
+    }
 }

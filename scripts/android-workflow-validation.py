@@ -23,6 +23,8 @@ def validate_instrumentation(permission, directory):
         for suite in ElementTree.parse(path).getroot().iter("testsuite"):
             suites[suite.get("name")] = suite
     required = {
+        "org.handover.android.NotificationForwardingInstrumentedTest":
+            "notificationActionsRecheckKeyguardWhenInvoked",
         "org.handover.android.PhoneStorageInstrumentedTest": (
             "deniedPermissionRejectsListingsAndDownloads" if permission == "denied"
             else "grantedPermissionServesVolumesAndOriginalBytesAndStopSharingRevokesAccess"

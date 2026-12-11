@@ -24,8 +24,12 @@ class CallObserver(private val context: Context, private val publish: (JSONObjec
     private val states = mutableMapOf<Int, Int>()
     private var stopped = false
     private var subscriptionListenerRegistered = false
-    private val subscriptionListener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
-        override fun onSubscriptionsChanged() { if (!stopped) registerListeners() }
+    // Older Android versions bind this listener to the constructing thread's Looper.
+    // First access happens in registerListeners on the main handler.
+    private val subscriptionListener by lazy {
+        object : SubscriptionManager.OnSubscriptionsChangedListener() {
+            override fun onSubscriptionsChanged() { if (!stopped) registerListeners() }
+        }
     }
 
     @Volatile var generation: Long = -1
