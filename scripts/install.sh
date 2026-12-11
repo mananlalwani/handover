@@ -1,8 +1,6 @@
 #!/bin/sh
 # Download, verify, and install the latest Handover Linux release.
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/mananlalwani/handover/main/scripts/install.sh | sh
-#   HANDOVER_VERSION=v0.5.1 PREFIX="$HOME/.local" sh install.sh [--without-google-messages-setup]
+# Verify this installer before execution using the release instructions in README.md.
 set -eu
 
 REPO="${HANDOVER_REPO:-mananlalwani/handover}"

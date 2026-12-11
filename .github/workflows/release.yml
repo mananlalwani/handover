@@ -73,7 +73,11 @@ jobs:
             dist/*.deb
           if-no-files-found: error
 
+  framework:
+    uses: ./.github/workflows/android-framework.yml
+
   android:
+    needs: framework
     runs-on: ubuntu-24.04
     environment: android-release
     defaults:
@@ -102,6 +106,7 @@ jobs:
         run: |
           ./gradlew :app:writeReleaseDependencies
           python3 ../scripts/check-android-advisories.py
+          python3 ../scripts/verify-gradle-origin.py
           ./gradlew testDebugUnitTest
       - name: Restore release signing key
         env:
@@ -121,6 +126,9 @@ jobs:
           test -n "$HANDOVER_ANDROID_KEY_ALIAS"
           test -n "$HANDOVER_ANDROID_KEY_PASSWORD"
           ./gradlew assembleRelease
+      - name: Verify signed APK identity and version
+        working-directory: ${{ github.workspace }}
+        run: python3 scripts/verify-production-apk.py android/app/build/outputs/apk/release/app-release.apk
       - name: Name the signed APK
         working-directory: ${{ github.workspace }}
         run: |
@@ -138,7 +146,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/handover-release.jks"
 
   publish:
-    needs: [linux, android]
+    needs: [linux, android, framework]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -158,8 +166,12 @@ jobs:
           version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           python3 scripts/release-notes.py "v$version" --revision "$GITHUB_SHA" --output dist/RELEASE_NOTES.md
+      - name: Add versioned Linux installer
+        run: |
+          version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
+          cp scripts/install.sh "dist/handover-install-${version}.sh"
       - name: Create release checksums
-        run: (cd dist && sha256sum *.tar.gz *.deb *.apk RELEASE_NOTES.md > SHA256SUMS)
+        run: (cd dist && sha256sum *.tar.gz *.deb *.apk handover-install-*.sh RELEASE_NOTES.md > SHA256SUMS)
       - name: Attest release assets
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
@@ -174,7 +186,8 @@ jobs:
           version="$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
           linux_archive="handover-${version}-x86_64-unknown-linux-gnu.tar.gz"
           linux_deb="handover_${version}_amd64.deb"
-          expected="$linux_archive $linux_deb SHA256SUMS handover-android-${version}.apk"
+          installer="handover-install-${version}.sh"
+          expected="$linux_archive $linux_deb $installer SHA256SUMS handover-android-${version}.apk"
           for asset in $expected; do
             test -s "dist/$asset"
           done

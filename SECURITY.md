@@ -19,11 +19,21 @@ In scope: native TLS and pairing, Android identity and storage, daemon IPC, back
 - **Desktop protections:** Linux desktop file browsing is opt-in per peer. Device commands require an authenticated session.
 - **Release integrity:** Release assets publish `SHA256SUMS` and GitHub build provenance attestations. Production Android signing keys live only in the protected `android-release` environment; Dev CI uses a separate key and package.
 
+## Desktop trust boundary
+
+Handover trusts the Linux user session. The daemon accepts IPC through a socket with mode `0600` inside a directory with mode `0700`. These permissions separate users. Programs running as the same user can access the socket and private files, including locally saved messages and attachments. Treat programs with access to your unlocked desktop keyring as trusted. Use separate Linux accounts for users who need separate message histories.
+
+Google Messages runs inside the daemon. A locked or unavailable Secret Service prevents loading stored credentials for a new session. Locking the keyring does not revoke an active session. Handover retains credentials if the phone cannot confirm unpairing. Retry logout when the phone is reachable and check that it completes.
+
 ## Release checks
 
 The release workflow runs the native and daemon tests for pairing, permission revocation, file access and remote input consent. It also tests credentials in a private keyring, checks Rust dependencies with cargo-deny and runs Android unit tests before signing.
 
-Gradle verifies downloaded artifacts against SHA-256 hashes in `android/gradle/verification-metadata.xml`. When changing dependencies, review new hashes against trusted upstream artifacts before committing them. Keep verification enabled in CI.
+Signing and publication require the Android framework workflow to pass for the release commit with storage permission both denied and granted. Before upload, `scripts/verify-production-apk.py` checks the finished APK signature, package, version name and version code. Its SHA-256 certificate pin matches the attested v0.5.2 and v0.5.3 releases. Review any signer change separately and verify upgrade compatibility before changing that pin.
+
+Gradle verifies downloaded artifacts against SHA-256 hashes in `android/gradle/verification-metadata.xml`. When changing dependencies, review new hashes against trusted upstream artifacts before committing them. CI and release builds re-download the artifacts from Google Maven and Maven Central. They check the hashes and compare the digest of the ordered URL and checksum report with `android/gradle/verified-origins.sha256`. The workflow logs retain the verified URLs and checksums.
+
+For dependency changes, run `python3 scripts/verify-gradle-origin.py --report > origins.txt`. Attach the report to the review. Check changed coordinates and sources, then update the receipt with `sha256sum origins.txt | cut -d " " -f1 > android/gradle/verified-origins.sha256`. Record the reviewer in the pull request. The receipt detects changes to the reviewed inventory. It cannot authenticate an upstream publisher whose repository has been compromised.
 
 Run the Android advisory check locally with these commands.
 
@@ -34,7 +44,7 @@ python3 scripts/check-android-advisories.py
 
 The check sends Maven coordinates and versions to OSV. Any match in the Gradle inventory blocks publication, including matches on build tools and test dependencies. The report counts release runtime matches separately. A failed query or missing runtime inventory blocks publication.
 
-The Linux installer verifies the archive against the GitHub release workflow and tag before extraction. The initial installer script itself comes from the repository's main branch. Review it before running it if you need to verify the bootstrap step separately.
+The Linux installer verifies the archive against the GitHub release workflow and tag before extraction. The release workflow publishes a versioned installer with its own checksum and attestation. Follow the [verified installation instructions](README.md#linux) before running any downloaded code.
 
 Run `sh scripts/test-native-security.sh` for the isolated TLS admission and paired Dev update tests. CI and release builds run both checks.
 

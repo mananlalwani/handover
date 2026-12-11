@@ -5,11 +5,42 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class AndroidPublicationTest(unittest.TestCase):
+    def test_framework_matrix_blocks_signing_and_publication(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        framework = (ROOT / ".github/workflows/android-framework.yml").read_text()
+        self.assertIn("  framework:\n    uses: ./.github/workflows/android-framework.yml", release)
+        self.assertIn("  android:\n    needs: framework\n", release)
+        self.assertIn("  publish:\n    needs: [linux, android, framework]\n", release)
+        self.assertIn("storage_permission: [denied, granted]", framework)
+        self.assertIn("bash scripts/test-android-framework.sh ${{ matrix.storage_permission }} --security", framework)
+        self.assertNotIn("continue-on-error:", framework)
+        android = release.split("\n  android:\n", 1)[1].split("\n  publish:", 1)[0]
+        self.assertLess(android.index("assembleRelease"), android.index("verify-production-apk.py"))
+        self.assertLess(android.index("verify-production-apk.py"), android.index("upload-artifact@"))
+
+    def test_production_identity(self):
+        verifier = runpy.run_path(str(ROOT / "scripts/verify-production-apk.py"))
+        check = verifier["check_identity"]
+        signer = "Signer #1 certificate SHA-256 digest: " + verifier["CERTIFICATE"]
+        package = "package: name='org.handover.android' versionCode='69' versionName='0.5.3'"
+        check(signer, package, "0.5.3", 69)
+        for certs in ("", "Signer #1 certificate SHA-256 digest: " + "0" * 64,
+                      signer + "\n" + signer.replace("#1", "#2")):
+            with self.assertRaises(ValueError):
+                check(certs, package, "0.5.3", 69)
+        for bad in (package.replace("android", "android.dev"), package.replace("69", "68"),
+                    package.replace("0.5.3", "0.5.2")):
+            with self.assertRaises(ValueError):
+                check(signer, bad, "0.5.3", 69)
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
@@ -28,7 +59,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             (root / "handoverd/Cargo.toml").write_text('[package]\nversion = "0.4.5"\n')
             dist = root / "dist"
             dist.mkdir()
-            names = ["handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz", "handover_0.4.5_amd64.deb", "handover-android-0.4.5.apk", "RELEASE_NOTES.md"]
+            names = ["handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz", "handover_0.4.5_amd64.deb", "handover-android-0.4.5.apk", "handover-install-0.4.5.sh", "RELEASE_NOTES.md"]
             for name in names:
                 (dist / name).write_text("fictional candidate bytes")
             (dist / "SHA256SUMS").write_text("".join(
@@ -44,7 +75,7 @@ import json,os,sys
 with open(os.environ['CALLS'], 'a') as stream: stream.write(json.dumps(sys.argv[1:])+'\\n')
 if sys.argv[1:3] == ['release','view']:
     if 'isDraft' in sys.argv: print('true')
-    else: print('handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz\\nhandover_0.4.5_amd64.deb\\nSHA256SUMS\\nhandover-android-0.4.5.apk')
+    else: print('handover-0.4.5-x86_64-unknown-linux-gnu.tar.gz\\nhandover_0.4.5_amd64.deb\\nSHA256SUMS\\nhandover-android-0.4.5.apk\\nhandover-install-0.4.5.sh')
 ''')
             gh.chmod(0o700)
             log = root / "calls"
@@ -57,7 +88,7 @@ if sys.argv[1:3] == ['release','view']:
     def test_candidate_verifies_every_asset_without_publishing(self):
         status, calls = self.verify("workflow_dispatch")
         self.assertEqual(status, 0)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)
         self.assertTrue(all(call[:2] == ["attestation", "verify"] for call in calls))
 
     def test_bad_checksum_stops_before_release_operations(self):
@@ -91,7 +122,7 @@ class ReleaseMetadataTest(unittest.TestCase):
                 root = Path(directory)
                 dist = root / "dist"
                 dist.mkdir()
-                for name in ("handover-0.4.5.tar.gz", "handover-android-0.4.5.apk"):
+                for name in ("handover-0.4.5.tar.gz", "handover-android-0.4.5.apk", "handover-install-0.4.5.sh"):
                     (dist / name).write_text("existing signed artifact fixture")
                 binary = root / "bin"
                 binary.mkdir()
@@ -115,6 +146,9 @@ if sys.argv[1:3] == ['release','edit']: sys.exit(9)
                 uploads = [call for call in calls if call[:2] == ["release", "upload"]]
                 if body:
                     self.assertEqual(result.returncode, 0, result.stderr)
+                    sums = (dist / "SHA256SUMS").read_text()
+                    self.assertIn("handover-install-0.4.5.sh", sums)
+                    self.assertIn(hashlib.sha256((dist / "handover-install-0.4.5.sh").read_bytes()).hexdigest(), sums)
                     self.assertEqual(uploads, [["release", "upload", "v0.4.5",
                                                "dist/RELEASE_NOTES.md", "dist/SHA256SUMS", "--clobber"]])
                 else:

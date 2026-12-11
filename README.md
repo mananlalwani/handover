@@ -17,10 +17,44 @@ Handover is pre-1.0. Some features depend on Android permissions or phone hardwa
 
 ### Linux
 
-The Linux installer requires an authenticated GitHub CLI (`gh auth login`) with support for `gh attestation verify --source-ref`. It checks the archive checksum and verifies the release workflow and tag before installing and starting Handover.
+Use an authenticated GitHub CLI (`gh auth login`) with attestation support. The following commands verify the published 0.5.3 archive against its release commit before running the bundled installer.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mananlalwani/handover/main/scripts/install.sh | sh
+(
+  set -eu
+  repo=mananlalwani/handover
+  archive=handover-0.5.3-x86_64-unknown-linux-gnu.tar.gz
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  gh release download v0.5.3 --repo "$repo" --pattern "$archive" --pattern SHA256SUMS
+  sha256sum --check --ignore-missing SHA256SUMS
+  gh attestation verify "$archive" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref refs/tags/v0.5.3 --source-digest 40ebd973fac6b68f6b825f5250e73a2a70f0bea7
+  tar -xzf "$archive"
+  cd "${archive%.tar.gz}"
+  sh install.sh
+)
+```
+
+For releases that include a standalone installer, verify it before running it. The installer checks the archive checksum and provenance for the same tag. This command stops if the latest release lacks the installer.
+
+```sh
+(
+  set -eu
+  repo=mananlalwani/handover
+  tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+  installer="handover-install-${tag#v}.sh"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  gh release download "$tag" --repo "$repo" --pattern "$installer" --pattern SHA256SUMS
+  sha256sum --check --ignore-missing SHA256SUMS
+  gh attestation verify "$installer" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag"
+  HANDOVER_VERSION="$tag" sh "$installer"
+)
 ```
 
 Or install using a package or from source:

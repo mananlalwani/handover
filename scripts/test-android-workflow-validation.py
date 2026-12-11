@@ -44,9 +44,9 @@ class WorkflowValidationTests(unittest.TestCase):
 
     def test_framework_action_runs_one_shell_with_directory_retries_and_validated_reports(self):
         root = SCRIPT.parent.parent
-        workflow = (root / ".github/workflows/ci.yml").read_text()
-        action = workflow.split("      - name: Run Android framework-boundary tests\n", 1)[1].split("\n  launcher:", 1)[0]
-        script = action.split("          script: ", 1)[1].strip()
+        workflow = (root / ".github/workflows/android-framework.yml").read_text()
+        action = workflow.split("      - name: Run Android framework-boundary tests\n", 1)[1]
+        script = action.split("          script: ", 1)[1].splitlines()[0].strip()
         for permission, mode in (("denied", "deny"), ("granted", "allow")):
             with self.subTest(permission=permission), tempfile.TemporaryDirectory(prefix="handover framework ") as directory:
                 fixture = pathlib.Path(directory)
