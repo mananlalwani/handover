@@ -25,7 +25,17 @@ jobs:
       - name: Install package build and validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential cmake pkg-config libssl-dev libgtk-4-dev libadwaita-1-dev dbus-user-session iproute2
+          sudo apt-get install --no-install-recommends -y build-essential cmake pkg-config libssl-dev libgtk-4-dev libadwaita-1-dev dbus-user-session iproute2 gnome-keyring
+      - name: Check Rust advisories
+        uses: EmbarkStudios/cargo-deny-action@2739ab21c6af9681b483ae4fe5f3d56604407b2b # v2
+        with:
+          command: check
+      - name: Test pairing, trust revocation, file access and remote control
+        run: cargo test --locked -p handover-native -p handoverd -- --test-threads=2
+      - name: Test credential storage and installer verification
+        run: |
+          python3 scripts/test-secret-service.py
+          sh scripts/test-installer.sh
       - run: ./scripts/dist.sh
       - name: Build Debian package
         run: |
@@ -86,6 +96,11 @@ jobs:
             tag="v$(awk -F '"' '/^version = / { print $2; exit }' handoverd/Cargo.toml)"
           fi
           python3 scripts/check-android-release.py "$tag"
+      - name: Check Android dependencies and run security regressions before signing
+        run: |
+          ./gradlew :app:writeReleaseDependencies
+          python3 ../scripts/check-android-advisories.py
+          ./gradlew testDebugUnitTest
       - name: Restore release signing key
         env:
           HANDOVER_ANDROID_KEYSTORE_B64: ${{ secrets.HANDOVER_ANDROID_KEYSTORE_B64 }}

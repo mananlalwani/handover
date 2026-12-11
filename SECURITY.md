@@ -18,3 +18,20 @@ In scope: native TLS and pairing, Android identity and storage, daemon IPC, back
 - **Android protections:** Remote notification actions enforce the same lock-screen and authentication policy when advertised and executed. Exported content URIs are opened only while the caller retains read access. Received downloads enforce bounded quotas with a free-space reserve.
 - **Desktop protections:** Linux desktop file browsing is opt-in per peer. Device commands require an authenticated session.
 - **Release integrity:** Release assets publish `SHA256SUMS` and GitHub build provenance attestations. Production Android signing keys live only in the protected `android-release` environment; Dev CI uses a separate key and package.
+
+## Release checks
+
+The release workflow runs the native and daemon tests for pairing, permission revocation, file access and remote input consent. It also tests credentials in a private keyring, checks Rust dependencies with cargo-deny and runs Android unit tests before signing.
+
+Gradle verifies downloaded artifacts against SHA-256 hashes in `android/gradle/verification-metadata.xml`. When changing dependencies, review new hashes against trusted upstream artifacts before committing them. Keep verification enabled in CI.
+
+Run the Android advisory check locally with these commands.
+
+```sh
+./android/gradlew -p android :app:writeReleaseDependencies
+python3 scripts/check-android-advisories.py
+```
+
+The check sends Maven coordinates and versions to OSV. A match on the release runtime classpath blocks publication. Other matches appear as warnings for maintainers to review, including build tools and test dependencies. A failed query or missing runtime inventory blocks publication.
+
+The Linux installer verifies the archive against the GitHub release workflow and tag before extraction. The initial installer script itself comes from the repository's main branch. Review it before running it if you need to verify the bootstrap step separately.

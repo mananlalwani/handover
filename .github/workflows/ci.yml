@@ -107,6 +107,7 @@ jobs:
         run: python3 scripts/test-handover-dev.py
       - name: Test release and Android workflow validation
         run: |
+          sh scripts/test-installer.sh
           python3 scripts/test-release-notes.py
           python3 scripts/test-release-workflow.py
           python3 scripts/test-android-workflow-validation.py
@@ -161,6 +162,13 @@ jobs:
             sudo python3 scripts/test-package-runtime.py --disposable-environment \
               --archive "$archive" --previous-archive "$RUNNER_TEMP/handover-0.4.0.tar.gz"
           done
+
+  android-advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: ./android/gradlew -p android :app:writeReleaseDependencies
+      - run: python3 scripts/check-android-advisories.py
 
   cargo-deny:
     runs-on: ubuntu-latest

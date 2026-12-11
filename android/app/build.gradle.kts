@@ -83,3 +83,19 @@ androidComponents {
         }
     }
 }
+
+tasks.register("writeReleaseDependencies") {
+    val modules = configurations.named("releaseRuntimeClasspath").get()
+        .incoming.artifacts.resolvedArtifacts.map { artifacts ->
+            artifacts.mapNotNull { artifact ->
+                val id = artifact.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier
+                id?.let { "${it.group}:${it.module}:${it.version}" }
+            }.distinct().sorted()
+        }
+    val report = layout.buildDirectory.file("reports/release-dependencies.txt")
+    inputs.property("modules", modules)
+    outputs.file(report)
+    doLast {
+        report.get().asFile.writeText(modules.get().joinToString("\n"))
+    }
+}
