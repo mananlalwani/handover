@@ -377,9 +377,6 @@ fn apply_backend_event(
             warn!(%error, "could not persist clipboard history");
         }
         local_cmd::submit(local_cmd::Effect::ClipboardText(text.clone()));
-        if let Some(mirror) = mirror() {
-            mirror.note_remote(&text.text, &text.html, &text.uri);
-        }
     }
     if let StateEvent::ClipboardFile(file) = &event {
         local_cmd::submit(local_cmd::Effect::ClipboardFile(file.clone()));

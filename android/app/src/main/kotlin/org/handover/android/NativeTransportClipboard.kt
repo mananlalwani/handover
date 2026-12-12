@@ -1,5 +1,7 @@
 package org.handover.android
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,7 +10,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.handover.android.NativeTransport.Companion.CLIPBOARD_SYNC_KEY
 import org.handover.android.NativeTransport.Companion.OVERLAY_ASSIST_KEY
-import org.handover.android.NativeTransport.Companion.STREAM_BUFFER_BYTES
+import org.handover.android.NativeTransport.Companion.MAX_CLIPBOARD_FILE_BYTES
 import org.handover.android.NativeTransport.Companion.fileMetadata
 
 fun NativeTransport.setClipboardSync(enabled: Boolean) {
@@ -44,20 +46,7 @@ internal fun NativeTransport.configureClipboardSync(enabled: Boolean) {
     if (!enabled) return
     val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
         if (serverFingerprint == null) return@OnPrimaryClipChangedListener
-        val clip = manager.primaryClip
-        if (clip == null) {
-            return@OnPrimaryClipChangedListener
-        }
-        if (isSensitiveClip(clip)) return@OnPrimaryClipChangedListener
-        val item = clip.getItemAt(0) ?: return@OnPrimaryClipChangedListener
-        val text = item.coerceToText(context)?.toString() ?: ""
-        if (text.toByteArray(Charsets.UTF_8).size > 32 * 1024) return@OnPrimaryClipChangedListener
-        val hash = clipboardHash(text)
-        if (remoteClipboardHash == hash) {
-            remoteClipboardHash = null
-            return@OnPrimaryClipChangedListener
-        }
-        sendClipboardPayload(manager.primaryClip)
+        sendAutomaticClipboardToLinux()
     }
     clipboardListener = listener
     manager.addPrimaryClipChangedListener(listener)
@@ -118,58 +107,76 @@ internal fun NativeTransport.configureClipboardLogMonitor() {
     }, "handover-clipboard-monitor").apply { isDaemon = true }.start()
 }
 
-internal fun NativeTransport.clipboardHash(text: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-
-fun NativeTransport.sendClipboardToLinux(): Boolean {
-    if (serverFingerprint == null) return false
-    val manager = context.getSystemService(android.content.ClipboardManager::class.java)
-    return sendClipboardPayload(manager.primaryClip)
+internal fun clipboardHash(text: String, html: String?, uri: String?): String {
+    val key = listOf(text, html, uri).joinToString("") { "${it.orEmpty().length}:${it.orEmpty()}" }
+    return MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 }
 
-fun NativeTransport.sendAutomaticClipboardToLinux(): Boolean {
-    if (serverFingerprint == null) return false
-    val manager = context.getSystemService(android.content.ClipboardManager::class.java)
-    val clip = manager.primaryClip ?: return false
-    if (isSensitiveClip(clip)) return false
-    return sendClipboardPayload(clip)
+internal fun richClip(text: String, html: String?, uri: String?): ClipData {
+    val types = mutableListOf(ClipDescription.MIMETYPE_TEXT_PLAIN)
+    if (html != null) types.add(ClipDescription.MIMETYPE_TEXT_HTML)
+    if (uri != null) types.add(ClipDescription.MIMETYPE_TEXT_URILIST)
+    return ClipData("Handover", types.toTypedArray(), ClipData.Item(text, html, null, uri?.let(Uri::parse)))
 }
 
-internal fun NativeTransport.isSensitiveClip(clip: android.content.ClipData): Boolean =
+private fun NativeTransport.readClip(): ClipData? = runCatching {
+    context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+}.getOrNull()
+
+fun NativeTransport.sendClipboardToLinux(): Boolean =
+    serverFingerprint != null && sendClipboardPayload(readClip(), automatic = false)
+
+fun NativeTransport.sendAutomaticClipboardToLinux(): Boolean =
+    serverFingerprint != null && sendClipboardPayload(readClip(), automatic = true)
+
+internal fun NativeTransport.isSensitiveClip(clip: ClipData): Boolean =
     clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
 
-internal fun NativeTransport.sendClipboardPayload(clip: android.content.ClipData?): Boolean {
-    val item = clip?.getItemAt(0) ?: return false
-    val text = item.coerceToText(context)?.toString() ?: ""
-    if (text.toByteArray(Charsets.UTF_8).size > 32 * 1024) return false
-    val html = item.htmlText
-    val uri = item.uri?.toString()
-    val mime = clip.description?.getMimeType(0)
-    if (uri != null && mime != null && !mime.startsWith("text/"))
-        return sendClipboardFile(item.uri!!, mime)
-    val richSize = text.toByteArray(Charsets.UTF_8).size +
-        (html?.toByteArray(Charsets.UTF_8)?.size ?: 0) +
-        (uri?.toByteArray(Charsets.UTF_8)?.size ?: 0)
-    if (richSize > 48 * 1024 || (html?.toByteArray(Charsets.UTF_8)?.size ?: 0) > 32 * 1024 ||
-        (uri?.toByteArray(Charsets.UTF_8)?.size ?: 0) > 32 * 1024) return false
+internal fun NativeTransport.sendClipboardPayload(clip: ClipData?, automatic: Boolean): Boolean {
+    if (clip == null || clip.itemCount == 0 || (automatic && isSensitiveClip(clip))) return false
+    val item = clip.getItemAt(0)
+    val source = item.uri
+    // Never coerce a provider URI to text. That could open an unrelated stream
+    // or leak a local content address after the read grant expired.
+    if (source?.scheme == "content") {
+        if (automatic) return false
+        val mime = runCatching { context.contentResolver.getType(source) }.getOrNull()
+            ?: return false
+        if (mime.isBlank() || mime.length > 128 || mime.any { it.isISOControl() }) return false
+        return sendClipboardFile(source, mime)
+    }
+    val uri = source?.toString()?.takeIf(NativeTransport::isValidShareUrl)
+    if (source != null && uri == null) return false
+    val text = item.text?.toString() ?: uri ?: return false
+    val html = item.htmlText?.takeIf(String::isNotEmpty)
+    if (!NativeTransport.isValidInboundClipboard(text, html, uri)) return false
+    if (automatic) {
+        if (remoteClipboardHash == clipboardHash(text, html, uri)) return false
+        remoteClipboardHash = null
+    }
     return send(JSONObject().put("type", "clipboard_post").put("protocol", 1).put("text", text).apply {
-        if (!html.isNullOrEmpty()) put("html", html)
-        if (!uri.isNullOrEmpty()) put("uri", uri)
+        html?.let { put("html", it) }
+        uri?.let { put("uri", it) }
     })
 }
 
 internal fun NativeTransport.sendClipboardFile(uri: Uri, mime: String): Boolean {
     val session = pairedOutput() ?: return false
     val metadata = runCatching { fileMetadata(context.contentResolver, uri, null) }.getOrNull() ?: return false
-    if (metadata.second > 10 * 1024 * 1024) return false
+    // A stale FileProvider entry can still report a name and zero size.
+    if (metadata.second > MAX_CLIPBOARD_FILE_BYTES || (mime.startsWith("image/") && metadata.second == 0L)) return false
     return enqueue {
+        var streamStarted = false
         try {
             if (!ownsOutput(session)) return@enqueue
             val transferId = UUID.randomUUID().toString().replace("-", "")
             streamOutboundFile(session, uri, metadata.second, JSONObject().put("type", "clipboard_file").put("protocol", 1)
-                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second).put("mime", mime))
+                .put("transfer_id", transferId).put("name", metadata.first).put("size", metadata.second).put("mime", mime)) {
+                streamStarted = true
+            }
         } catch (_: Exception) {
-            runCatching(session.socket::close)
+            if (streamStarted) runCatching(session.socket::close)
         }
     }
 }

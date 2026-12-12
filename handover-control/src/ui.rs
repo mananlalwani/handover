@@ -76,7 +76,7 @@ impl Page {
             Self::Notifications => "Notifications from your phones",
             Self::Sharing => "Send a file or link to your phone",
             Self::Contacts => "Contacts synced from your phone",
-            Self::Clipboard => "Send text and manage clipboard history",
+            Self::Clipboard => "Send clipboard contents and manage history",
             Self::Media => "Laptop audio and phone playback",
             Self::Connection => "Trusted devices and pairing requests",
             Self::Settings => "Desktop integration, notifications, sharing, and commands",
@@ -943,6 +943,12 @@ impl Window {
                             Some(Request::AudioStream(..) | Request::AudioProfile(..))
                         ) {
                             self.request(Request::Audio);
+                        }
+                        if matches!(
+                            request,
+                            Some(Request::SendCurrentClipboard(..) | Request::Clipboard(..))
+                        ) {
+                            self.transient_notice("Clipboard request queued for the phone.");
                         }
                         if matches!(request, Some(Request::Screensaver(..))) {
                             self.transient_notice("Desktop sleep policy request accepted.");

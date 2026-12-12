@@ -28,6 +28,23 @@ impl Window {
         scope.set_hexpand(true);
         toolbar.append(&scope);
         if let Some(id) = self.selected.borrow().clone() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.add_css_class("settings-row");
+            let description = text(
+                &format!(
+                    "To {} · Formatted text, image or copied file (up to 10 MiB)",
+                    model.name(&id)
+                ),
+                "card-subtitle",
+            );
+            description.set_hexpand(true);
+            row.append(&description);
+            row.append(&self.button(
+                "Send current clipboard",
+                model.ready(&id),
+                Request::SendCurrentClipboard(id.clone()),
+            ));
+            self.body.append(&row);
             let send = gtk::Button::with_label("Send text…");
             send.set_sensitive(model.ready(&id) && !self.busy());
             let weak = Rc::downgrade(self);

@@ -350,7 +350,7 @@ async fn send_clipboard(selector: &str, text: Option<String>) -> Result<(), CliE
     } else {
         client.send_current_clipboard(device).await?;
     }
-    println!("Clipboard accepted by phone");
+    println!("Clipboard request queued. Phone receipt is unconfirmed.");
     Ok(())
 }
 

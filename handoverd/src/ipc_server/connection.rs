@@ -147,7 +147,10 @@ pub(crate) enum WaylandClipboard {
 
 pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
     let offered = crate::clipboard::offered_types().await.ok_or(())?;
-    let selected = offered.iter().find(|mime| mime.starts_with("image/"));
+    let selected = offered
+        .iter()
+        .find(|mime| mime.as_str() == "image/png")
+        .or_else(|| offered.iter().find(|mime| mime.starts_with("image/")));
     if let Some(mime) = selected {
         let extension = mime
             .strip_prefix("image/")
@@ -198,22 +201,13 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
             mime: mime.to_owned(),
         });
     }
-    let offered = offered.iter().map(String::as_str).collect::<Vec<_>>();
-    let html = if offered.contains(&"text/html") {
-        Some(
-            crate::clipboard::read_text_mime("text/html")
-                .await
-                .ok_or(())?,
-        )
+    let html = if let Some(mime) = crate::clipboard::text_type(&offered, "text/html") {
+        crate::clipboard::read_text_mime(mime).await
     } else {
         None
     };
-    let uri = if offered.contains(&"text/uri-list") {
-        Some(
-            crate::clipboard::read_text_mime("text/uri-list")
-                .await
-                .ok_or(())?,
-        )
+    let uri = if let Some(mime) = crate::clipboard::text_type(&offered, "text/uri-list") {
+        Some(crate::clipboard::read_text_mime(mime).await.ok_or(())?)
     } else {
         None
     };
@@ -279,15 +273,11 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
             })
             .await
             .map_err(|_| ())??;
-        if let Some((copy, mime)) = staged {
-            return Ok(WaylandClipboard::File { path: copy, mime });
-        }
+        let (path, mime) = staged.ok_or(())?;
+        return Ok(WaylandClipboard::File { path, mime });
     }
-    let plain_mime = offered
-        .iter()
-        .copied()
-        .find(|mime| *mime == "text/plain;charset=utf-8")
-        .or_else(|| offered.iter().copied().find(|mime| *mime == "text/plain"));
+    let uri = uri.as_deref().and_then(crate::clipboard::web_uri);
+    let plain_mime = crate::clipboard::text_type(&offered, "text/plain");
     let text = if let Some(mime) = plain_mime {
         crate::clipboard::read_text_mime(mime).await.ok_or(())?
     } else if let Some(html) = &html {
@@ -297,11 +287,10 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
     } else {
         return Err(());
     };
-    if text.len() + html.as_ref().map_or(0, String::len) + uri.as_ref().map_or(0, String::len)
-        > 60 * 1024
-    {
-        return Err(());
-    }
+    // Preserve a usable plain representation when the combined clip cannot fit.
+    let html = html.filter(|h| text.len() + h.len() <= 48 * 1024);
+    let uri =
+        uri.filter(|u| text.len() + html.as_ref().map_or(0, String::len) + u.len() <= 48 * 1024);
     Ok(WaylandClipboard::Text { text, html, uri })
 }
 
@@ -317,4 +306,40 @@ pub(crate) fn strip_html_text(html: &str) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires a private Wayland compositor and wl-clipboard"]
+async fn private_wayland_clipboard_round_trip() {
+    assert_eq!(
+        std::env::var("WAYLAND_DISPLAY").as_deref(),
+        Ok("handover-clipboard-test")
+    );
+    let clip = handover_core::ClipboardText {
+        device_id: DeviceId::new("phone"),
+        text: "Example ✓".into(),
+        html: Some("<b>Example ✓</b>".into()),
+        uri: Some("https://example.org/page#section".into()),
+    };
+    crate::clipboard::apply(&clip);
+    let WaylandClipboard::Text { text, html, uri } = read_wayland_clipboard().await.unwrap() else {
+        panic!("expected rich text")
+    };
+    assert_eq!(text, clip.text);
+    assert_eq!(html, clip.html);
+    assert_eq!(uri, clip.uri);
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(runtime_directory().unwrap()).unwrap();
+    let image = dir.path().join("clip.png");
+    let bytes = include_bytes!("../../../handover-control/tests/fixtures/images/sample.png");
+    fs::write(&image, bytes).unwrap();
+    crate::clipboard::apply_file(image.to_str().unwrap(), "image/png");
+    let WaylandClipboard::File { path, mime } = read_wayland_clipboard().await.unwrap() else {
+        panic!("expected PNG")
+    };
+    assert_eq!(mime, "image/png");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_file(path).unwrap();
 }

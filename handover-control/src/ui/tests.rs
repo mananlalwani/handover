@@ -1132,10 +1132,19 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     ui.model.borrow_mut().notice.clear();
     ui.render();
     // Clipboard history is host-wide. Pin and clear reflect fresh daemon reads.
+    *ui.selected.borrow_mut() = Some(device(true).id);
     ui.navigate(Page::Clipboard);
     spin(|| ui.pending.borrow().is_empty() && has_text(&ui.body, "Fictional clipboard entry"));
     assert!(has_text(&ui.body, "All devices"));
     assert!(has_text(&ui.body, "Clipboard mirroring is off"));
+    button(&ui.body, "Send current clipboard").emit_clicked();
+    spin(|| ui.pending.borrow().is_empty());
+    assert_eq!(
+        received.try_recv().unwrap(),
+        Method::ClipboardSendCurrent {
+            device_id: device(true).id
+        }
+    );
     button(&ui.body, "Turn on").emit_clicked();
     spin(|| ui.pending.borrow().is_empty() && has_text(&ui.body, "Clipboard mirroring is on"));
     assert_eq!(

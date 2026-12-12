@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 url.workspace = true
 zbus.workspace = true
 enigo = { version = "0.6.1", default-features = false, features = ["wayland"] }
+wl-clipboard-rs = "0.9.5"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

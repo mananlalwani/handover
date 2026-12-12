@@ -320,18 +320,9 @@ private fun NativeTransport.handleDeviceControlInbound(type: String, message: JS
                     return true
                 }
                 val previousRemoteHash = remoteClipboardHash
-                remoteClipboardHash = clipboardHash(text)
+                remoteClipboardHash = clipboardHash(text, html, uri)
                 runCatching {
-                    val clip = when {
-                        html != null -> android.content.ClipData.newHtmlText("Handover", text, html)
-                        else -> android.content.ClipData.newPlainText("Handover", text)
-                    }
-                    if (uri != null) {
-                        clip.addItem(
-                            context.contentResolver,
-                            android.content.ClipData.Item(Uri.parse(uri)),
-                        )
-                    }
+                    val clip = richClip(text, html, uri)
                     context.getSystemService(android.content.ClipboardManager::class.java)
                         .setPrimaryClip(clip)
                 }.onSuccess {

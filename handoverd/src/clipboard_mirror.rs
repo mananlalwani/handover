@@ -110,43 +110,41 @@ impl Mirror {
     }
 }
 
+fn mirrorable_types(offered: &[String]) -> bool {
+    !offered.iter().any(|mime| {
+        mime.starts_with("image/") || mime.eq_ignore_ascii_case("x-kde-passwordManagerHint")
+    })
+}
+
 /// Read the mirrorable text bundle: plain text is required, HTML and
-/// non-file URIs ride along, and file URIs disqualify the bundle.
+/// a single web URI can ride along, and file URIs disqualify the bundle.
 async fn read_mirror_bundle() -> Option<(String, Option<String>, Option<String>)> {
     let offered = crate::clipboard::offered_types().await?;
-    if offered.iter().any(|mime| mime.starts_with("image/")) {
+    if !mirrorable_types(&offered) {
         return None;
     }
-    let html = if offered.iter().any(|mime| mime == "text/html") {
-        crate::clipboard::read_text_mime("text/html").await
+    let html = if let Some(mime) = crate::clipboard::text_type(&offered, "text/html") {
+        Some(crate::clipboard::read_text_mime(mime).await?)
     } else {
         None
     };
-    let uri = if offered.iter().any(|mime| mime == "text/uri-list") {
-        crate::clipboard::read_text_mime("text/uri-list").await
+    let uri = if let Some(mime) = crate::clipboard::text_type(&offered, "text/uri-list") {
+        let list = crate::clipboard::read_text_mime(mime).await?;
+        Some(crate::clipboard::web_uri(&list)?)
     } else {
         None
     };
-    if let Some(uri) = &uri {
-        let is_file = uri.lines().any(|line| {
-            url::Url::parse(line.trim())
-                .ok()
-                .and_then(|url| url.to_file_path().ok())
-                .is_some()
-        });
-        if is_file {
-            return None;
-        }
-    }
-    let plain = offered
-        .iter()
-        .find(|mime| *mime == "text/plain;charset=utf-8")
-        .or_else(|| offered.iter().find(|mime| *mime == "text/plain"))?;
+    let plain = crate::clipboard::text_type(&offered, "text/plain")?;
     let text = crate::clipboard::read_text_mime(plain).await?;
     if text.is_empty()
         || text.len() + html.as_ref().map_or(0, String::len) + uri.as_ref().map_or(0, String::len)
             > MAX_MIRROR_BYTES
     {
+        return None;
+    }
+    // wl-paste reads each representation separately. Discard a mixed bundle
+    // if the selection changed formats (including a newly sensitive clip).
+    if crate::clipboard::offered_types().await? != offered {
         return None;
     }
     Some((text, html, uri))
@@ -238,6 +236,14 @@ mod tests {
         mirror.note_remote("x", &html, &None);
         assert!(mirror.check("x", &html, &None).is_none());
         assert!(mirror.check("x", &None, &None).is_some());
+    }
+
+    #[test]
+    fn sensitive_or_image_offers_exclude_the_whole_selection() {
+        for mime in ["x-kde-passwordManagerHint", "image/png"] {
+            assert!(!mirrorable_types(&["text/plain".into(), mime.into()]));
+        }
+        assert!(mirrorable_types(&["text/plain".into(), "text/html".into()]));
     }
 
     #[test]
