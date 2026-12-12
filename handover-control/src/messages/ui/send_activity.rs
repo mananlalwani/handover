@@ -212,6 +212,8 @@ impl Window {
                 crate::messages::model::failure_label(*reason)
             }
             _ if failed => "Couldn't send. Your message is kept.",
+            Some(OutgoingOutcome::Provider(MessageStatus::Delivered)) => "Delivered",
+            Some(OutgoingOutcome::Provider(MessageStatus::Displayed)) => "Read",
             _ if sent => "Sent",
             _ => "Send outcome unknown. Check the conversation before retrying.",
         }));

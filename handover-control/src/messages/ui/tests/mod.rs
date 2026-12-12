@@ -3107,10 +3107,11 @@ fn native_window_round_trips_real_frontend_actions() {
         || {
             ui.sidebar_previews.borrow().iter().any(|preview| {
                 preview.conversation == id()
-                    && preview
-                        .label
-                        .upgrade()
-                        .is_some_and(|label| label.text().starts_with("Sending ·"))
+                    && preview.label.upgrade().is_some_and(|label| {
+                        ["Submitting ·", "Accepted ·"]
+                            .iter()
+                            .any(|prefix| label.text().starts_with(prefix))
+                    })
             })
         },
         "sidebar identifies the bound sending draft",
@@ -3273,7 +3274,10 @@ fn native_window_round_trips_real_frontend_actions() {
             ui.sidebar_previews.borrow().iter().any(|preview| {
                 preview.conversation == id()
                     && preview.label.upgrade().is_some_and(|label| {
-                        !label.text().starts_with("Draft") && !label.text().starts_with("Sending ·")
+                        !label.text().starts_with("Draft")
+                            && !["Submitting ·", "Accepted ·"]
+                                .iter()
+                                .any(|prefix| label.text().starts_with(prefix))
                     })
             })
         },

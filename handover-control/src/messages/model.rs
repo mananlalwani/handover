@@ -283,15 +283,11 @@ impl Model {
             .get(operation)
             .map(|operation| &operation.outcome)
         {
-            Some(
-                OutgoingOutcome::Submitting | OutgoingOutcome::Provider(MessageStatus::Accepted),
-            ) => "Sending",
+            Some(OutgoingOutcome::Submitting) => "Submitting",
             Some(
                 OutgoingOutcome::Rejected | OutgoingOutcome::Provider(MessageStatus::Failed(_)),
             ) => "Not sent",
-            Some(OutgoingOutcome::Provider(
-                MessageStatus::Sent | MessageStatus::Delivered | MessageStatus::Displayed,
-            )) => "Sent",
+            Some(OutgoingOutcome::Provider(status)) => status_label(status),
             Some(OutgoingOutcome::Unknown) | None => "Check send",
         }
     }
@@ -795,6 +791,15 @@ mod tests {
         assert_eq!(model.message_failure(&message), Some(SendFailure::NoRoute));
         assert_eq!(model.send_preview("send"), "Not sent");
         assert_eq!(model.send_preview("missing"), "Check send");
+        for (status, label) in [
+            (MessageStatus::Accepted, "Accepted"),
+            (MessageStatus::Sent, "Sent"),
+            (MessageStatus::Delivered, "Delivered"),
+            (MessageStatus::Displayed, "Read"),
+        ] {
+            model.outgoing.get_mut("send").unwrap().outcome = OutgoingOutcome::Provider(status);
+            assert_eq!(model.send_preview("send"), label);
+        }
     }
 
     #[test]
