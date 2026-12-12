@@ -11,6 +11,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.widget.Toast
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -50,7 +51,7 @@ internal fun MainActivity.photoImportDialog() {
     if (configured) dialog.setNegativeButton("Stop import") { _, _ ->
         stopPhotoImport()
         HandoverForegroundService.refreshPhotoImports()
-    }.setNeutralButton("Check now") { _, _ -> HandoverForegroundService.refreshPhotoImports() }
+    }.setNeutralButton("Check now") { _, _ -> HandoverForegroundService.refreshPhotoImports(verify = true) }
     dialog.show()
 }
 
@@ -82,10 +83,12 @@ internal class PhotoImports(private val transport: NativeTransport) {
     @Volatile var status = "Waiting for the desktop"
     @Volatile private var generation = 0L
     @Volatile private var waiting: Pair<String, CompletableFuture<Boolean>>? = null
+    private var verifyNext = false
     private var scheduled: ScheduledFuture<*>? = null
 
     @Synchronized fun disconnect() {
         generation++
+        verifyNext = false
         scheduled?.cancel(false)
         waiting?.second?.complete(false)
         runCatching { resolver.unregisterContentObserver(observer) }
@@ -94,7 +97,7 @@ internal class PhotoImports(private val transport: NativeTransport) {
 
     fun close() { disconnect(); worker.shutdownNow() }
 
-    @Synchronized fun refresh() {
+    @Synchronized fun refresh(verify: Boolean = false) {
         disconnect()
         val tree = transport.preferences.getString(TREE, null)?.let(Uri::parse) ?: return
         val session = transport.pairedOutput() ?: return
@@ -102,6 +105,7 @@ internal class PhotoImports(private val transport: NativeTransport) {
         if (!supported) { status = "Desktop does not support photo import"; return }
         runCatching { resolver.registerContentObserver(tree, true, observer) }
         runCatching { resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer) }
+        verifyNext = verify
         schedule(0)
     }
 
@@ -118,7 +122,11 @@ internal class PhotoImports(private val transport: NativeTransport) {
             if (!active()) return@work
             status = "Checking folder…"
             val result = try {
-                reconcile(tree, session, ::active)
+                val verify = synchronized(this) {
+                    if (token != generation) return@work
+                    verifyNext.also { verifyNext = false }
+                }
+                reconcile(tree, session, verify, ::active)
             } catch (_: SecurityException) {
                 "Access lost. Choose the folder again."
             } catch (_: Exception) {
@@ -128,7 +136,7 @@ internal class PhotoImports(private val transport: NativeTransport) {
         }, delay, TimeUnit.MILLISECONDS)
     }
 
-    private fun reconcile(tree: Uri, session: NativeTransport.OutputSession, active: () -> Boolean): String {
+    private fun reconcile(tree: Uri, session: NativeTransport.OutputSession, verify: Boolean, active: () -> Boolean): String {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
         var imported = 0
@@ -144,37 +152,48 @@ internal class PhotoImports(private val transport: NativeTransport) {
                 val key = receiptHash(session.fingerprint, uri.toString(), null)
                 val modified = it.getLong(3)
                 val version = "$size:$modified"
-                if (modified > 0 && receipts.getString(key, null) == version) continue
+                val prior = receipts.getString(key, null)
+                if (photoUnchanged(prior, version, verify || modified <= 0) {
+                        resolver.openInputStream(uri)?.use { input ->
+                            photoDigest(input, size, active)
+                        }
+                    }) continue
                 status = "Importing photos · $imported saved this pass"
-                if (!send(session, uri, mime, size, active)) return "Import paused. Check access, free space and connection."
-                if (active() && modified > 0) receipts.edit().putString(key, version).apply()
+                val hash = send(session, uri, mime, size, active)
+                    ?: return "Import paused. Check access, free space and connection."
+                if (active()) receipts.edit().putString(key, "$version:$hash").apply()
                 imported++
             }
         }
         return "Last check · $imported confirmed · $skipped skipped"
     }
 
-    private fun send(session: NativeTransport.OutputSession, uri: Uri, mime: String, size: Long, active: () -> Boolean): Boolean {
+    private fun send(session: NativeTransport.OutputSession, uri: Uri, mime: String, size: Long, active: () -> Boolean): String? {
         val id = UUID.randomUUID().toString().replace("-", "")
         val receipt = CompletableFuture<Boolean>()
         waiting = id to receipt
         try {
-            if (!active()) return false
+            if (!active()) return null
+            val uploaded = CompletableFuture<String?>()
             val queued = transport.enqueue {
                 var started = false
                 try {
                     check(active() && !receipt.isDone)
+                    val digest = MessageDigest.getInstance("SHA-256")
                     transport.streamOutboundFile(session, uri, size, JSONObject().put("type", "photo_import")
-                        .put("protocol", 1).put("transfer_id", id).put("size", size).put("mime", mime)) {
+                        .put("protocol", 1).put("transfer_id", id).put("size", size).put("mime", mime), digest) {
                         check(active() && !receipt.isDone)
                         started = true
                     }
+                    uploaded.complete(digest.photoHex())
                 } catch (_: Exception) {
+                    uploaded.complete(null)
                     receipt.complete(false)
                     if (started) runCatching(session.socket::close)
                 }
             }
-            return queued && receipt.get(120, TimeUnit.SECONDS)
+            if (!queued || !receipt.get(120, TimeUnit.SECONDS)) return null
+            return uploaded.get(120, TimeUnit.SECONDS)
         } finally {
             receipt.complete(false)
             waiting = null

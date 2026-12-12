@@ -119,6 +119,7 @@ internal fun NativeTransport.shareFile(uri: Uri, expectedPeer: String, expectedN
 /** Serialize the frame and its bytes on the writer, never switching streams. */
 internal fun NativeTransport.streamOutboundFile(
     session: NativeTransport.OutputSession, uri: Uri, size: Long, header: JSONObject,
+    digest: java.security.MessageDigest? = null,
     beforeHeader: () -> Unit = {},
 ) {
     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -129,6 +130,7 @@ internal fun NativeTransport.streamOutboundFile(
             if (!ownsOutput(session)) throw java.io.IOException("Connection changed")
             val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
             if (count <= 0) throw EOFException("file changed while sharing")
+            digest?.update(buffer, 0, count)
             withPairedOutput(session) { it.write(buffer, 0, count) }
             remaining -= count
         }
