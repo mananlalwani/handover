@@ -431,6 +431,12 @@ private fun NativeTransport.handleShareInbound(
     input: BufferedInputStream,
 ) {
     when (type) {
+        "launch_app" -> {
+            val session = pairedOutput() ?: return
+            val appId = message.opt("app_id") as? String ?: return
+            ContinuePage.receiveApp(context, session, appId) { ownsOutput(session) }
+            broadcast(ACTION_SHARE_RECEIVED, JSONObject().put("kind", "app"))
+        }
         "location_review" -> if (android.os.Build.VERSION.SDK_INT >= 30) LocationRequest.offer(this)
         "compose_mail" -> {
             val peer = serverFingerprint ?: return

@@ -71,6 +71,8 @@ pub enum Method {
     Hello,
     #[serde(rename = "transfers.list")]
     TransfersList,
+    #[serde(rename = "app.launch")]
+    LaunchApp { device_id: DeviceId, app_id: String },
     #[serde(rename = "location.request")]
     RequestLocation { device_id: DeviceId },
     #[serde(rename = "mail.compose")]

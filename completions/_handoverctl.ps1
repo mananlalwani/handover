@@ -186,6 +186,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('launch-app', 'launch-app', [CompletionResultType]::ParameterValue, 'Ask the phone to open an installed launcher app after local confirmation')
             [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
@@ -219,6 +220,11 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         'handoverctl;native;ping' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
+        'handoverctl;native;launch-app' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;native;locate' {
@@ -264,6 +270,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('launch-app', 'launch-app', [CompletionResultType]::ParameterValue, 'Ask the phone to open an installed launcher app after local confirmation')
             [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
@@ -287,6 +294,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;native;help;ping' {
+            break
+        }
+        'handoverctl;native;help;launch-app' {
             break
         }
         'handoverctl;native;help;locate' {
@@ -902,6 +912,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('launch-app', 'launch-app', [CompletionResultType]::ParameterValue, 'Ask the phone to open an installed launcher app after local confirmation')
             [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
@@ -924,6 +935,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;native;ping' {
+            break
+        }
+        'handoverctl;help;native;launch-app' {
             break
         }
         'handoverctl;help;native;locate' {

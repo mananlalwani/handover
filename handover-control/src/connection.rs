@@ -30,6 +30,7 @@ pub enum Request {
     SendLink(DeviceId, String),
     Clipboard(DeviceId, String),
     SendCurrentClipboard(DeviceId),
+    LaunchApp(DeviceId, String),
     Location(DeviceId),
     Capture(DeviceId, String, bool),
     SyncContacts(DeviceId),
@@ -290,6 +291,10 @@ async fn execute(
             Ok(Reply::Share(client.send_file_url_tracked(id, url).await?))
         }
         Request::SendLink(id, url) => Ok(Reply::Share(client.send_url_tracked(id, url).await?)),
+        Request::LaunchApp(id, app_id) => {
+            client.launch_app(id, app_id).await?;
+            Ok(Reply::Accepted)
+        }
         Request::Location(id) => {
             client.request_location(id).await?;
             Ok(Reply::Accepted)

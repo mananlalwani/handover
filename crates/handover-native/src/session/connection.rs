@@ -59,6 +59,7 @@ impl NativeBackend {
             photo_import: _,
             compose_mail,
             location_review,
+            launch_app,
             markup,
             screen_capture,
         } = hello
@@ -89,6 +90,7 @@ impl NativeBackend {
                 markup: false,
                 compose_mail: false,
                 location_review: false,
+                launch_app: false,
                 photo_import: self.downloads_directory.is_some(),
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
@@ -139,6 +141,7 @@ impl NativeBackend {
                 markup,
                 compose_mail,
                 location_review,
+                launch_app,
             },
         )?;
         event(StateEvent::Device(DeviceEvent::Added(added)));

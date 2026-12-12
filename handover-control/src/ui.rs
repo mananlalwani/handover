@@ -950,6 +950,9 @@ impl Window {
                         ) {
                             self.transient_notice("Clipboard request queued for the phone.");
                         }
+                        if matches!(request, Some(Request::LaunchApp(..))) {
+                            self.transient_notice("App request queued. Confirm on the phone. Screen sharing is separate.");
+                        }
                         if matches!(request, Some(Request::Location(..))) {
                             self.transient_notice(
                                 "Location request queued. Review on the phone within two minutes.",

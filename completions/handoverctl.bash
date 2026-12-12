@@ -433,6 +433,9 @@ _handoverctl() {
             handoverctl__subcmd__help__subcmd__native,keep-awake)
                 cmd="handoverctl__subcmd__help__subcmd__native__subcmd__keep__subcmd__awake"
                 ;;
+            handoverctl__subcmd__help__subcmd__native,launch-app)
+                cmd="handoverctl__subcmd__help__subcmd__native__subcmd__launch__subcmd__app"
+                ;;
             handoverctl__subcmd__help__subcmd__native,locate)
                 cmd="handoverctl__subcmd__help__subcmd__native__subcmd__locate"
                 ;;
@@ -637,6 +640,9 @@ _handoverctl() {
             handoverctl__subcmd__native,keep-awake)
                 cmd="handoverctl__subcmd__native__subcmd__keep__subcmd__awake"
                 ;;
+            handoverctl__subcmd__native,launch-app)
+                cmd="handoverctl__subcmd__native__subcmd__launch__subcmd__app"
+                ;;
             handoverctl__subcmd__native,locate)
                 cmd="handoverctl__subcmd__native__subcmd__locate"
                 ;;
@@ -675,6 +681,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__native__subcmd__help,keep-awake)
                 cmd="handoverctl__subcmd__native__subcmd__help__subcmd__keep__subcmd__awake"
+                ;;
+            handoverctl__subcmd__native__subcmd__help,launch-app)
+                cmd="handoverctl__subcmd__native__subcmd__help__subcmd__launch__subcmd__app"
                 ;;
             handoverctl__subcmd__native__subcmd__help,locate)
                 cmd="handoverctl__subcmd__native__subcmd__help__subcmd__locate"
@@ -2356,7 +2365,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__native)
-            opts="peers pending pair unpair ping locate ring lock keep-awake tethering filesystem-list call"
+            opts="peers pending pair unpair ping launch-app locate ring lock keep-awake tethering filesystem-list call"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2398,6 +2407,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__native__subcmd__keep__subcmd__awake)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__native__subcmd__launch__subcmd__app)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3496,7 +3519,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__native)
-            opts="-h --help peers pending pair unpair ping locate ring lock keep-awake tethering filesystem-list call help"
+            opts="-h --help peers pending pair unpair ping launch-app locate ring lock keep-awake tethering filesystem-list call help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3538,7 +3561,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__native__subcmd__help)
-            opts="peers pending pair unpair ping locate ring lock keep-awake tethering filesystem-list call help"
+            opts="peers pending pair unpair ping launch-app locate ring lock keep-awake tethering filesystem-list call help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3594,6 +3617,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__native__subcmd__help__subcmd__keep__subcmd__awake)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__native__subcmd__help__subcmd__launch__subcmd__app)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3735,6 +3772,20 @@ _handoverctl() {
             ;;
         handoverctl__subcmd__native__subcmd__keep__subcmd__awake)
             opts="-h --release --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__native__subcmd__launch__subcmd__app)
+            opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -4114,7 +4165,7 @@ _handoverctl_generated_device_completion() {
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${prev}" in
-        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|locate|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|launch-app|locate|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

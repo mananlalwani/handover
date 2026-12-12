@@ -507,10 +507,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     // Remote input keeps drafts on lost acknowledgements and never sends on expand.
     expand(&ui.body, "Remote input");
     assert!(received.try_recv().is_err());
-    let remote = descendants(&ui.body)
-        .into_iter()
-        .find_map(|w| w.downcast::<gtk::Entry>().ok())
-        .unwrap();
+    let remote = entry_with_placeholder(&ui.body, "Text to type on the phone");
     remote.set_text(&"🦀".repeat(200));
     assert!(
         !button(&ui.body, "Type text").is_sensitive(),
@@ -523,10 +520,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         matches!(received.try_recv().unwrap(),Method::RemoteInputSend {device_id,action:RemoteInputAction::Type,text:Some(text),..} if device_id==device(true).id && text=="hello phone")
     );
     assert!(ui.remote_drafts.borrow().is_empty());
-    let remote = descendants(&ui.body)
-        .into_iter()
-        .find_map(|w| w.downcast::<gtk::Entry>().ok())
-        .unwrap();
+    let remote = entry_with_placeholder(&ui.body, "Text to type on the phone");
     remote.set_text("lost input");
     button(&ui.body, "Type text").emit_clicked();
     spin(|| {
@@ -536,10 +530,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         matches!(received.try_recv().unwrap(),Method::RemoteInputSend {text:Some(text),..} if text=="lost input")
     );
     assert_eq!(ui.remote_drafts.borrow()[&device(true).id], "lost input");
-    let remote = descendants(&ui.body)
-        .into_iter()
-        .find_map(|w| w.downcast::<gtk::Entry>().ok())
-        .unwrap();
+    let remote = entry_with_placeholder(&ui.body, "Text to type on the phone");
     remote.set_text("");
     button(&ui.body, "Left click").emit_clicked();
     spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());

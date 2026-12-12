@@ -9,7 +9,20 @@ pub(crate) struct PhoneFeatures {
     markup: bool,
     compose_mail: bool,
     location_review: bool,
+    launch_app: bool,
 }
+pub fn valid_launcher_id(value: &str) -> bool {
+    value.len() <= 255
+        && value.contains('.')
+        && value.split('.').all(|part| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic())
+                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
 mod capture;
 pub use capture::MarkupSource;
 mod contacts;
@@ -685,54 +698,69 @@ impl NativeBackend {
         Ok(())
     }
 
-    pub fn request_location(&self, peer: &str) -> Result<(), NativeCommandError> {
+    fn queue_phone_request(
+        &self,
+        peer: &str,
+        supported: impl FnOnce(&PhoneFeatures) -> bool,
+        message: Message,
+    ) -> Result<(), NativeCommandError> {
         let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
-        if !inner
-            .phone_features
-            .get(peer)
-            .is_some_and(|f| f.location_review)
-        {
+        if !inner.phone_features.get(peer).is_some_and(supported) {
             return Err(NativeCommandError::Unsupported);
         }
         let queue = inner.outbox.entry(peer.into()).or_default();
         if queue.len() >= MAX_OUTBOX_PER_PEER {
             return Err(NativeCommandError::QueueFull);
         }
-        queue.push(Message::LocationReview {
-            protocol: WIRE_VERSION,
-        });
+        queue.push(message);
         Ok(())
     }
+
+    pub fn request_app(&self, peer: &str, app_id: String) -> Result<(), NativeCommandError> {
+        if !valid_launcher_id(&app_id) {
+            return Err(NativeCommandError::Unsupported);
+        }
+        self.queue_phone_request(
+            peer,
+            |f| f.launch_app,
+            Message::LaunchApp {
+                protocol: WIRE_VERSION,
+                app_id,
+            },
+        )
+    }
+
+    pub fn request_location(&self, peer: &str) -> Result<(), NativeCommandError> {
+        self.queue_phone_request(
+            peer,
+            |f| f.location_review,
+            Message::LocationReview {
+                protocol: WIRE_VERSION,
+            },
+        )
+    }
+
     pub fn compose_mail(
         &self,
         peer: &str,
         subject: String,
         body: String,
     ) -> Result<(), NativeCommandError> {
-        let mut inner = self.lock_inner();
-        if !inner.active.contains_key(peer) {
-            return Err(NativeCommandError::Offline);
-        }
-        if !inner
-            .phone_features
-            .get(peer)
-            .is_some_and(|f| f.compose_mail)
-        {
-            return Err(NativeCommandError::Unsupported);
-        }
-        let queue = inner.outbox.entry(peer.into()).or_default();
-        if queue.len() >= MAX_OUTBOX_PER_PEER || subject.len() > 240 || body.len() > 8192 {
+        if subject.len() > 240 || body.len() > 8192 {
             return Err(NativeCommandError::QueueFull);
         }
-        queue.push(Message::ComposeMail {
-            protocol: WIRE_VERSION,
-            subject,
-            body,
-        });
-        Ok(())
+        self.queue_phone_request(
+            peer,
+            |f| f.compose_mail,
+            Message::ComposeMail {
+                protocol: WIRE_VERSION,
+                subject,
+                body,
+            },
+        )
     }
 
     pub fn send_notification(
@@ -2297,6 +2325,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn launcher_requests_are_package_names_only() {
+        assert!(super::valid_launcher_id("org.example.app_2"));
+        for invalid in [
+            "a",
+            "org..app",
+            "org.example/.Activity",
+            "intent://launch",
+            "org.1bad",
+            "org.example\n",
+        ] {
+            assert!(!super::valid_launcher_id(invalid));
+        }
+    }
     #[test]
     fn native_notification_preserves_device_scoped_identity_and_fields() {
         let notification =

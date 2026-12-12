@@ -28,6 +28,18 @@ class DesktopShareInstrumentedTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val photo = Uri.parse("content://photos.example/item/1")
 
+    @Test fun launchOnlyResolvesInstalledLauncherActivities() {
+        val intent = requireNotNull(ContinuePage.launcherIntent(context, context.packageName))
+        assertEquals(Intent.ACTION_MAIN, intent.action)
+        assertTrue(intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        assertEquals(context.packageName, intent.component?.packageName)
+        assertNull(intent.data)
+        assertNull(intent.extras)
+        assertNull(ContinuePage.launcherIntent(context, "org.example.missing_1412"))
+        assertNull(ContinuePage.launcherIntent(context, "intent://launch"))
+        assertNull(ContinuePage.launcherIntent(context, context.packageName + "/.MainActivity"))
+    }
+
     @Test fun chooserOffersOnlyTheReceivedFileForReading() {
         val chooser = receivedFileChooser(photo, "image/jpeg")
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)

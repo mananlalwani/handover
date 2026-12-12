@@ -542,6 +542,16 @@ async fn native(command: NativeCommand) -> Result<(), CliError> {
             client.device_ping(id).await?;
             println!("Ping queued; use monitor to observe the Android result");
         }
+        NativeCommand::LaunchApp { device, package } => {
+            let id = DeviceId::new(format!(
+                "native:{}",
+                select_native_peer(&mut client, &device).await?
+            ));
+            client.launch_app(id, package).await?;
+            println!(
+                "Launch request queued. Review on the phone. Screen sharing requires separate approval."
+            );
+        }
         NativeCommand::Locate { device } => {
             let id = select_device(&client.devices().await?, &device)?;
             client.request_location(id).await?;

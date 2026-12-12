@@ -55,6 +55,35 @@ impl Window {
             }
             panel.append(&row);
         }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.add_css_class("settings-row");
+        let entry = gtk::Entry::builder()
+            .placeholder_text("Launcher package · org.example.app")
+            .hexpand(true)
+            .max_length(255)
+            .build();
+        let launch = gtk::Button::with_label("Ask to open app");
+        row.set_sensitive(ready);
+        launch.set_sensitive(false);
+        let button = launch.downgrade();
+        entry.connect_changed(move |value| {
+            if let Some(button) = button.upgrade() {
+                button.set_sensitive(!value.text().trim().is_empty());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let device = id.clone();
+        row.append(&entry);
+        launch.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.request(Request::LaunchApp(
+                    device.clone(),
+                    entry.text().trim().to_owned(),
+                ));
+            }
+        });
+        row.append(&launch);
+        panel.append(&row);
         panel
     }
 

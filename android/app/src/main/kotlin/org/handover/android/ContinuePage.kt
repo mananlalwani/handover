@@ -18,7 +18,29 @@ internal object ContinuePage {
     private const val TIMEOUT = 15 * 60 * 1000L
     private const val NOTICE = 7312
     data class Page(val id: String, val peer: String, val url: String, val origin: String,
-                    val title: String, val expires: Long, val draft: String? = null)
+                    val title: String, val expires: Long, val draft: String? = null,
+                    val launch: AppRequest? = null)
+    class AppRequest(val packageName: String, val connected: () -> Boolean)
+
+    private val launcherId = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+
+    internal fun launcherIntent(context: Context, appId: String): Intent? {
+        if (appId.length > 255 || !launcherId.matches(appId)) return null
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appId)
+        val info = context.packageManager.queryIntentActivities(intent, 0)
+            .firstOrNull { it.activityInfo.packageName == appId && it.activityInfo.exported && it.activityInfo.enabled }
+            ?.activityInfo ?: return null
+        return intent.setClassName(appId, info.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    }
+
+    @Synchronized fun receiveApp(context: Context, session: NativeTransport.OutputSession, appId: String,
+                                 connected: () -> Boolean) {
+        if (!connected() || appId.length > 255 || !launcherId.matches(appId)) return
+        val app = AppRequest(appId, connected)
+        offer(context, Page(UUID.randomUUID().toString(), session.fingerprint, "", "Open phone app",
+            appId, SystemClock.elapsedRealtime() + TIMEOUT, launch = app))
+    }
     private var pending: Page? = null
     private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var expiry: Runnable? = null
@@ -46,7 +68,9 @@ internal object ContinuePage {
         val app = context.applicationContext
         val key = page.id
         expiry = Runnable { dismiss(app, key) }.also { handler.postDelayed(it, TIMEOUT) }
-        val intent = Intent(context, ContinuePageActivity::class.java).setAction(page.id)
+        val intent = if (page.launch != null) {
+            Intent(context, MainActivity::class.java).setAction(page.id)
+        } else Intent(context, ContinuePageActivity::class.java).setAction(page.id)
         val tap = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = NativeTransport.SHARE_CHANNEL
@@ -63,9 +87,13 @@ internal object ContinuePage {
     @Synchronized fun current(context: Context): Page? {
         val page = pending ?: return null
         if (page.peer == NativeTransport.trustedPeerFingerprint(context) &&
-            SystemClock.elapsedRealtime() < page.expires) return page
+            page.launch?.connected?.invoke() != false && SystemClock.elapsedRealtime() < page.expires) return page
         clear(context)
         return null
+    }
+
+    @Synchronized fun clearApp(context: Context) {
+        if (pending?.launch != null) clear(context)
     }
 
     @Synchronized fun clear(context: Context) {
@@ -82,13 +110,18 @@ internal object ContinuePage {
     @Synchronized fun open(activity: Activity, id: String?) {
         val page = current(activity)?.takeIf { it.id == id } ?: return
         try {
-            val target = if (page.draft != null) {
+            val target = if (page.launch != null) {
+                if (activity.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return
+                launcherIntent(activity, page.launch.packageName) ?: throw android.content.ActivityNotFoundException()
+            } else if (page.draft != null) {
                 Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
                     .putExtra(Intent.EXTRA_SUBJECT, page.title)
                     .putExtra(Intent.EXTRA_TEXT, page.draft)
             } else Intent(Intent.ACTION_VIEW, Uri.parse(page.url)).addCategory(Intent.CATEGORY_BROWSABLE)
             activity.startActivity(target)
             dismiss(activity, page.id)
+        } catch (_: SecurityException) {
+            android.widget.Toast.makeText(activity, "Android blocked this launch", android.widget.Toast.LENGTH_SHORT).show()
         } catch (_: android.content.ActivityNotFoundException) {
             android.widget.Toast.makeText(activity, "No compatible app available", android.widget.Toast.LENGTH_SHORT).show()
         }

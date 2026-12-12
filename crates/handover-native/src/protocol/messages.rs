@@ -242,6 +242,8 @@ pub(crate) enum Message {
         #[serde(default)]
         location_review: bool,
         #[serde(default)]
+        launch_app: bool,
+        #[serde(default)]
         markup: bool,
         id: String,
         name: String,
@@ -652,6 +654,10 @@ pub(crate) enum Message {
         size: u64,
         mime: String,
     },
+    LaunchApp {
+        protocol: u32,
+        app_id: String,
+    },
     LocationReview {
         protocol: u32,
     },
@@ -803,6 +809,7 @@ impl Message {
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
             | Self::PhotoImport { protocol, .. }
+            | Self::LaunchApp { protocol, .. }
             | Self::LocationReview { protocol, .. }
             | Self::ComposeMail { protocol, .. }
             | Self::CaptureRequest { protocol, .. }

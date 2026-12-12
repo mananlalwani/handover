@@ -732,6 +732,15 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::LaunchApp { device_id, app_id } => {
+            if !handover_native::valid_launcher_id(&app_id) {
+                return err(
+                    ErrorCode::InvalidResource,
+                    "Expected a launcher package name",
+                );
+            }
+            native_device_cmd(&device_id, "app launch", |n, id| n.request_app(id, app_id))
+        }
         Method::RequestLocation { device_id } => {
             native_device_cmd(&device_id, "location request", |n, id| {
                 n.request_location(id)

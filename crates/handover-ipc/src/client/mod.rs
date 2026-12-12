@@ -272,6 +272,14 @@ impl Client {
             .await
     }
 
+    pub async fn launch_app(
+        &mut self,
+        device_id: DeviceId,
+        app_id: String,
+    ) -> Result<(), IpcError> {
+        self.request_accepted(Method::LaunchApp { device_id, app_id })
+            .await
+    }
     pub async fn request_location(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
         self.request_accepted(Method::RequestLocation { device_id })
             .await

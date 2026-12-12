@@ -340,6 +340,8 @@ pub enum NativeCommand {
         #[arg(value_name = "DEVICE")]
         device: String,
     },
+    /// Ask the phone to open an installed launcher app after local confirmation.
+    LaunchApp { device: String, package: String },
     /// Ask for a one-time approximate location, subject to phone review.
     Locate { device: String },
     /// Ring and vibrate a native device selected by name or ID.
