@@ -1,4 +1,5 @@
 mod browser_host;
+mod hotspot;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -89,6 +90,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Some(Command::JoinHotspot { uuid }) => hotspot::join(&uuid).map_err(CliError::Io),
         Some(Command::BrowserHost) => browser_host::run().await.map_err(CliError::Io),
         Some(Command::Status { json, waybar }) => status(json, waybar).await,
         Some(Command::Remote { command }) => remote(command).await,

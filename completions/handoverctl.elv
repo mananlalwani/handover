@@ -22,6 +22,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand --help 'Print help (see more with ''--help'')'
             cand -V 'Print version'
             cand --version 'Print version'
+            cand join-hotspot 'Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi'
             cand browser-host 'browser-host'
             cand status 'Show an overview of daemon health, devices, audio streams, and messaging'
             cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
@@ -50,6 +51,10 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;join-hotspot'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
         }
         &'handoverctl;browser-host'= {
             cand -h 'Print help'
@@ -670,6 +675,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;messages;help;help'= {
         }
         &'handoverctl;help'= {
+            cand join-hotspot 'Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi'
             cand browser-host 'browser-host'
             cand status 'Show an overview of daemon health, devices, audio streams, and messaging'
             cand remote 'View a phone screen after approval, or inspect/stop remote sessions'
@@ -698,6 +704,8 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand calls 'Print current normalized call state for one device'
             cand messages 'Inspect and use messaging accounts and conversations'
             cand help 'Print this message or the help of the given subcommand(s)'
+        }
+        &'handoverctl;help;join-hotspot'= {
         }
         &'handoverctl;help;browser-host'= {
         }

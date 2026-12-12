@@ -26,6 +26,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi.
+    JoinHotspot { uuid: String },
     #[command(hide = true)]
     BrowserHost,
     /// Show an overview of daemon health, devices, audio streams, and messaging.

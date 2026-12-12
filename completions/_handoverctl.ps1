@@ -25,6 +25,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('join-hotspot', 'join-hotspot', [CompletionResultType]::ParameterValue, 'Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi')
             [CompletionResult]::new('browser-host', 'browser-host', [CompletionResultType]::ParameterValue, 'browser-host')
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show an overview of daemon health, devices, audio streams, and messaging')
             [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
@@ -53,6 +54,11 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;join-hotspot' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;browser-host' {
@@ -829,6 +835,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help' {
+            [CompletionResult]::new('join-hotspot', 'join-hotspot', [CompletionResultType]::ParameterValue, 'Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi')
             [CompletionResult]::new('browser-host', 'browser-host', [CompletionResultType]::ParameterValue, 'browser-host')
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show an overview of daemon health, devices, audio streams, and messaging')
             [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
@@ -857,6 +864,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;help;join-hotspot' {
             break
         }
         'handoverctl;help;browser-host' {

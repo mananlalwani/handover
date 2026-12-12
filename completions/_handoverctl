@@ -28,7 +28,14 @@ _handoverctl() {
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:handoverctl-command-$line[1]:"
         case $line[1] in
-            (browser-host)
+            (join-hotspot)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':uuid:_default' \
+&& ret=0
+;;
+(browser-host)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -1118,7 +1125,11 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:handoverctl-help-command-$line[1]:"
         case $line[1] in
-            (browser-host)
+            (join-hotspot)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(browser-host)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1562,6 +1573,7 @@ esac
 (( $+functions[_handoverctl_commands] )) ||
 _handoverctl_commands() {
     local commands; commands=(
+'join-hotspot:Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi' \
 'browser-host:' \
 'status:Show an overview of daemon health, devices, audio streams, and messaging' \
 'remote:View a phone screen after approval, or inspect/stop remote sessions' \
@@ -1914,6 +1926,7 @@ _handoverctl__subcmd__directions_commands() {
 (( $+functions[_handoverctl__subcmd__help_commands] )) ||
 _handoverctl__subcmd__help_commands() {
     local commands; commands=(
+'join-hotspot:Join a saved NetworkManager Wi-Fi profile by UUID after enabling the phone hotspot. May disconnect current Wi-Fi' \
 'browser-host:' \
 'status:Show an overview of daemon health, devices, audio streams, and messaging' \
 'remote:View a phone screen after approval, or inspect/stop remote sessions' \
@@ -2119,6 +2132,11 @@ _handoverctl__subcmd__help__subcmd__directions_commands() {
 _handoverctl__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help help commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__join-hotspot_commands] )) ||
+_handoverctl__subcmd__help__subcmd__join-hotspot_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help join-hotspot commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__markup_commands] )) ||
 _handoverctl__subcmd__help__subcmd__markup_commands() {
@@ -2428,6 +2446,11 @@ _handoverctl__subcmd__help__subcmd__send-url_commands() {
 _handoverctl__subcmd__help__subcmd__status_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help status commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__join-hotspot_commands] )) ||
+_handoverctl__subcmd__join-hotspot_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl join-hotspot commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__markup_commands] )) ||
 _handoverctl__subcmd__markup_commands() {

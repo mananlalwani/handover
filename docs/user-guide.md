@@ -43,6 +43,10 @@ If you opened Google Messages in a web browser, close that tab and choose **Reco
 - **Contacts and recent activity** — After a chunked sync, the phone observes contact changes for that connection. Search a selected phone by name, email or number, or run “handoverctl contacts find DEVICE QUERY”. The Calls page shows up to 20 observed phase changes per connection. These contain no call log, caller numbers or inferred outcomes.
 - **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 
+## Join a saved internet hotspot
+
+Enable tethering on the phone. If it is already connected to Handover, the tethering action can open Android settings. Otherwise enable it directly on the phone. Join once using Linux Wi-Fi settings to save the credentials. Find the profile UUID with `nmcli connection show`. For later connections run `handoverctl join-hotspot UUID` even when the daemon is offline. This can disconnect the current Wi-Fi. The command checks the selected IPv4 route locally. Carrier service, DNS and internet reachability remain unverified.
+
 ## Guest transfers
 
 Run `handover-guest receive LOCAL_IPV4 DIRECTORY` on Linux with an existing folder and a private LAN address. Requires Python 3 and OpenSSL. Install `qrencode` for Android. Keep the displayed invitation private. It pins a temporary TLS certificate and expires in two minutes.

@@ -61,6 +61,9 @@ _handoverctl() {
             handoverctl,help)
                 cmd="handoverctl__subcmd__help"
                 ;;
+            handoverctl,join-hotspot)
+                cmd="handoverctl__subcmd__join__subcmd__hotspot"
+                ;;
             handoverctl,markup)
                 cmd="handoverctl__subcmd__markup"
                 ;;
@@ -264,6 +267,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,help)
                 cmd="handoverctl__subcmd__help__subcmd__help"
+                ;;
+            handoverctl__subcmd__help,join-hotspot)
+                cmd="handoverctl__subcmd__help__subcmd__join__subcmd__hotspot"
                 ;;
             handoverctl__subcmd__help,markup)
                 cmd="handoverctl__subcmd__help__subcmd__markup"
@@ -743,7 +749,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version join-hotspot browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1525,7 +1531,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help)
-            opts="browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="join-hotspot browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1959,6 +1965,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__join__subcmd__hotspot)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2703,6 +2723,20 @@ _handoverctl() {
         handoverctl__subcmd__help__subcmd__status)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__join__subcmd__hotspot)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
