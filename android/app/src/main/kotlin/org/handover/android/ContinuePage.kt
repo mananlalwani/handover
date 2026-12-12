@@ -19,7 +19,19 @@ internal object ContinuePage {
     private const val NOTICE = 7312
     data class Page(val id: String, val peer: String, val url: String, val origin: String,
                     val title: String, val expires: Long, val draft: String? = null,
-                    val launch: AppRequest? = null)
+                    val launch: AppRequest? = null) {
+        // Only strip the leading page selector emitted by handoverctl. Preserve
+        // escaping, query parameters and any other reader-specific options.
+        fun withoutPageNumber(): String? {
+            val raw = url.substringAfter('#', "")
+            val page = raw.substringBefore('&').removePrefix("page=").toUIntOrNull() ?: return null
+            if (!raw.startsWith("page=") || page == 0u ||
+                title != "PDF · page $page") return null
+            val other = raw.substringAfter('&', "")
+            return url.substringBefore('#') + if (other.isEmpty()) "" else "#$other"
+        }
+    }
+
     class AppRequest(val packageName: String, val connected: () -> Boolean)
 
     private val launcherId = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
@@ -68,7 +80,7 @@ internal object ContinuePage {
         val app = context.applicationContext
         val key = page.id
         expiry = Runnable { dismiss(app, key) }.also { handler.postDelayed(it, TIMEOUT) }
-        val intent = if (page.launch != null) {
+        val intent = if (page.launch != null || page.withoutPageNumber() != null) {
             Intent(context, MainActivity::class.java).setAction(page.id)
         } else Intent(context, ContinuePageActivity::class.java).setAction(page.id)
         val tap = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
@@ -107,8 +119,10 @@ internal object ContinuePage {
         if (pending?.id == id) clear(context)
     }
 
-    @Synchronized fun open(activity: Activity, id: String?) {
+    @Synchronized fun open(activity: Activity, id: String?, normalDocument: Boolean = false) {
         val page = current(activity)?.takeIf { it.id == id } ?: return
+        val fallback = page.withoutPageNumber()
+        val url = if (normalDocument) fallback ?: return else page.url
         try {
             val target = if (page.launch != null) {
                 if (activity.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return
@@ -117,9 +131,10 @@ internal object ContinuePage {
                 Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
                     .putExtra(Intent.EXTRA_SUBJECT, page.title)
                     .putExtra(Intent.EXTRA_TEXT, page.draft)
-            } else Intent(Intent.ACTION_VIEW, Uri.parse(page.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            } else Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
             activity.startActivity(target)
-            dismiss(activity, page.id)
+            // Android cannot tell us whether a reader honored the fragment.
+            if (normalDocument || fallback == null) dismiss(activity, page.id)
         } catch (_: SecurityException) {
             android.widget.Toast.makeText(activity, "Android blocked this launch", android.widget.Toast.LENGTH_SHORT).show()
         } catch (_: android.content.ActivityNotFoundException) {

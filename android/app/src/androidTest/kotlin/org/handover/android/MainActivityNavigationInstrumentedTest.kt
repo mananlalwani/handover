@@ -24,6 +24,46 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun pdfFallbackKeepsTheSameDocumentWhenTheReaderIgnoresThePage() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val prefs = context.getSharedPreferences("handover_native_peers", android.content.Context.MODE_PRIVATE)
+        val previous = prefs.getString(NativeTransport.PIN_KEY, null)
+        val requests = mutableListOf<String>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != android.content.Intent.ACTION_VIEW) return null
+                requests.add(intent.dataString.orEmpty())
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            val document = "https://example.org/a%20b.pdf?query=x%26y"
+            prefs.edit().putString(NativeTransport.PIN_KEY, "pdf-test").commit()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    ContinuePage.receive(context, "pdf-test", "$document#page=7&zoom=90", "PDF · page 7")
+                    activity.refreshStatus()
+                    fun click(label: String) {
+                        views(activity.pageHost).filterIsInstance<TextView>()
+                            .first { it.isShown && it.text.toString() == label }.performClick()
+                    }
+                    click("Open at requested page")
+                    assertEquals(listOf("$document#page=7&zoom=90"), requests)
+                    click("Open without page number")
+                    assertEquals(listOf("$document#page=7&zoom=90", "$document#zoom=90"), requests)
+                    assertEquals(null, ContinuePage.current(context))
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            ContinuePage.clear(context)
+            prefs.edit().putString(NativeTransport.PIN_KEY, previous).commit()
+        }
+    }
+
+    @Test
     fun everyHomeDestinationOpensAndReturnsWithoutLosingHomePosition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

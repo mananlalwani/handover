@@ -177,14 +177,20 @@ class MainActivity : android.app.Activity() {
         continueCard.removeCallbacks(expirePage)
         continueCard.removeAllViews()
         if (page == null) return
+        val pdf = page.withoutPageNumber() != null
         continueCard.addView(panel(
             sectionTitle("Continue from Linux · ${page.peer.take(8)}"),
             TextView(this).apply { text = "${page.origin}\n${page.title}".trimEnd() },
             actionButton(when {
+                pdf -> "Open at requested page"
                 page.launch != null -> "Open app"
                 page.draft != null -> "Compose email"
                 else -> "Open link"
             }) { ContinuePage.open(this, page.id); refreshPage() },
+            actionButton("Open without page number") {
+                ContinuePage.open(this, page.id, normalDocument = true)
+                refreshPage()
+            }.apply { if (!pdf) visibility = android.view.View.GONE },
             actionButton("Dismiss") { ContinuePage.dismiss(this, page.id); refreshPage() }
         ))
         continueCard.postDelayed(expirePage, (page.expires - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1))
