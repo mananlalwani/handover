@@ -25,6 +25,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('browser-host', 'browser-host', [CompletionResultType]::ParameterValue, 'browser-host')
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show an overview of daemon health, devices, audio streams, and messaging')
             [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
             [CompletionResult]::new('audio', 'audio', [CompletionResultType]::ParameterValue, 'Stream laptop output to a paired phone')
@@ -34,6 +35,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('contacts', 'contacts', [CompletionResultType]::ParameterValue, 'List or request an on-demand native contacts snapshot')
             [CompletionResult]::new('media', 'media', [CompletionResultType]::ParameterValue, 'List media sessions, or send one playback command')
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
+            [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
             [CompletionResult]::new('notify', 'notify', [CompletionResultType]::ParameterValue, 'Send a notification to one native phone')
             [CompletionResult]::new('clipboard', 'clipboard', [CompletionResultType]::ParameterValue, 'Set the clipboard on one native phone')
@@ -46,6 +48,11 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;browser-host' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;status' {
@@ -395,6 +402,12 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         'handoverctl;monitor' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
+        'handoverctl;continue-page' {
+            [CompletionResult]::new('--title', '--title', [CompletionResultType]::ParameterName, 'title')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;send-url' {
@@ -753,6 +766,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help' {
+            [CompletionResult]::new('browser-host', 'browser-host', [CompletionResultType]::ParameterValue, 'browser-host')
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show an overview of daemon health, devices, audio streams, and messaging')
             [CompletionResult]::new('remote', 'remote', [CompletionResultType]::ParameterValue, 'View a phone screen after approval, or inspect/stop remote sessions')
             [CompletionResult]::new('audio', 'audio', [CompletionResultType]::ParameterValue, 'Stream laptop output to a paired phone')
@@ -762,6 +776,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('contacts', 'contacts', [CompletionResultType]::ParameterValue, 'List or request an on-demand native contacts snapshot')
             [CompletionResult]::new('media', 'media', [CompletionResultType]::ParameterValue, 'List media sessions, or send one playback command')
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
+            [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
             [CompletionResult]::new('notify', 'notify', [CompletionResultType]::ParameterValue, 'Send a notification to one native phone')
             [CompletionResult]::new('clipboard', 'clipboard', [CompletionResultType]::ParameterValue, 'Set the clipboard on one native phone')
@@ -774,6 +789,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('calls', 'calls', [CompletionResultType]::ParameterValue, 'Print current normalized call state for one device')
             [CompletionResult]::new('messages', 'messages', [CompletionResultType]::ParameterValue, 'Inspect and use messaging accounts and conversations')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'handoverctl;help;browser-host' {
             break
         }
         'handoverctl;help;status' {
@@ -905,6 +923,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;monitor' {
+            break
+        }
+        'handoverctl;help;continue-page' {
             break
         }
         'handoverctl;help;send-url' {

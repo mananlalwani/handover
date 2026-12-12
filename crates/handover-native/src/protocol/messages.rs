@@ -229,6 +229,8 @@ pub(crate) enum Message {
         volume_control: bool,
         #[serde(default)]
         screen_capture: bool,
+        #[serde(default)]
+        pages: bool,
         id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -631,6 +633,8 @@ pub(crate) enum Message {
         failure: Option<DeviceCommandFailure>,
     },
     ShareUrl {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_title: Option<String>,
         protocol: u32,
         transfer_id: String,
         url: String,

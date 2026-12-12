@@ -15,6 +15,7 @@ pub enum Request {
     ViewPhoneScreen(DeviceId),
     Pairing,
     Contacts,
+    PageAction(String, bool),
     Transfers,
     ClipboardHistory,
     PinClipboard(u64, bool),
@@ -141,6 +142,10 @@ async fn execute(
             client.native_pairing_info().await?,
         )),
         Request::Contacts => Ok(Reply::Contacts(client.contacts().await?)),
+        Request::PageAction(id, open) => {
+            client.page_action(id, open).await?;
+            Ok(Reply::Accepted)
+        }
         Request::Transfers => Ok(Reply::Transfers(client.transfer_activity().await?)),
         Request::ClipboardHistory => Ok(Reply::ClipboardHistory(
             client.clipboard_history().await?,

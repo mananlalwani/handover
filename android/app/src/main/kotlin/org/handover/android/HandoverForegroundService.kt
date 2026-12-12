@@ -70,7 +70,7 @@ class HandoverForegroundService : Service() {
         ACTION_CONNECT -> transport.connectTo(intent.getStringExtra(EXTRA_ADDRESS).orEmpty()).let { START_STICKY }
         ACTION_SHARE_URL -> {
             if (!transport.shareUrl(intent.getStringExtra(EXTRA_URL).orEmpty(),
-                    intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty())) {
+                    intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty(), intent.getStringExtra(Intent.EXTRA_TITLE))) {
                 sendBroadcast(Intent(ACTION_SHARE_QUEUE_FAILED).setPackage(packageName))
             }
             START_STICKY

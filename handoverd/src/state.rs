@@ -77,6 +77,7 @@ impl StateStore {
                 changed: true,
                 changes: vec![StateChange::DeviceVolumeResult(result)],
             },
+            StateEvent::PagesChanged => ApplyOutcome::unchanged(),
             StateEvent::ShareReceived(share) => {
                 self.transfer_activity
                     .record(handover_core::TransferActivityEvent::Received {

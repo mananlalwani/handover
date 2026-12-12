@@ -551,6 +551,7 @@ pub enum StateEvent {
     DeviceVolumeResult(DeviceVolumeResult),
     CallAudioControls(CallAudioControls),
     FileDownload(FileDownload),
+    PagesChanged,
     ShareReceived(ReceivedShare),
     ShareProgress(ShareProgress),
     ShareResult(ShareResult),
@@ -690,8 +691,18 @@ impl MediaCommand {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SharedResource {
-    File { path: String },
-    Url { url: String },
+    File {
+        path: String,
+    },
+    Url {
+        url: String,
+    },
+    Page {
+        id: String,
+        url: String,
+        title: String,
+        origin: String,
+    },
 }
 
 /// A transient incoming share event, not a transfer-progress record.

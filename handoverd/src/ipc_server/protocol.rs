@@ -98,6 +98,7 @@ pub(crate) fn message_from_event(event: StateEvent) -> ServerMessage {
             ServerMessage::new(ServerPayload::DeviceVolumeResult { result })
         }
         StateEvent::Messaging(event) => ServerMessage::from_messaging_event(event),
+        StateEvent::PagesChanged => ServerMessage::new(ServerPayload::PagesChanged),
         StateEvent::ShareReceived(share) => {
             ServerMessage::new(ServerPayload::ShareReceived { share })
         }

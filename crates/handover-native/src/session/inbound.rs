@@ -237,8 +237,15 @@ impl SessionLoop<'_> {
                 protocol: WIRE_VERSION,
                 transfer_id,
                 url,
+                page_title,
             } => {
-                if !valid_transfer_id(&transfer_id) || !valid_share_url(&url) {
+                let origin = page_title
+                    .as_deref()
+                    .and_then(|t| crate::page_origin(&url, t));
+                if !valid_transfer_id(&transfer_id)
+                    || !valid_share_url(&url)
+                    || page_title.is_some() != origin.is_some()
+                {
                     write_frame(
                         self.tls,
                         &Message::ShareResult {
@@ -252,7 +259,15 @@ impl SessionLoop<'_> {
                 }
                 (self.event)(StateEvent::ShareReceived(ReceivedShare {
                     device_id: DeviceId::new(format!("native:{}", self.id)),
-                    resource: SharedResource::Url { url },
+                    resource: match page_title.zip(origin) {
+                        Some((title, origin)) => SharedResource::Page {
+                            id: crate::new_transfer_id()?,
+                            url,
+                            title,
+                            origin,
+                        },
+                        None => SharedResource::Url { url },
+                    },
                 }));
                 write_frame(
                     self.tls,

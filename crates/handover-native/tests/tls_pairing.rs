@@ -1083,6 +1083,42 @@ fn wait_share_result(harness: &Harness, id: &str) -> handover_core::ShareResult 
 }
 
 #[test]
+fn page_metadata_preserves_fragments_and_old_peers_receive_plain_urls() {
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    let url = "https://example.org/a#chapter";
+    harness
+        .backend
+        .share_page(&client.fingerprint, url.into(), Some("Chapter".into()))
+        .unwrap();
+    let sent = recv(&mut peer);
+    assert_eq!(sent["url"], url);
+    assert!(sent.get("page_title").is_none());
+    for (value, status) in [
+        (url, "completed"),
+        ("https://user:pass@example.org", "failed"),
+        ("intent://open", "failed"),
+    ] {
+        send(
+            &mut peer,
+            serde_json::json!({"type":"share_url","protocol":1,"transfer_id":"00112233445566778899aabbccddeeff","url":value,"page_title":"Chapter"}),
+        );
+        assert_eq!(recv(&mut peer)["status"], status);
+    }
+    while let Ok(event) = harness.events.recv_timeout(Duration::from_secs(3)) {
+        if let StateEvent::ShareReceived(share) = event {
+            assert!(
+                matches!(share.resource,handover_core::SharedResource::Page{url:page_url,origin,title,..} if page_url==url && origin=="https://example.org" && title=="Chapter")
+            );
+            return;
+        }
+    }
+    panic!("missing page");
+}
+
+#[test]
 fn native_share_result_requires_matching_receiver_ack_and_disconnect_fails_pending() {
     let harness = harness();
     let client = test_identity();

@@ -28,7 +28,13 @@ _handoverctl() {
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:handoverctl-command-$line[1]:"
         case $line[1] in
-            (status)
+            (browser-host)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(status)
 _arguments "${_arguments_options[@]}" : \
 '(--waybar)--json[Output the status snapshot as JSON]' \
 '(--json)--waybar[Output a single-line JSON payload formatted for Waybar custom modules]' \
@@ -532,6 +538,15 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(continue-page)
+_arguments "${_arguments_options[@]}" : \
+'--title=[]:TITLE:_default' \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+':url:_default' \
+&& ret=0
+;;
 (send-url)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -1025,7 +1040,11 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:handoverctl-help-command-$line[1]:"
         case $line[1] in
-            (status)
+            (browser-host)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1222,6 +1241,10 @@ _arguments "${_arguments_options[@]}" : \
 esac
 ;;
 (monitor)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(continue-page)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1429,6 +1452,7 @@ esac
 (( $+functions[_handoverctl_commands] )) ||
 _handoverctl_commands() {
     local commands; commands=(
+'browser-host:' \
 'status:Show an overview of daemon health, devices, audio streams, and messaging' \
 'remote:View a phone screen after approval, or inspect/stop remote sessions' \
 'audio:Stream laptop output to a paired phone' \
@@ -1438,6 +1462,7 @@ _handoverctl_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
 'clipboard:Set the clipboard on one native phone' \
@@ -1531,6 +1556,11 @@ _handoverctl__subcmd__audio__subcmd__status_commands() {
 _handoverctl__subcmd__audio__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl audio stop commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__browser-host_commands] )) ||
+_handoverctl__subcmd__browser-host_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl browser-host commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__calls_commands] )) ||
 _handoverctl__subcmd__calls_commands() {
@@ -1686,6 +1716,11 @@ _handoverctl__subcmd__contacts__subcmd__sync_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl contacts sync commands' commands "$@"
 }
+(( $+functions[_handoverctl__subcmd__continue-page_commands] )) ||
+_handoverctl__subcmd__continue-page_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl continue-page commands' commands "$@"
+}
 (( $+functions[_handoverctl__subcmd__custom_commands] )) ||
 _handoverctl__subcmd__custom_commands() {
     local commands; commands=(
@@ -1737,6 +1772,7 @@ _handoverctl__subcmd__devices_commands() {
 (( $+functions[_handoverctl__subcmd__help_commands] )) ||
 _handoverctl__subcmd__help_commands() {
     local commands; commands=(
+'browser-host:' \
 'status:Show an overview of daemon health, devices, audio streams, and messaging' \
 'remote:View a phone screen after approval, or inspect/stop remote sessions' \
 'audio:Stream laptop output to a paired phone' \
@@ -1746,6 +1782,7 @@ _handoverctl__subcmd__help_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
 'clipboard:Set the clipboard on one native phone' \
@@ -1796,6 +1833,11 @@ _handoverctl__subcmd__help__subcmd__audio__subcmd__status_commands() {
 _handoverctl__subcmd__help__subcmd__audio__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help audio stop commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__browser-host_commands] )) ||
+_handoverctl__subcmd__help__subcmd__browser-host_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help browser-host commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__calls_commands] )) ||
 _handoverctl__subcmd__help__subcmd__calls_commands() {
@@ -1876,6 +1918,11 @@ _handoverctl__subcmd__help__subcmd__contacts__subcmd__list_commands() {
 _handoverctl__subcmd__help__subcmd__contacts__subcmd__sync_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help contacts sync commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__continue-page_commands] )) ||
+_handoverctl__subcmd__help__subcmd__continue-page_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help continue-page commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__custom_commands] )) ||
 _handoverctl__subcmd__help__subcmd__custom_commands() {
@@ -2775,7 +2822,7 @@ _handoverctl_live_devices() {
 }
 _handoverctl_generated_device_completion() {
     case "${words[CURRENT-1]}" in
-        send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

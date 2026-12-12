@@ -1407,6 +1407,35 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     );
     assert!(ui.model.borrow().notice.contains("accepted"));
     assert!(has_text(&ui.body, "Received by phone"));
+    ui.model.borrow_mut().transfers.insert(
+        0,
+        TransferActivity {
+            sequence: 100,
+            observed_at_ms: 1_800_000_000_001,
+            event: TransferActivityEvent::Received {
+                share: handover_core::ReceivedShare {
+                    device_id: device(true).id,
+                    resource: SharedResource::Page {
+                        id: "fixture-page".into(),
+                        origin: "https://example.org".into(),
+                        title: "Chapter one".into(),
+                        url: "https://example.org/#one".into(),
+                    },
+                },
+            },
+        },
+    );
+    ui.render();
+    assert!(has_text(&ui.body, "https://example.org\nChapter one"));
+    button(&ui.body, "Continue in browser").emit_clicked();
+    spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());
+    assert_eq!(
+        received.try_recv().unwrap(),
+        Method::PageAction {
+            id: "fixture-page".into(),
+            open: true
+        }
+    );
     // Review clipboard contents explicitly, then lose the reply after the fixture consumes the command.
     ui.window.clipboard().set_text("Fictional clipboard text");
     button(&ui.body, "Send clipboard text").emit_clicked();

@@ -8,7 +8,7 @@ import android.net.Uri
 /** A user-confirmed share to the one paired desktop, using existing transfers. */
 internal sealed class DesktopShare {
     data class Files(val uris: List<Uri>) : DesktopShare()
-    data class Url(val value: String) : DesktopShare()
+    data class Url(val value: String, val title: String? = null) : DesktopShare()
 
     fun serviceIntents(context: Context, expectedPeer: String? = null, names: List<String> = emptyList()): List<Intent> = when (this) {
         is Files -> uris.mapIndexed { index, uri ->
@@ -23,6 +23,7 @@ internal sealed class DesktopShare {
         is Url -> listOf(Intent(context, HandoverForegroundService::class.java)
             .setAction(HandoverForegroundService.ACTION_SHARE_URL)
             .putExtra(HandoverForegroundService.EXTRA_URL, value)
+            .putExtra(Intent.EXTRA_TITLE, title)
             .putExtra(HandoverForegroundService.EXTRA_EXPECTED_PEER, expectedPeer))
     }
 
@@ -66,7 +67,13 @@ internal sealed class DesktopShare {
                         files(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(::listOf))
                     } else {
                         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
-                        text?.takeIf { NativeTransport.isValidShareUrl(it) }?.let(::Url)
+                        text?.takeIf { NativeTransport.isValidShareUrl(it) }?.let { url ->
+                            val title = if (ContinuePage.isWebPage(url)) {
+                                (intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TITLE))
+                                    ?.take(240)?.toString()?.filterNot { it.isISOControl() }.orEmpty()
+                            } else null
+                            Url(url, title)
+                        }
                     }
                 }
                 else -> null

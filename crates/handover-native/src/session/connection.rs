@@ -33,6 +33,7 @@ pub(super) struct SessionLoop<'a> {
     last_ping: Instant,
     session_started: Instant,
     snapshot_retry_sent: bool,
+    pages: bool,
 }
 
 impl NativeBackend {
@@ -52,6 +53,7 @@ impl NativeBackend {
             pair_commit,
             files_v2,
             volume_control,
+            pages,
             screen_capture,
         } = hello
         else {
@@ -76,6 +78,7 @@ impl NativeBackend {
                 trusted_server_id: None,
                 files_v2: true,
                 volume_control: true,
+                pages: true,
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },
@@ -132,6 +135,7 @@ impl NativeBackend {
             last_dev_update: None,
             last_ping: now,
             session_started: now,
+            pages,
             snapshot_retry_sent: false,
         };
         runner.run()
@@ -319,7 +323,14 @@ impl SessionLoop<'_> {
     fn drain_outbox(&mut self) -> Result<(), NativeError> {
         let (outbound, latest_generation) = {
             let mut inner = self.backend.lock_inner();
-            let outbound = inner.outbox.remove(&self.id).unwrap_or_default();
+            let mut outbound = inner.outbox.remove(&self.id).unwrap_or_default();
+            if !self.pages {
+                for message in &mut outbound {
+                    if let Message::ShareUrl { page_title, .. } = message {
+                        *page_title = None;
+                    }
+                }
+            }
             let generation = inner.call_generations.get(&self.id).copied();
             (outbound, generation)
         };

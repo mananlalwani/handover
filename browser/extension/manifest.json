@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Continue with Handover",
+  "version": "1.0.0",
+  "description": "Offer the current page to a paired phone.",
+  "permissions": ["activeTab", "nativeMessaging"],
+  "incognito": "not_allowed",
+  "action": {"default_popup": "popup.html", "default_title": "Continue on…"},
+  "browser_specific_settings": {"gecko": {"id": "continue@handover.local"}},
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3kPKSdmpvE/sAYte/VTnN7NEs0HyCbnICm2D+/Bc1Ri9vuzKgc7aAUMniVud231Q8gMbwBw5EgqpSxR90pHa+femkYogQqhqe2GH5GTOaEK6hzOqnBcwbDHcBbt9n99wNv0l/OBGqT7AAEF2+fsAqXhrqrkaRY2ZvWidY8+QDpLhtdeJCH0J8yFTPOJsaMCcDX2BanurQOsKL0oK/h0oOOudTZI5r7KkyuBeKW/NgDHCMICp+A5sko/Piu8zFMUKgPdxdCU4eTsNuGP9t4HwxfMaWOze8vrvUVGIv9xBOFWV58ckKfKFWXGYRpUrBzuZykzyS9VkgqCJ/44RBZlj9QIDAQAB"
+}

@@ -329,6 +329,7 @@ impl Window {
                             .map(|v| v.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "File".into()),
                         SharedResource::Url { url } => url.clone(),
+                        SharedResource::Page { origin, title, .. } => format!("{origin}\n{title}"),
                     },
                 ),
                 TransferActivityEvent::Progress { progress } => (
@@ -419,6 +420,23 @@ impl Window {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             label.set_selectable(true);
             card.append(&label);
+            if let TransferActivityEvent::Received { share } = &item.event
+                && let SharedResource::Page { id, .. } = &share.resource
+            {
+                let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                for (name, open) in [("Continue in browser", true), ("Dismiss", false)] {
+                    let button = gtk::Button::with_label(name);
+                    let weak = Rc::downgrade(self);
+                    let key = id.clone();
+                    button.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.request(Request::PageAction(key.clone(), open));
+                        }
+                    });
+                    actions.append(&button);
+                }
+                card.append(&actions);
+            }
             if let TransferActivityEvent::Download { download } = &item.event {
                 let p = &download.progress;
                 let mut progress = Vec::new();

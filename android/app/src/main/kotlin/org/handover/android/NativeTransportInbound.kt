@@ -58,6 +58,7 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
                 return true
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
+            pagesSupported = message.optBoolean("pages", false)
             volumeControlServer = message.optBoolean("volume_control", false)
             serverId = advertisedId.takeIf { it.isNotEmpty() }
             if (serverFingerprint != null) {
@@ -461,14 +462,20 @@ private fun NativeTransport.handleShareInbound(
             if (serverFingerprint == null) return
             val transferId = message.optString("transfer_id")
             val url = message.optString("url")
-            if (!isTransferId(transferId) || !isValidShareUrl(url)) {
+            val isPage = message.has("page_title")
+            if (!isTransferId(transferId) || !isValidShareUrl(url) ||
+                (isPage && (!ContinuePage.isWebPage(url) || message.opt("page_title") !is String))) {
                 sendTransferResult(transferId, "failed", TRANSFER_INVALID_RESOURCE)
                 return
             }
             runCatching {
-                notifyReceived("url", url, url)
-                TransferHistory.add(context, "url", url, Uri.parse(url))
-                broadcast(ACTION_SHARE_RECEIVED, JSONObject().put("kind", "url").put("url", url)
+                if (isPage) {
+                    ContinuePage.receive(context, serverFingerprint ?: return, url, message.getString("page_title"))
+                } else {
+                    notifyReceived("url", url, url)
+                    TransferHistory.add(context, "url", url, Uri.parse(url))
+                }
+                broadcast(ACTION_SHARE_RECEIVED, JSONObject().put("kind", "url").apply { if (!isPage) put("url", url) }
                     .put("source", serverId ?: serverFingerprint))
             }.onSuccess { sendTransferResult(transferId, "completed", null) }
                 .onFailure { sendTransferResult(transferId, "failed", TRANSFER_STORAGE) }

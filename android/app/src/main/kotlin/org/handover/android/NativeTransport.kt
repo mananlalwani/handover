@@ -103,6 +103,7 @@ class NativeTransport(internal val context: Context) {
         ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
     internal val fileTransfers by lazy { PhoneFileTransfers(this) }
     internal val receivedDownloadQuota = ReceivedDownloadQuota(context)
+    @Volatile internal var pagesSupported = false
     @Volatile internal var volumeControlServer = false
     internal val fileRequestWorkers = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(8), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
@@ -411,6 +412,7 @@ class NativeTransport(internal val context: Context) {
             preferences.edit().remove(PIN_KEY).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
                 .remove("qr_endpoints").remove("saved_endpoints").remove(PENDING_CODE_KEY).apply()
             serverFingerprint = null
+            ContinuePage.clear(context)
             qrFingerprint = null
             targets.clear()
             endpoint = null
@@ -566,7 +568,7 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
+    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("pages", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
         .put("id", identity.deviceId).put("name", Build.MODEL ?: "Android device")
         .apply {
             serverFingerprint?.let { put("trusted_server_id", it) }

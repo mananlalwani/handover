@@ -45,15 +45,21 @@ import org.handover.android.NativeTransport.Companion.transferDeadlineExpired
 import org.handover.android.NativeTransport.Companion.uniqueDestination
 
 /** Sends a URL to the one explicitly paired desktop. */
-internal fun NativeTransport.shareUrl(url: String, expectedPeer: String): Boolean {
+internal fun NativeTransport.shareUrl(url: String, expectedPeer: String, title: String? = null): Boolean {
     val session = pairedOutput()?.takeIf { it.fingerprint == expectedPeer } ?: return false
     if (!isValidShareUrl(url)) return false
-    val transferId = registerTransfer("url", url, Uri.parse(url)) ?: return false
+    val pageTitle = title?.takeIf { pagesSupported && ContinuePage.isWebPage(url) }
+    val transferId = if (pageTitle == null) {
+        registerTransfer("url", url, Uri.parse(url))
+    } else {
+        registerTransfer("url", "Web page", null)
+    } ?: return false
     return enqueue {
         try {
             withPairedOutput(session) { stream ->
                 write(stream, JSONObject().put("type", "share_url").put("protocol", 1)
-                    .put("transfer_id", transferId).put("url", url))
+                    .put("transfer_id", transferId).put("url", url)
+                    .apply { pageTitle?.let { put("page_title", it) } })
             }
             announceAccepted(transferId)
         } catch (_: Exception) {

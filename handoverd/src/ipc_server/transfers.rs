@@ -64,6 +64,7 @@ pub(crate) async fn handle_share_command<W>(
     device_id: DeviceId,
     value: String,
     is_file: bool,
+    title: Option<String>,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
 ) -> Result<bool, IpcError>
@@ -97,7 +98,16 @@ where
     let resource = if is_file {
         validate_file_url(&value).await
     } else {
-        validate_outgoing_url(&value)
+        validate_outgoing_url(&value).and_then(|url| {
+            if title
+                .as_ref()
+                .is_some_and(|title| handover_native::page_origin(&url, title).is_none())
+            {
+                Err(ErrorCode::InvalidResource)
+            } else {
+                Ok(url)
+            }
+        })
     };
     let url = match resource {
         Ok(url) => url,
@@ -153,7 +163,7 @@ where
                     }
                 })
             } else {
-                native.share_url(peer_id, url)
+                native.share_page(peer_id, url, title)
             }
         }
     };

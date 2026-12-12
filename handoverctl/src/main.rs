@@ -1,3 +1,4 @@
+mod browser_host;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -41,6 +42,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Some(Command::BrowserHost) => browser_host::run().await.map_err(CliError::Io),
         Some(Command::Status { json, waybar }) => status(json, waybar).await,
         Some(Command::Remote { command }) => remote(command).await,
         Some(Command::Audio { command }) => audio(command).await,
@@ -50,6 +52,16 @@ async fn main() -> ExitCode {
         Some(Command::Contacts { command }) => contacts(command).await,
         Some(Command::Media { command }) => media(command).await,
         Some(Command::Monitor) => monitor().await,
+        Some(Command::ContinuePage { device, url, title }) => {
+            async {
+                let mut client = connected_client().await?;
+                let id = select_device(&client.devices().await?, &device)?;
+                client.continue_page(id, url, title).await?;
+                println!("Page share accepted. Delivery is unconfirmed.");
+                Ok(())
+            }
+            .await
+        }
         Some(Command::SendUrl { device, url }) => send_url(&device, url).await,
         Some(Command::Notify {
             device,
@@ -1474,6 +1486,7 @@ fn print_message(payload: ServerPayload) {
             let kind = match share.resource {
                 SharedResource::File { .. } => "local file available",
                 SharedResource::Url { .. } => "URL",
+                SharedResource::Page { .. } => "page",
             };
             println!("share received: {kind} from {}", share.device_id);
         }
@@ -1652,6 +1665,7 @@ fn print_message(payload: ServerPayload) {
         | ServerPayload::MessageDraft { .. }
         | ServerPayload::ConversationSettings { .. }
         | ServerPayload::TransferActivity { .. }
+        | ServerPayload::PagesChanged
         | ServerPayload::ConversationSettingsUpdated { .. } => {}
     }
 }

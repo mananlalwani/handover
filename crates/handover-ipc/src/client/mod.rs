@@ -612,6 +612,25 @@ impl Client {
         .await
     }
 
+    pub async fn continue_page(
+        &mut self,
+        device_id: DeviceId,
+        url: String,
+        title: String,
+    ) -> Result<Option<String>, IpcError> {
+        self.request_share_accepted(
+            Method::ContinuePage {
+                device_id: device_id.clone(),
+                url,
+                title,
+            },
+            device_id,
+        )
+        .await
+    }
+    pub async fn page_action(&mut self, id: String, open: bool) -> Result<(), IpcError> {
+        self.request_accepted(Method::PageAction { id, open }).await
+    }
     pub async fn send_url(&mut self, device_id: DeviceId, url: String) -> Result<(), IpcError> {
         self.send_url_tracked(device_id, url).await.map(|_| ())
     }

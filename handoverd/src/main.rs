@@ -172,6 +172,10 @@ async fn main() {
     }
     let (events, _) = broadcast::channel(EVENT_CAPACITY);
     call_audio_control::start(state.clone(), events.clone());
+    tokio::spawn(transfer_activity::expire_pages(
+        state.clone(),
+        events.clone(),
+    ));
     tokio::spawn(outgoing::run_expiry(Arc::clone(&state), events.clone()));
     let mirror = Arc::new(clipboard_mirror::Mirror::new(
         clipboard_mirror::enabled_from_env(
@@ -576,6 +580,7 @@ fn log_change(change: StateChange) {
             let kind = match share.resource {
                 SharedResource::File { .. } => "file",
                 SharedResource::Url { .. } => "url",
+                SharedResource::Page { .. } => "page",
             };
             info!(device_id = %share.device_id, kind, "share received");
         }

@@ -26,6 +26,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    #[command(hide = true)]
+    BrowserHost,
     /// Show an overview of daemon health, devices, audio streams, and messaging.
     ///
     /// Connects to handoverd and prints the current snapshot of paired devices,
@@ -87,6 +89,13 @@ pub enum Command {
     /// each event until interrupted with Ctrl-C. Reconnects with a short
     /// delay when the daemon is unavailable.
     Monitor,
+    /// Offer a web page on a paired device.
+    ContinuePage {
+        device: String,
+        url: String,
+        #[arg(long, default_value = "")]
+        title: String,
+    },
     /// Send a URL to one paired device.
     ///
     /// The share is accepted and tracked when the backend supports it. A

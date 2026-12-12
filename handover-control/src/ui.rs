@@ -739,13 +739,16 @@ impl Window {
                     self.request(Request::CallAudio);
                 }
                 let snapshot = matches!(*payload, ServerPayload::Snapshot { .. });
-                let transfers = matches!(
-                    *payload,
-                    ServerPayload::ShareReceived { .. }
-                        | ServerPayload::ShareProgress { .. }
-                        | ServerPayload::ShareResult { .. }
-                        | ServerPayload::FileDownload { .. }
-                );
+                let transfers = matches!(payload.as_ref(), ServerPayload::DeviceRemoved { .. })
+                    || matches!(payload.as_ref(),ServerPayload::DeviceUpdated{device} if !device.paired)
+                    || matches!(
+                        *payload,
+                        ServerPayload::PagesChanged
+                            | ServerPayload::ShareReceived { .. }
+                            | ServerPayload::ShareProgress { .. }
+                            | ServerPayload::ShareResult { .. }
+                            | ServerPayload::FileDownload { .. }
+                    );
                 let contacts = matches!(
                     *payload,
                     ServerPayload::ContactsSynced { .. } | ServerPayload::ContactsRemoved { .. }

@@ -357,14 +357,30 @@ where
             )
             .await;
         }
+        Method::ContinuePage {
+            device_id,
+            url,
+            title,
+        } => return handle_share_command(device_id, url, false, Some(title), writer, state).await,
+        Method::PageAction { id, open } => {
+            if crate::transfer_activity::page_action(state, events, &id, open) {
+                ServerPayload::NativeAccepted
+            } else {
+                ServerPayload::Error {
+                    code: ErrorCode::InvalidResource,
+                    message: "Page is no longer available".into(),
+                    conversation_id: None,
+                }
+            }
+        }
         Method::ShareUrl { device_id, url } => {
-            return handle_share_command(device_id, url, false, writer, state).await;
+            return handle_share_command(device_id, url, false, None, writer, state).await;
         }
         Method::ShareFile {
             device_id,
             file_url,
         } => {
-            return handle_share_command(device_id, file_url, true, writer, state).await;
+            return handle_share_command(device_id, file_url, true, None, writer, state).await;
         }
         Method::ShareCancel {
             device_id,

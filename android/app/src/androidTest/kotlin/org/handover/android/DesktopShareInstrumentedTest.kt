@@ -40,6 +40,32 @@ class DesktopShareInstrumentedTest {
         }
     }
 
+    @Test fun pageShareKeepsTitleFragmentAndRejectsStaleActions() {
+        val url = "https://example.org/path#chapter"
+        val intent = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, url)
+            .putExtra(Intent.EXTRA_SUBJECT, "Chapter")
+        val share = DesktopShare.fromIntent(intent) as DesktopShare.Url
+        assertEquals(url, share.value)
+        assertEquals("Chapter", share.serviceIntents(context).single().getStringExtra(Intent.EXTRA_TITLE))
+        assertFalse(ContinuePage.isWebPage("https://username@example.org/"))
+        assertFalse(ContinuePage.isWebPage("intent://launch"))
+        val prefs = context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE)
+        val saved = prefs.getString(NativeTransport.PIN_KEY, null)
+        try {
+            prefs.edit().putString(NativeTransport.PIN_KEY, "test-peer").commit()
+            ContinuePage.receive(context, "test-peer", url, "First")
+            val first = ContinuePage.current(context)!!
+            ContinuePage.receive(context, "test-peer", url, "Second")
+            ContinuePage.dismiss(context, first.id)
+            assertEquals("Second", ContinuePage.current(context)?.title)
+            prefs.edit().remove(NativeTransport.PIN_KEY).commit()
+            assertNull(ContinuePage.current(context))
+        } finally {
+            ContinuePage.clear(context)
+            prefs.edit().putString(NativeTransport.PIN_KEY, saved).commit()
+        }
+    }
+
     @Test fun filePickerAllowsMultipleOpenableFilesAndSingleResultsStillWork() {
         val picker = DesktopShare.filePickerIntent()
         assertEquals(Intent.ACTION_GET_CONTENT, picker.action)
@@ -191,12 +217,12 @@ class DesktopShareInstrumentedTest {
             intent.setPackage(context.packageName)
             val matches = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
             assertEquals(1, matches.size)
-            assertEquals("${context.packageName}.SendToPc", matches.single().activityInfo.name)
-            assertEquals("Send to PC", matches.single().loadLabel(context.packageManager).toString())
+            assertEquals("${MainActivity::class.java.packageName}.SendToPc", matches.single().activityInfo.name)
+            assertEquals(context.getString(R.string.send_to_pc), matches.single().loadLabel(context.packageManager).toString())
         }
         val launcher = context.packageManager.getActivityInfo(
             ComponentName(context, MainActivity::class.java), 0)
-        assertEquals("Handover", launcher.loadLabel(context.packageManager).toString())
+        assertEquals(context.getString(R.string.app_name), launcher.loadLabel(context.packageManager).toString())
     }
 
     @Test fun streamsTakePrecedenceOverAccompanyingTextAndKeepReadGrants() {

@@ -196,6 +196,20 @@ pub struct NativeBackend {
     pub(crate) id: String,
 }
 
+/// Validate an explicit web continuation and derive its display origin.
+pub fn page_origin(value: &str, title: &str) -> Option<String> {
+    if !valid_share_url(value) {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && title.len() <= 1024
+        && !title.chars().any(char::is_control))
+    .then(|| url.origin().ascii_serialization())
+}
+
 impl NativeBackend {
     pub(crate) fn lock_inner(&self) -> std::sync::MutexGuard<'_, Runtime> {
         lock_unpoisoned(&self.inner)
@@ -949,13 +963,27 @@ impl NativeBackend {
     /// Accept one share for a live paired peer. Delivery is asynchronous; a
     /// later disconnect or I/O failure can prevent completion.
     pub fn share_url(&self, peer_id: &str, url: String) -> Result<String, NativeCommandError> {
-        if !valid_share_url(&url) {
+        self.share_page(peer_id, url, None)
+    }
+
+    pub fn share_page(
+        &self,
+        peer_id: &str,
+        url: String,
+        page_title: Option<String>,
+    ) -> Result<String, NativeCommandError> {
+        if !valid_share_url(&url)
+            || page_title
+                .as_ref()
+                .is_some_and(|title| page_origin(&url, title).is_none())
+        {
             return Err(NativeCommandError::QueueFull);
         }
         let transfer_id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
         self.queue_share(
             peer_id,
             Message::ShareUrl {
+                page_title,
                 protocol: WIRE_VERSION,
                 transfer_id: transfer_id.clone(),
                 url,

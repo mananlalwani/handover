@@ -1,8 +1,111 @@
-use handover_core::{DeviceId, FileDownloadState, TransferActivity, TransferActivityEvent};
+use crate::state::StateStore;
+use handover_core::{
+    DeviceId, FileDownloadState, SharedResource, StateEvent, TransferActivity,
+    TransferActivityEvent,
+};
 use std::{
     collections::VecDeque,
+    sync::{Arc, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use tokio::sync::broadcast;
+
+const PAGE_TTL_MS: u64 = 15 * 60 * 1000;
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn page(event: &TransferActivityEvent) -> Option<(&DeviceId, &str, &str, &str)> {
+    if let TransferActivityEvent::Received { share } = event
+        && let SharedResource::Page {
+            id, url, origin, ..
+        } = &share.resource
+    {
+        Some((&share.device_id, id, url, origin))
+    } else {
+        None
+    }
+}
+fn live(entry: &TransferActivity, now: u64) -> bool {
+    page(&entry.event).is_none()
+        || now
+            .checked_sub(entry.observed_at_ms)
+            .is_some_and(|age| age < PAGE_TTL_MS)
+}
+
+pub(crate) fn page_action(
+    state: &RwLock<StateStore>,
+    events: &broadcast::Sender<StateEvent>,
+    id: &str,
+    open: bool,
+) -> bool {
+    let Some(url) = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .transfer_activity
+        .take_page(id)
+    else {
+        return false;
+    };
+    let _ = events.send(StateEvent::PagesChanged);
+    if open {
+        let Ok(mut child) = tokio::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+    }
+    true
+}
+
+pub(crate) async fn expire_pages(
+    state: Arc<RwLock<StateStore>>,
+    events: broadcast::Sender<StateEvent>,
+) {
+    let mut rx = events.subscribe();
+    loop {
+        let delay = {
+            let mut store = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let entries = &mut store.transfer_activity.entries;
+            let before = entries.len();
+            let now = now_ms();
+            entries.retain(|e| live(e, now));
+            if entries.len() != before {
+                let _ = events.send(StateEvent::PagesChanged);
+            }
+            entries
+                .iter()
+                .filter(|e| page(&e.event).is_some())
+                .map(|e| PAGE_TTL_MS - (now - e.observed_at_ms))
+                .min()
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(delay.unwrap_or_default())), if delay.is_some() => {},
+            _ = async {
+                // Battery, media and progress events do not change page deadlines.
+                loop {
+                    match rx.recv().await {
+                        Ok(StateEvent::ShareReceived(share)) if matches!(share.resource, SharedResource::Page { .. }) => break,
+                        Ok(StateEvent::PagesChanged) | Err(_) => break,
+                        _ => {}
+                    }
+                }
+            } => {}
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ActivityLog {
@@ -12,13 +115,38 @@ pub(crate) struct ActivityLog {
 
 impl ActivityLog {
     pub(crate) fn snapshot(&self) -> Vec<TransferActivity> {
-        self.entries.iter().cloned().collect()
+        let now = now_ms();
+        self.entries
+            .iter()
+            .filter(|e| live(e, now))
+            .cloned()
+            .collect()
+    }
+    pub(crate) fn latest_page(&self) -> Option<(String, String)> {
+        let now = now_ms();
+        self.entries
+            .iter()
+            .filter(|e| live(e, now))
+            .find_map(|e| page(&e.event).map(|(_, id, _, origin)| (id.into(), origin.into())))
+    }
+    fn take_page(&mut self, id: &str) -> Option<String> {
+        let now = now_ms();
+        let index = self
+            .entries
+            .iter()
+            .position(|e| live(e, now) && page(&e.event).is_some_and(|(_, key, _, _)| key == id))?;
+        let entry = self.entries.remove(index)?;
+        Some(page(&entry.event)?.2.to_owned())
     }
     pub(crate) fn remove_device(&mut self, device: &DeviceId) {
         self.entries
             .retain(|entry| device_id(&entry.event) != device);
     }
     pub(crate) fn record(&mut self, event: TransferActivityEvent) -> bool {
+        if let Some((device, ..)) = page(&event) {
+            self.entries
+                .retain(|e| !page(&e.event).is_some_and(|(other, ..)| other == device));
+        }
         if let TransferActivityEvent::Download { download } = &event {
             let key = (&download.device_id, download.transfer_id.as_str());
             if let Some(old) = self
@@ -65,11 +193,7 @@ impl ActivityLog {
         self.sequence = sequence;
         self.entries.push_front(TransferActivity {
             sequence,
-            observed_at_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .min(u128::from(u64::MAX)) as u64,
+            observed_at_ms: now_ms(),
             event,
         });
         while self.entries.len() > 128 {
@@ -117,6 +241,38 @@ fn download_key(event: &TransferActivityEvent) -> Option<(&DeviceId, &str)> {
 mod tests {
     use super::*;
     use handover_core::{FileDownload, FileDownloadState, ShareProgress, ShareResult, ShareStatus};
+
+    #[test]
+    fn pages_replace_per_device_expire_and_require_the_current_key() {
+        let mut log = ActivityLog::default();
+        let make = |peer: &str, key: &str| TransferActivityEvent::Received {
+            share: handover_core::ReceivedShare {
+                device_id: DeviceId::new(peer),
+                resource: SharedResource::Page {
+                    id: key.into(),
+                    title: "Title".into(),
+                    origin: "https://example.org".into(),
+                    url: "https://example.org/#here".into(),
+                },
+            },
+        };
+        log.record(make("a", "old"));
+        log.record(make("b", "second"));
+        log.record(make("a", "new"));
+        assert_eq!(log.snapshot().len(), 2);
+        assert!(log.take_page("old").is_none());
+        assert_eq!(
+            log.take_page("new").as_deref(),
+            Some("https://example.org/#here")
+        );
+        assert!(log.take_page("new").is_none());
+        log.entries[0].observed_at_ms -= PAGE_TTL_MS;
+        assert!(log.snapshot().is_empty());
+        assert!(log.take_page("second").is_none());
+        log.record(make("a", "latest"));
+        log.remove_device(&DeviceId::new("a"));
+        assert!(log.latest_page().is_none());
+    }
 
     #[test]
     fn file_download_status_coalesces_and_never_regresses() {

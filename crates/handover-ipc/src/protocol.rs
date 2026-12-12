@@ -71,6 +71,14 @@ pub enum Method {
     Hello,
     #[serde(rename = "transfers.list")]
     TransfersList,
+    #[serde(rename = "pages.continue")]
+    ContinuePage {
+        device_id: DeviceId,
+        url: String,
+        title: String,
+    },
+    #[serde(rename = "pages.action")]
+    PageAction { id: String, open: bool },
     #[serde(rename = "files.download")]
     FileDownload {
         device_id: DeviceId,
@@ -698,6 +706,7 @@ pub enum ServerPayload {
     DeviceCommandResult {
         result: handover_core::DeviceCommandResult,
     },
+    PagesChanged,
     ShareReceived {
         share: ReceivedShare,
     },

@@ -32,6 +32,7 @@ struct TraySummary {
     unread_conversations: usize,
     connected_peer_id: Option<String>,
     connected_device_name: Option<String>,
+    page: Option<(String, String)>,
     audio_streaming: bool,
 }
 
@@ -58,7 +59,9 @@ fn summarize(host: &DesktopHost) -> TraySummary {
         }
     }
     let streams = crate::native_backend().map_or_else(Vec::new, |native| native.audio_streams());
-    build_summary(&snapshot.devices, &streams, unread.len())
+    let mut summary = build_summary(&snapshot.devices, &streams, unread.len());
+    summary.page = host.latest_page();
+    summary
 }
 
 fn build_summary(
@@ -106,6 +109,7 @@ fn build_summary(
         unread_conversations,
         connected_peer_id,
         connected_device_name: primary.map(|d| d.name.clone()),
+        page: None,
         audio_streaming,
     }
 }
@@ -172,7 +176,7 @@ pub(crate) async fn run_tray(
             event = events.recv() => match event {
                 Ok(
                     StateEvent::Device(_)
-                    | StateEvent::Messaging(_)
+                    | StateEvent::PagesChanged | StateEvent::ShareReceived(_) | StateEvent::Messaging(_)
                     | StateEvent::AudioStream(_),
                 ) => {
                     update_tray(&host, &connection, &shared).await;

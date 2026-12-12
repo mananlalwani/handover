@@ -163,7 +163,28 @@ class MainActivity : android.app.Activity() {
         getSystemService(android.app.admin.DevicePolicyManager::class.java)
             .isAdminActive(deviceAdminComponent())
 
+    private lateinit var continueCard: LinearLayout
+    private val expirePage = Runnable { refreshPage() }
+
+    private fun refreshPage() {
+        if (!::continueCard.isInitialized) return
+        val page = ContinuePage.current(this)
+        if (continueCard.tag == page?.id) return
+        continueCard.tag = page?.id
+        continueCard.removeCallbacks(expirePage)
+        continueCard.removeAllViews()
+        if (page == null) return
+        continueCard.addView(panel(
+            sectionTitle("Continue from Linux · ${page.peer.take(8)}"),
+            TextView(this).apply { text = "${page.origin}\n${page.title}".trimEnd() },
+            actionButton("Continue in browser") { ContinuePage.open(this, page.id); refreshPage() },
+            actionButton("Dismiss") { ContinuePage.dismiss(this, page.id); refreshPage() }
+        ))
+        continueCard.postDelayed(expirePage, (page.expires - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1))
+    }
+
     internal fun refreshStatus() {
+        refreshPage()
         connectionState = HandoverForegroundService.connectionState()
         val peer = NativeTransport.trustedPeerFingerprint(this) ?: "No paired desktop"
         status.text = "${connectionState.replaceFirstChar { it.uppercase() }}\n" +
@@ -588,6 +609,7 @@ class MainActivity : android.app.Activity() {
     }
 
     override fun onDestroy() {
+        if (::continueCard.isInitialized) continueCard.removeCallbacks(expirePage)
         dismissPairDialog()
         super.onDestroy()
     }
@@ -693,6 +715,8 @@ class MainActivity : android.app.Activity() {
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(2), 0, dp(16))
         })
+        continueCard = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        addView(continueCard)
         addView(panel(sectionTitle("Status"), status, homeConnect), LinearLayout.LayoutParams(-1, -2))
         addView(panel(
             sectionTitle("Send to desktop"),

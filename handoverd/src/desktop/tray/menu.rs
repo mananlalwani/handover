@@ -105,9 +105,18 @@ fn menu_separator_props() -> HashMap<String, OwnedValue> {
     props
 }
 
+fn page_menu_id(summary: &TraySummary) -> Option<i32> {
+    let (id, _) = summary.page.as_ref()?;
+    Some(i32::from_str_radix(id.get(..7)?, 16).ok()? + 100)
+}
+
 fn props_for(id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
     let has_peer = summary.connected_peer_id.is_some();
     match id {
+        key if Some(key) == page_menu_id(summary) => menu_item_props(
+            &format!("Continue on {}", summary.page.as_ref().unwrap().1),
+            true,
+        ),
         MENU_STATUS => menu_item_props(&summary.status_line, false),
         MENU_OPEN_HANDOVER => menu_item_props("Open Handover", true),
         MENU_OPEN_MESSAGES => {
@@ -150,8 +159,9 @@ fn props_for(id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
 }
 
 pub(super) fn build_menu_children(summary: &TraySummary) -> Vec<OwnedValue> {
-    MENU_ORDER
+    page_menu_id(summary)
         .into_iter()
+        .chain(MENU_ORDER)
         .map(|id| {
             let item: MenuItem = (id, props_for(id, summary), Vec::new());
             to_owned_value(Value::from(item))
@@ -273,6 +283,19 @@ impl TrayMenu {
 
 impl TrayMenu {
     fn handle_click(&self, id: i32) {
+        if id >= 100 {
+            let guard = self
+                .shared
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(summary) = &guard.summary
+                && page_menu_id(summary) == Some(id)
+                && let Some((key, _)) = &summary.page
+            {
+                self.host.open_page(key);
+            }
+            return;
+        }
         match id {
             MENU_OPEN_HANDOVER => launch_ui(&[]),
             MENU_OPEN_MESSAGES => launch_ui(&["--messages"]),

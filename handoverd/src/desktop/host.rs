@@ -41,6 +41,17 @@ pub(crate) struct DesktopHost {
 }
 
 impl DesktopHost {
+    pub(super) fn latest_page(&self) -> Option<(String, String)> {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .transfer_activity
+            .latest_page()
+    }
+    pub(super) fn open_page(&self, id: &str) {
+        crate::transfer_activity::page_action(&self.state, &self.events, id, true);
+    }
+
     pub(crate) fn new(
         state: Arc<RwLock<StateStore>>,
         events: broadcast::Sender<StateEvent>,
