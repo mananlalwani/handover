@@ -19,9 +19,19 @@ Run only the command for your browser. The default executable is `~/.local/bin/h
 
 These instructions assume a regular Linux browser installation. Sandboxed browsers may need additional native messaging support. To remove the integration, remove the extension and the registration file printed by the installer. After removing all registrations, delete `~/.local/lib/handover/browser-host`.
 
+## Resume a video or article
+
+Open the popup at the position you want to share. If it offers **Start at**, leave the box checked to include that position or uncheck it to send the original link. The position comes from when the popup opens.
+
+- YouTube watch pages use a timestamp when the player exposes a finite video position. Direct MP4, WebM and Ogg video links use a time fragment such as `#t=83`.
+- On a scrolled article, Handover looks for a heading with an ID in the article or main content. The receiver jumps to that heading, so the section can be read on a different screen size. Existing article fragments take precedence.
+- If capture fails or the page is unsupported, Handover offers the original link. The receiving browser or app must understand the link and have access to the content. Some players start at the beginning.
+
+From Android, use a site's timestamped share link or a section link when available. Android sends the supplied link without inspecting other apps. Reload the extension after upgrading so the browser picks up the scripting permission.
+
 ## Privacy and compatibility
 
-The popup reads the active tab only when invoked. Private tabs are excluded. Only selecting a phone submits the URL and title. The URL includes the query string and fragment, which can contain private information. The extension does not read cookies, browsing history or page contents. No account or browser sync is required.
+The popup reads the active tab only when invoked. Private tabs are excluded. Only selecting a phone submits the URL and title. The URL includes the query string and fragment, which can contain private information. The scripting permission lets the extension inspect playback timing, media identity and heading positions and IDs in that tab. It does not collect article text, cookies or browsing history. No account or browser sync is required.
 
 A queued request can still fail. The receiving side decides whether to offer a continuation or an ordinary link according to peer support. A continuation expires after 15 minutes. Android's **Send to PC** shares links in the opposite direction without an extension.
 

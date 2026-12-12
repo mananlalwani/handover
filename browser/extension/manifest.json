@@ -3,7 +3,7 @@
   "name": "Continue with Handover",
   "version": "1.0.0",
   "description": "Offer the current page to a paired phone.",
-  "permissions": ["activeTab", "nativeMessaging"],
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
   "incognito": "not_allowed",
   "action": {"default_popup": "popup.html", "default_title": "Continue on…"},
   "browser_specific_settings": {"gecko": {"id": "continue@handover.local"}},
