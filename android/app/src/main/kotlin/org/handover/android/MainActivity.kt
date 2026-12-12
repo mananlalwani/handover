@@ -180,7 +180,7 @@ class MainActivity : android.app.Activity() {
         continueCard.addView(panel(
             sectionTitle("Continue from Linux · ${page.peer.take(8)}"),
             TextView(this).apply { text = "${page.origin}\n${page.title}".trimEnd() },
-            actionButton("Continue in browser") { ContinuePage.open(this, page.id); refreshPage() },
+            actionButton(if (page.draft != null) "Compose email" else "Open link") { ContinuePage.open(this, page.id); refreshPage() },
             actionButton("Dismiss") { ContinuePage.dismiss(this, page.id); refreshPage() }
         ))
         continueCard.postDelayed(expirePage, (page.expires - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1))

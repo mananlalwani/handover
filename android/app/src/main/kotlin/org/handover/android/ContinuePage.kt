@@ -18,7 +18,7 @@ internal object ContinuePage {
     private const val TIMEOUT = 15 * 60 * 1000L
     private const val NOTICE = 7312
     data class Page(val id: String, val peer: String, val url: String, val origin: String,
-                    val title: String, val expires: Long)
+                    val title: String, val expires: Long, val draft: String? = null)
     private var pending: Page? = null
     private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var expiry: Runnable? = null
@@ -31,6 +31,16 @@ internal object ContinuePage {
         val uri = URI(url)
         val page = Page(UUID.randomUUID().toString(), peer, url, "${uri.scheme}://${uri.rawAuthority}",
             title.take(240).filterNot { it.isISOControl() }, SystemClock.elapsedRealtime() + TIMEOUT)
+        offer(context, page)
+    }
+
+    @Synchronized fun receiveDraft(context: Context, peer: String, subject: String, body: String) {
+        if (peer != NativeTransport.trustedPeerFingerprint(context)) return
+        offer(context, Page(UUID.randomUUID().toString(), peer, "", "Email draft", subject,
+            SystemClock.elapsedRealtime() + TIMEOUT, body))
+    }
+
+    private fun offer(context: Context, page: Page) {
         expiry?.let(handler::removeCallbacks)
         pending = page
         val app = context.applicationContext
@@ -43,7 +53,7 @@ internal object ContinuePage {
         manager.createNotificationChannel(NotificationChannel(channel, "Received shares", NotificationManager.IMPORTANCE_DEFAULT))
         val notice = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Continue from Linux · ${peer.take(8)}")
+            .setContentTitle("Continue from Linux · ${page.peer.take(8)}")
             .setContentText(page.origin)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(tap).setTimeoutAfter(TIMEOUT).setAutoCancel(true).build()
@@ -72,10 +82,15 @@ internal object ContinuePage {
     @Synchronized fun open(activity: Activity, id: String?) {
         val page = current(activity)?.takeIf { it.id == id } ?: return
         try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page.url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            val target = if (page.draft != null) {
+                Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    .putExtra(Intent.EXTRA_SUBJECT, page.title)
+                    .putExtra(Intent.EXTRA_TEXT, page.draft)
+            } else Intent(Intent.ACTION_VIEW, Uri.parse(page.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            activity.startActivity(target)
             dismiss(activity, page.id)
         } catch (_: android.content.ActivityNotFoundException) {
-            android.widget.Toast.makeText(activity, "No browser available", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(activity, "No compatible app available", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -98,6 +98,25 @@ pub enum Command {
         #[arg(long)]
         scan: bool,
     },
+    /// Offer an HTTPS document at a one-based page in compatible readers.
+    ResumePdf {
+        device: String,
+        url: String,
+        page: std::num::NonZeroU32,
+    },
+    /// Offer a Google Maps directions link, resolved when opened.
+    Directions {
+        device: String,
+        destination: String,
+        #[arg(long)]
+        origin: Option<String>,
+    },
+    /// Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app.
+    ComposeMail {
+        device: String,
+        #[arg(long, default_value = "")]
+        subject: String,
+    },
     /// Offer a web page on a paired device.
     ContinuePage {
         device: String,

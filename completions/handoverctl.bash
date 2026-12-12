@@ -40,6 +40,9 @@ _handoverctl() {
             handoverctl,clipboard-mirror)
                 cmd="handoverctl__subcmd__clipboard__subcmd__mirror"
                 ;;
+            handoverctl,compose-mail)
+                cmd="handoverctl__subcmd__compose__subcmd__mail"
+                ;;
             handoverctl,contacts)
                 cmd="handoverctl__subcmd__contacts"
                 ;;
@@ -51,6 +54,9 @@ _handoverctl() {
                 ;;
             handoverctl,devices)
                 cmd="handoverctl__subcmd__devices"
+                ;;
+            handoverctl,directions)
+                cmd="handoverctl__subcmd__directions"
                 ;;
             handoverctl,help)
                 cmd="handoverctl__subcmd__help"
@@ -78,6 +84,9 @@ _handoverctl() {
                 ;;
             handoverctl,remote)
                 cmd="handoverctl__subcmd__remote"
+                ;;
+            handoverctl,resume-pdf)
+                cmd="handoverctl__subcmd__resume__subcmd__pdf"
                 ;;
             handoverctl,screensaver)
                 cmd="handoverctl__subcmd__screensaver"
@@ -229,6 +238,9 @@ _handoverctl() {
             handoverctl__subcmd__help,clipboard-mirror)
                 cmd="handoverctl__subcmd__help__subcmd__clipboard__subcmd__mirror"
                 ;;
+            handoverctl__subcmd__help,compose-mail)
+                cmd="handoverctl__subcmd__help__subcmd__compose__subcmd__mail"
+                ;;
             handoverctl__subcmd__help,contacts)
                 cmd="handoverctl__subcmd__help__subcmd__contacts"
                 ;;
@@ -240,6 +252,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,devices)
                 cmd="handoverctl__subcmd__help__subcmd__devices"
+                ;;
+            handoverctl__subcmd__help,directions)
+                cmd="handoverctl__subcmd__help__subcmd__directions"
                 ;;
             handoverctl__subcmd__help,help)
                 cmd="handoverctl__subcmd__help__subcmd__help"
@@ -267,6 +282,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,remote)
                 cmd="handoverctl__subcmd__help__subcmd__remote"
+                ;;
+            handoverctl__subcmd__help,resume-pdf)
+                cmd="handoverctl__subcmd__help__subcmd__resume__subcmd__pdf"
                 ;;
             handoverctl__subcmd__help,screensaver)
                 cmd="handoverctl__subcmd__help__subcmd__screensaver"
@@ -698,7 +716,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor markup capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1187,6 +1205,24 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__compose__subcmd__mail)
+            opts="-h --subject --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --subject)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__contacts)
             opts="-h --help list sync help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -1415,8 +1451,26 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__directions)
+            opts="-h --origin --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --origin)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__help)
-            opts="browser-host status remote audio devices native notifications contacts media monitor markup capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="browser-host status remote audio devices native notifications contacts media monitor markup capture resume-pdf directions compose-mail continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1695,6 +1749,20 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__help__subcmd__compose__subcmd__mail)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__help__subcmd__contacts)
             opts="list sync"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -1794,6 +1862,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__devices)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__directions)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2454,6 +2536,20 @@ _handoverctl() {
         handoverctl__subcmd__help__subcmd__remote__subcmd__view)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__resume__subcmd__pdf)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -3829,6 +3925,20 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        handoverctl__subcmd__resume__subcmd__pdf)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         handoverctl__subcmd__screensaver)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -3902,7 +4012,7 @@ _handoverctl_generated_device_completion() {
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${prev}" in
-        markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

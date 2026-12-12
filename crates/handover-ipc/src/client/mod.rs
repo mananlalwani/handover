@@ -272,6 +272,19 @@ impl Client {
             .await
     }
 
+    pub async fn compose_mail(
+        &mut self,
+        device_id: DeviceId,
+        subject: String,
+        body: String,
+    ) -> Result<(), IpcError> {
+        self.request_accepted(Method::ComposeMail {
+            device_id,
+            subject,
+            body,
+        })
+        .await
+    }
     pub async fn request_markup(
         &mut self,
         device_id: DeviceId,

@@ -236,6 +236,8 @@ pub(crate) enum Message {
         #[serde(default)]
         photo_import: bool,
         #[serde(default)]
+        compose_mail: bool,
+        #[serde(default)]
         markup: bool,
         id: String,
         name: String,
@@ -644,6 +646,11 @@ pub(crate) enum Message {
         size: u64,
         mime: String,
     },
+    ComposeMail {
+        protocol: u32,
+        subject: String,
+        body: String,
+    },
     CaptureRequest {
         protocol: u32,
         request_id: String,
@@ -787,6 +794,7 @@ impl Message {
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
             | Self::PhotoImport { protocol, .. }
+            | Self::ComposeMail { protocol, .. }
             | Self::CaptureRequest { protocol, .. }
             | Self::CaptureReturn { protocol, .. }
             | Self::ShareUrl { protocol, .. }

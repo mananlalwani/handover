@@ -34,6 +34,9 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand monitor 'Print live normalized device and notification changes'
             cand markup 'Send a PNG for markup and save a new copy alongside it'
             cand capture 'Request a photo or, with --scan, a multipage PDF in an existing folder'
+            cand resume-pdf 'Offer an HTTPS document at a one-based page in compatible readers'
+            cand directions 'Offer a Google Maps directions link, resolved when opened'
+            cand compose-mail 'Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app'
             cand continue-page 'Offer a web page on a paired device'
             cand send-url 'Send a URL to one paired device'
             cand notify 'Send a notification to one native phone'
@@ -339,6 +342,20 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand -h 'Print help'
             cand --help 'Print help'
         }
+        &'handoverctl;resume-pdf'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;directions'= {
+            cand --origin 'origin'
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;compose-mail'= {
+            cand --subject 'subject'
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
         &'handoverctl;continue-page'= {
             cand --title 'title'
             cand -h 'Print help'
@@ -641,6 +658,9 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand monitor 'Print live normalized device and notification changes'
             cand markup 'Send a PNG for markup and save a new copy alongside it'
             cand capture 'Request a photo or, with --scan, a multipage PDF in an existing folder'
+            cand resume-pdf 'Offer an HTTPS document at a one-based page in compatible readers'
+            cand directions 'Offer a Google Maps directions link, resolved when opened'
+            cand compose-mail 'Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app'
             cand continue-page 'Offer a web page on a paired device'
             cand send-url 'Send a URL to one paired device'
             cand notify 'Send a notification to one native phone'
@@ -756,6 +776,12 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;help;markup'= {
         }
         &'handoverctl;help;capture'= {
+        }
+        &'handoverctl;help;resume-pdf'= {
+        }
+        &'handoverctl;help;directions'= {
+        }
+        &'handoverctl;help;compose-mail'= {
         }
         &'handoverctl;help;continue-page'= {
         }

@@ -56,6 +56,7 @@ impl NativeBackend {
             pages,
             capture,
             photo_import: _,
+            compose_mail,
             markup,
             screen_capture,
         } = hello
@@ -84,6 +85,7 @@ impl NativeBackend {
                 pages: true,
                 capture: false,
                 markup: false,
+                compose_mail: false,
                 photo_import: self.downloads_directory.is_some(),
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
@@ -125,7 +127,8 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
             },
         )?;
-        let added = self.publish_connected(&tls, &mut peer, &mut session, capture, markup)?;
+        let added =
+            self.publish_connected(&tls, &mut peer, &mut session, capture, markup, compose_mail)?;
         event(StateEvent::Device(DeviceEvent::Added(added)));
         send_initial_syncs(&mut tls, peer.volume_control)?;
         let now = Instant::now();
@@ -154,6 +157,7 @@ impl NativeBackend {
         session: &mut Session<'_>,
         capture: bool,
         markup: bool,
+        compose_mail: bool,
     ) -> Result<handover_core::Device, NativeError> {
         let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
@@ -168,6 +172,11 @@ impl NativeBackend {
             .active
             .insert(peer.id.clone(), tls.get_ref().socket().try_clone()?);
         inner.peers.peers.insert(peer.id.clone(), peer.clone());
+        if compose_mail {
+            inner.mail_peers.insert(peer.id.clone());
+        } else {
+            inner.mail_peers.remove(&peer.id);
+        }
         if markup {
             inner.markup_peers.insert(peer.id.clone());
         } else {

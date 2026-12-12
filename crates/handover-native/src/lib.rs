@@ -126,6 +126,7 @@ pub(crate) struct Runtime {
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
     pub(crate) capture_peers: BTreeSet<String>,
     pub(crate) markup_peers: BTreeSet<String>,
+    pub(crate) mail_peers: BTreeSet<String>,
     pub(crate) captures: BTreeMap<String, capture::PendingCapture>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
     // Latest call-state generation reported by each peer. A queued call
@@ -274,6 +275,7 @@ impl Session<'_> {
             inner.active.remove(&self.peer.id);
             inner.capture_peers.remove(&self.peer.id);
             inner.markup_peers.remove(&self.peer.id);
+            inner.mail_peers.remove(&self.peer.id);
             self.backend
                 .remote_desktop
                 .lock()
@@ -477,6 +479,7 @@ impl NativeBackend {
                 volume_requests: BTreeMap::new(),
                 capture_peers: BTreeSet::new(),
                 markup_peers: BTreeSet::new(),
+                mail_peers: BTreeSet::new(),
                 captures: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
                 call_generations: BTreeMap::new(),
@@ -613,6 +616,7 @@ impl NativeBackend {
         inner.captures.remove(id);
         inner.capture_peers.remove(id);
         inner.markup_peers.remove(id);
+        inner.mail_peers.remove(id);
         inner.notif_enabled.remove(id);
         inner.notif_keys.remove(id);
         inner.media_enabled.remove(id);
@@ -680,6 +684,31 @@ impl NativeBackend {
             return Err(NativeCommandError::QueueFull);
         }
         queue.push(message);
+        Ok(())
+    }
+
+    pub fn compose_mail(
+        &self,
+        peer: &str,
+        subject: String,
+        body: String,
+    ) -> Result<(), NativeCommandError> {
+        let mut inner = self.lock_inner();
+        if !inner.active.contains_key(peer) {
+            return Err(NativeCommandError::Offline);
+        }
+        if !inner.mail_peers.contains(peer) {
+            return Err(NativeCommandError::Unsupported);
+        }
+        let queue = inner.outbox.entry(peer.into()).or_default();
+        if queue.len() >= MAX_OUTBOX_PER_PEER || subject.len() > 240 || body.len() > 8192 {
+            return Err(NativeCommandError::QueueFull);
+        }
+        queue.push(Message::ComposeMail {
+            protocol: WIRE_VERSION,
+            subject,
+            body,
+        });
         Ok(())
     }
 

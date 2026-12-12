@@ -37,6 +37,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
             [CompletionResult]::new('markup', 'markup', [CompletionResultType]::ParameterValue, 'Send a PNG for markup and save a new copy alongside it')
             [CompletionResult]::new('capture', 'capture', [CompletionResultType]::ParameterValue, 'Request a photo or, with --scan, a multipage PDF in an existing folder')
+            [CompletionResult]::new('resume-pdf', 'resume-pdf', [CompletionResultType]::ParameterValue, 'Offer an HTTPS document at a one-based page in compatible readers')
+            [CompletionResult]::new('directions', 'directions', [CompletionResultType]::ParameterValue, 'Offer a Google Maps directions link, resolved when opened')
+            [CompletionResult]::new('compose-mail', 'compose-mail', [CompletionResultType]::ParameterValue, 'Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app')
             [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
             [CompletionResult]::new('notify', 'notify', [CompletionResultType]::ParameterValue, 'Send a notification to one native phone')
@@ -417,6 +420,23 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
+        'handoverctl;resume-pdf' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;directions' {
+            [CompletionResult]::new('--origin', '--origin', [CompletionResultType]::ParameterName, 'origin')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;compose-mail' {
+            [CompletionResult]::new('--subject', '--subject', [CompletionResultType]::ParameterName, 'subject')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
         'handoverctl;continue-page' {
             [CompletionResult]::new('--title', '--title', [CompletionResultType]::ParameterName, 'title')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
@@ -791,6 +811,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
             [CompletionResult]::new('markup', 'markup', [CompletionResultType]::ParameterValue, 'Send a PNG for markup and save a new copy alongside it')
             [CompletionResult]::new('capture', 'capture', [CompletionResultType]::ParameterValue, 'Request a photo or, with --scan, a multipage PDF in an existing folder')
+            [CompletionResult]::new('resume-pdf', 'resume-pdf', [CompletionResultType]::ParameterValue, 'Offer an HTTPS document at a one-based page in compatible readers')
+            [CompletionResult]::new('directions', 'directions', [CompletionResultType]::ParameterValue, 'Offer a Google Maps directions link, resolved when opened')
+            [CompletionResult]::new('compose-mail', 'compose-mail', [CompletionResultType]::ParameterValue, 'Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app')
             [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
             [CompletionResult]::new('notify', 'notify', [CompletionResultType]::ParameterValue, 'Send a notification to one native phone')
@@ -944,6 +967,15 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;capture' {
+            break
+        }
+        'handoverctl;help;resume-pdf' {
+            break
+        }
+        'handoverctl;help;directions' {
+            break
+        }
+        'handoverctl;help;compose-mail' {
             break
         }
         'handoverctl;help;continue-page' {

@@ -555,6 +555,32 @@ _arguments "${_arguments_options[@]}" : \
 ':directory:_files' \
 && ret=0
 ;;
+(resume-pdf)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+':url:_default' \
+':page:_default' \
+&& ret=0
+;;
+(directions)
+_arguments "${_arguments_options[@]}" : \
+'--origin=[]:ORIGIN:_default' \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+':destination:_default' \
+&& ret=0
+;;
+(compose-mail)
+_arguments "${_arguments_options[@]}" : \
+'--subject=[]:SUBJECT:_default' \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+&& ret=0
+;;
 (continue-page)
 _arguments "${_arguments_options[@]}" : \
 '--title=[]:TITLE:_default' \
@@ -1269,6 +1295,18 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(resume-pdf)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(directions)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(compose-mail)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (continue-page)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1489,6 +1527,9 @@ _handoverctl_commands() {
 'monitor:Print live normalized device and notification changes' \
 'markup:Send a PNG for markup and save a new copy alongside it' \
 'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
+'resume-pdf:Offer an HTTPS document at a one-based page in compatible readers' \
+'directions:Offer a Google Maps directions link, resolved when opened' \
+'compose-mail:Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
@@ -1705,6 +1746,11 @@ _handoverctl__subcmd__clipboard-mirror_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl clipboard-mirror commands' commands "$@"
 }
+(( $+functions[_handoverctl__subcmd__compose-mail_commands] )) ||
+_handoverctl__subcmd__compose-mail_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl compose-mail commands' commands "$@"
+}
 (( $+functions[_handoverctl__subcmd__contacts_commands] )) ||
 _handoverctl__subcmd__contacts_commands() {
     local commands; commands=(
@@ -1801,6 +1847,11 @@ _handoverctl__subcmd__devices_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl devices commands' commands "$@"
 }
+(( $+functions[_handoverctl__subcmd__directions_commands] )) ||
+_handoverctl__subcmd__directions_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl directions commands' commands "$@"
+}
 (( $+functions[_handoverctl__subcmd__help_commands] )) ||
 _handoverctl__subcmd__help_commands() {
     local commands; commands=(
@@ -1816,6 +1867,9 @@ _handoverctl__subcmd__help_commands() {
 'monitor:Print live normalized device and notification changes' \
 'markup:Send a PNG for markup and save a new copy alongside it' \
 'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
+'resume-pdf:Offer an HTTPS document at a one-based page in compatible readers' \
+'directions:Offer a Google Maps directions link, resolved when opened' \
+'compose-mail:Read a UTF-8 draft from stdin (8 KiB max) for review in a phone email app' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
@@ -1940,6 +1994,11 @@ _handoverctl__subcmd__help__subcmd__clipboard-mirror_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help clipboard-mirror commands' commands "$@"
 }
+(( $+functions[_handoverctl__subcmd__help__subcmd__compose-mail_commands] )) ||
+_handoverctl__subcmd__help__subcmd__compose-mail_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help compose-mail commands' commands "$@"
+}
 (( $+functions[_handoverctl__subcmd__help__subcmd__contacts_commands] )) ||
 _handoverctl__subcmd__help__subcmd__contacts_commands() {
     local commands; commands=(
@@ -1985,6 +2044,11 @@ _handoverctl__subcmd__help__subcmd__custom__subcmd__run_commands() {
 _handoverctl__subcmd__help__subcmd__devices_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help devices commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__directions_commands] )) ||
+_handoverctl__subcmd__help__subcmd__directions_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help directions commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__help_commands] )) ||
 _handoverctl__subcmd__help__subcmd__help_commands() {
@@ -2262,6 +2326,11 @@ _handoverctl__subcmd__help__subcmd__remote__subcmd__stop_commands() {
 _handoverctl__subcmd__help__subcmd__remote__subcmd__view_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help remote view commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__resume-pdf_commands] )) ||
+_handoverctl__subcmd__help__subcmd__resume-pdf_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help resume-pdf commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__screensaver_commands] )) ||
 _handoverctl__subcmd__help__subcmd__screensaver_commands() {
@@ -2835,6 +2904,11 @@ _handoverctl__subcmd__remote__subcmd__view_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl remote view commands' commands "$@"
 }
+(( $+functions[_handoverctl__subcmd__resume-pdf_commands] )) ||
+_handoverctl__subcmd__resume-pdf_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl resume-pdf commands' commands "$@"
+}
 (( $+functions[_handoverctl__subcmd__screensaver_commands] )) ||
 _handoverctl__subcmd__screensaver_commands() {
     local commands; commands=()
@@ -2871,7 +2945,7 @@ _handoverctl_live_devices() {
 }
 _handoverctl_generated_device_completion() {
     case "${words[CURRENT-1]}" in
-        markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

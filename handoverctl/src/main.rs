@@ -37,6 +37,53 @@ enum CliError {
     InvalidBundle,
 }
 
+fn pdf_link(input: &str, page: std::num::NonZeroU32) -> Result<String, CliError> {
+    let mut url = Url::parse(input)
+        .ok()
+        .filter(|u| {
+            u.scheme() == "https"
+                && u.host().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+        .ok_or_else(|| {
+            CliError::DeviceSelection("Choose an HTTPS document without credentials".into())
+        })?;
+    let mut parts: Vec<String> = url
+        .fragment()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|s| !s.is_empty() && !s.to_ascii_lowercase().starts_with("page="))
+        .map(str::to_owned)
+        .collect();
+    parts.insert(0, format!("page={page}"));
+    url.set_fragment(Some(&parts.join("&")));
+    Ok(url.into())
+}
+
+fn directions_link(destination: &str, origin: Option<&str>) -> Result<String, CliError> {
+    if destination.trim().is_empty() || origin.is_some_and(|s| s.trim().is_empty()) {
+        return Err(CliError::DeviceSelection(
+            "Enter a place for each stop".into(),
+        ));
+    }
+    let mut url = Url::parse("https://www.google.com/maps/dir/?api=1").unwrap();
+    url.query_pairs_mut()
+        .append_pair("destination", destination);
+    if let Some(value) = origin {
+        url.query_pairs_mut().append_pair("origin", value);
+    }
+    Ok(url.into())
+}
+
+async fn offer_link(device: String, url: String, title: String) -> Result<(), CliError> {
+    let mut client = connected_client().await?;
+    let id = select_device(&client.devices().await?, &device)?;
+    client.continue_page(id, url, title).await?;
+    println!("Page share accepted. Delivery is unconfirmed.");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -52,12 +99,38 @@ async fn main() -> ExitCode {
         Some(Command::Contacts { command }) => contacts(command).await,
         Some(Command::Media { command }) => media(command).await,
         Some(Command::Monitor) => monitor().await,
-        Some(Command::ContinuePage { device, url, title }) => {
+        Some(Command::ContinuePage { device, url, title }) => offer_link(device, url, title).await,
+        Some(Command::ResumePdf { device, url, page }) => {
+            async { offer_link(device, pdf_link(&url, page)?, format!("PDF · page {page}")).await }
+                .await
+        }
+        Some(Command::Directions {
+            device,
+            destination,
+            origin,
+        }) => {
             async {
+                offer_link(
+                    device,
+                    directions_link(&destination, origin.as_deref())?,
+                    "Directions · Google Maps".into(),
+                )
+                .await
+            }
+            .await
+        }
+        Some(Command::ComposeMail { device, subject }) => {
+            async {
+                use std::io::Read;
+                let mut body = String::new();
+                std::io::stdin().take(8193).read_to_string(&mut body)?;
+                if body.len() > 8192 {
+                    return Err(CliError::DeviceSelection("Draft exceeds 8 KiB".into()));
+                }
                 let mut client = connected_client().await?;
                 let id = select_device(&client.devices().await?, &device)?;
-                client.continue_page(id, url, title).await?;
-                println!("Page share accepted. Delivery is unconfirmed.");
+                client.compose_mail(id, subject, body).await?;
+                println!("Draft queued for review. No email sent.");
                 Ok(())
             }
             .await
@@ -1808,6 +1881,21 @@ fn describe_device(device: &Device) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn continuation_links_preserve_state_and_encode_places() {
+        let page = std::num::NonZeroU32::new(7).unwrap();
+        assert_eq!(
+            super::pdf_link("https://example.org/a.pdf?q=x#page=4&zoom=90", page).unwrap(),
+            "https://example.org/a.pdf?q=x#page=7&zoom=90"
+        );
+        assert!(super::pdf_link("file:///tmp/test.pdf", page).is_err());
+        assert!(super::pdf_link("https://u:p@example.org/a.pdf", page).is_err());
+        assert_eq!(
+            super::directions_link("A & B", Some("P+R")).unwrap(),
+            "https://www.google.com/maps/dir/?api=1&destination=A+%26+B&origin=P%2BR"
+        );
+        assert!(super::directions_link(" ", None).is_err());
+    }
     use std::collections::BTreeSet;
 
     use handover_core::{BatteryState, Capability, DeviceId, MediaSession, PlaybackState};

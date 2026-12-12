@@ -431,6 +431,15 @@ private fun NativeTransport.handleShareInbound(
     input: BufferedInputStream,
 ) {
     when (type) {
+        "compose_mail" -> {
+            val peer = serverFingerprint ?: return
+            val subject = message.opt("subject") as? String ?: return
+            val body = message.opt("body") as? String ?: return
+            if (subject.toByteArray().size > 240 || subject.any { it.isISOControl() } ||
+                body.toByteArray().size > 8192 || body.contains('\u0000')) return
+            ContinuePage.receiveDraft(context, peer, subject, body)
+            broadcast(ACTION_SHARE_RECEIVED, JSONObject().put("kind", "draft"))
+        }
         "capture_request" -> {
             val peer = serverFingerprint ?: return
             val id = message.optString("request_id")

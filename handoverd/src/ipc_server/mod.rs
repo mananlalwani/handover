@@ -732,6 +732,22 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::ComposeMail {
+            device_id,
+            subject,
+            body,
+        } => {
+            if subject.len() > 240
+                || subject.chars().any(char::is_control)
+                || body.len() > 8192
+                || body.contains('\0')
+            {
+                return err(ErrorCode::InvalidResource, "Invalid subject or draft text");
+            }
+            native_device_cmd(&device_id, "compose mail", |n, id| {
+                n.compose_mail(id, subject, body)
+            })
+        }
         Method::MarkupRequest { device_id, path } => {
             let Ok(Ok(source)) = tokio::task::spawn_blocking(move || {
                 handover_native::MarkupSource::open(path.into())

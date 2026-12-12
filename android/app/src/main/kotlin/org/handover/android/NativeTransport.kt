@@ -573,7 +573,7 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("capture", true).put("markup", true).put("pages", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
+    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("capture", true).put("markup", true).put("compose_mail", true).put("pages", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
         .put("id", identity.deviceId).put("name", Build.MODEL ?: "Android device")
         .apply {
             serverFingerprint?.let { put("trusted_server_id", it) }
