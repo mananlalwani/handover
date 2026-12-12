@@ -46,7 +46,7 @@ import org.handover.android.NativeTransport.Companion.uniqueDestination
 
 /** Sends a URL to the one explicitly paired desktop. */
 internal fun NativeTransport.shareUrl(url: String, expectedPeer: String, title: String? = null,
-    requiredSession: NativeTransport.OutputSession? = null): Boolean {
+    requiredSession: NativeTransport.OutputSession? = null, allowed: () -> Boolean = { true }): Boolean {
     val session = pairedOutput()?.takeIf { it.fingerprint == expectedPeer && (requiredSession == null || it === requiredSession) } ?: return false
     if (!isValidShareUrl(url)) return false
     val pageTitle = title?.takeIf { pagesSupported && ContinuePage.isWebPage(url) }
@@ -58,12 +58,15 @@ internal fun NativeTransport.shareUrl(url: String, expectedPeer: String, title: 
     } ?: return false
     return enqueue {
         try {
-            withPairedOutput(session) { stream ->
+            val sent = withPairedOutput(session) { stream ->
+                if (!allowed()) return@withPairedOutput false
                 write(stream, JSONObject().put("type", "share_url").put("protocol", 1)
                     .put("transfer_id", transferId).put("url", url)
                     .apply { pageTitle?.let { put("page_title", it) } })
+                true
             }
-            announceAccepted(transferId)
+            if (sent) announceAccepted(transferId)
+            else completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
         } catch (_: Exception) {
             completeTransfer(transferId, "failed", TRANSFER_INTERRUPTED)
             runCatching(session.socket::close)

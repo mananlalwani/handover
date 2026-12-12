@@ -27,9 +27,9 @@ internal object LocationRequest {
     private const val TTL = 120_000L
     private var pending: Review? = null
 
-    @Synchronized fun offer(transport: NativeTransport) {
-        val session = transport.pairedOutput() ?: return
-        if (!transport.pagesSupported) return
+    @Synchronized fun offer(transport: NativeTransport): Review? {
+        val session = transport.pairedOutput() ?: return null
+        if (!transport.pagesSupported) return null
         val context = transport.context
         val review = Review(UUID.randomUUID().toString(), transport, session, SystemClock.elapsedRealtime() + TTL)
         pending = review
@@ -43,6 +43,7 @@ internal object LocationRequest {
             .setContentTitle("Review a location request from Linux")
             .setContentText("Tap to choose whether to share an approximate fix")
             .setContentIntent(tap).setTimeoutAfter(TTL).setAutoCancel(true).build())
+        return review
     }
 
     @Synchronized fun current(id: String?) = pending?.takeIf {
@@ -55,8 +56,24 @@ internal object LocationRequest {
         transport.context.getSystemService(NotificationManager::class.java).cancel(NOTICE)
     }
 
+    fun description(fix: Location) =
+        "Approximate location · ${Instant.ofEpochMilli(fix.time)} · accuracy ${fix.accuracy} m"
+
+    @Synchronized fun send(review: Review, fix: Location): Boolean {
+        val transport = review.transport
+        fun valid() = SystemClock.elapsedRealtime() < review.until && fresh(fix) &&
+            transport.context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        if (current(review.id) !== review || !valid()) return false
+        val link = "https://www.openstreetmap.org/?mlat=${fix.latitude}&mlon=${fix.longitude}"
+        // A large transfer may delay the writer past the lifetime of this fix.
+        if (!transport.shareUrl(link, review.session.fingerprint, description(fix), review.session, ::valid)) return false
+        clear(transport, review.id)
+        return true
+    }
+
     fun fresh(fix: Location, now: Long = SystemClock.elapsedRealtimeNanos()) =
-        fix.elapsedRealtimeNanos in (now - 60_000_000_000L)..now && fix.time > 0 && fix.hasAccuracy() &&
+        fix.elapsedRealtimeNanos > 0 && fix.elapsedRealtimeNanos in (now - 60_000_000_000L)..now && fix.time > 0 && fix.hasAccuracy() &&
             fix.accuracy.isFinite() && fix.accuracy >= 0 && fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
 }
 
@@ -112,20 +129,22 @@ class LocationReviewActivity : Activity() {
                 .first { it in manager.allProviders && manager.isProviderEnabled(it) }
             manager.getCurrentLocation(provider, request, mainExecutor) { fix ->
                 if (request.isCanceled || isFinishing || isDestroyed) return@getCurrentLocation
+                if (!allowed() || LocationRequest.current(intent.action) !== review) {
+                    finish()
+                    return@getCurrentLocation
+                }
                 if (fix == null || !LocationRequest.fresh(fix)) {
                     info.text = "No recent fix. Try again."
                     return@getCurrentLocation
                 }
-                val title = "Approximate location · ${Instant.ofEpochMilli(fix.time)} · accuracy ${fix.accuracy} m"
-                val link = "https://www.openstreetmap.org/?mlat=${fix.latitude}&mlon=${fix.longitude}"
+                val title = LocationRequest.description(fix)
                 info.text = "$title\n${fix.latitude}, ${fix.longitude}"
                 send.isEnabled = true
                 send.setOnClickListener {
                     send.isEnabled = false
                     if (!allowed() || !LocationRequest.fresh(fix) || LocationRequest.current(intent.action) !== review) {
                         info.text = "Fix or request expired. Nothing sent."
-                    } else if (review.transport.shareUrl(link, review.session.fingerprint, title, review.session)) {
-                        LocationRequest.clear(review.transport, review.id)
+                    } else if (LocationRequest.send(review, fix)) {
                         info.text = "Map link queued. Delivery unconfirmed."
                     } else info.text = "Could not queue link."
                 }
