@@ -361,6 +361,19 @@ private fun NativeTransport.receivePublicDownload(
     }
 }
 
+internal fun receivedFileChooser(file: Uri, mime: String): Intent {
+    require(file.scheme == "content")
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, file)
+        clipData = android.content.ClipData.newRawUri("Received file", file)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return Intent.createChooser(share, "Share received file").apply {
+        if (Build.VERSION.SDK_INT >= 29) identifier = UUID.randomUUID().toString()
+    }
+}
+
 internal fun NativeTransport.notifyReceived(kind: String, value: String, url: String?, file: Uri? = null) {
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(SHARE_CHANNEL, "Received shares", NotificationManager.IMPORTANCE_DEFAULT))
@@ -392,6 +405,13 @@ internal fun NativeTransport.notifyReceived(kind: String, value: String, url: St
                 isApk -> null
                 else -> Intent(Intent.ACTION_VIEW).setDataAndType(file, mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (!isApk && update == null && file.scheme == "content") {
+                val chooser = PendingIntent.getActivity(context, file.hashCode(), receivedFileChooser(file, mime),
+                    PendingIntent.FLAG_IMMUTABLE)
+                val action = android.app.Notification.Action.Builder(null, "Share", chooser)
+                if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
+                builder.addAction(action.build())
             }
             if (intent != null) {
                 builder.setContentIntent(PendingIntent.getActivity(

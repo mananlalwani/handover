@@ -24,8 +24,10 @@ fn main() -> gtk::glib::ExitCode {
         return messages::run(&forwarded);
     }
     if arguments.get(1).is_some_and(|arg| arg == "--phone-viewer") {
-        return if arguments.len() == 3 && matches!(arguments[2].as_str(), "view" | "control") {
-            phone_viewer::run(arguments[2] == "control")
+        return if (3..=4).contains(&arguments.len())
+            && matches!(arguments[2].as_str(), "view" | "control")
+        {
+            phone_viewer::run(arguments[2] == "control", arguments.get(3).cloned())
         } else {
             gtk::glib::ExitCode::FAILURE
         };

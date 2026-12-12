@@ -229,7 +229,11 @@ async fn receive(
     let control_bin =
         crate::remote_desktop::handover_control_path().ok_or("handover-control unavailable")?;
     let mut viewer = tokio::process::Command::new(control_bin)
-        .args(["--phone-viewer", if control { "control" } else { "view" }])
+        .args([
+            "--phone-viewer",
+            if control { "control" } else { "view" },
+            id,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

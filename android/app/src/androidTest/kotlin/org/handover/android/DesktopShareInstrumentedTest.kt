@@ -28,6 +28,19 @@ class DesktopShareInstrumentedTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val photo = Uri.parse("content://photos.example/item/1")
 
+    @Test fun chooserOffersOnlyTheReceivedFileForReading() {
+        val chooser = receivedFileChooser(photo, "image/jpeg")
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION")
+        val send = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("image/jpeg", send.type)
+        assertEquals(1, send.clipData!!.itemCount)
+        assertEquals(photo, send.clipData!!.getItemAt(0).uri)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.flags)
+        assertTrue(runCatching { receivedFileChooser(Uri.parse("file:///private"), "text/plain") }.isFailure)
+    }
+
     private fun single(uri: Uri) = Intent(Intent.ACTION_SEND)
         .setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
 

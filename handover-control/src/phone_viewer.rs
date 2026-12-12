@@ -77,7 +77,122 @@ fn png_frame(input: &mut impl Read) -> std::io::Result<Vec<u8>> {
     }
 }
 
-pub(crate) fn run(control: bool) -> gtk::glib::ExitCode {
+fn drop_recipient(
+    sessions: &[handover_core::RemoteDesktopSession],
+    id: &str,
+) -> Option<handover_core::DeviceId> {
+    use handover_core::{RemoteDesktopPhase, RemoteDesktopTarget};
+    sessions
+        .iter()
+        .find(|s| {
+            s.session_id == id
+                && s.phase == RemoteDesktopPhase::Connected
+                && s.target == RemoteDesktopTarget::Phone
+                && s.screen_allowed
+        })
+        .map(|s| s.device_id.clone())
+}
+
+async fn send_drop(
+    session: &str,
+    uri: String,
+    updates: &async_channel::Sender<&'static str>,
+) -> Result<&'static str, handover_ipc::IpcError> {
+    use handover_ipc::{Client, ServerPayload};
+    let mut events = Client::connect().await?.subscribe_control_center().await?;
+    let mut client = Client::connect().await?;
+    let Some(device) = drop_recipient(&client.remote_desktop_sessions().await?, session) else {
+        return Ok("Phone session ended. Nothing sent.");
+    };
+    let Some(id) = client.send_file_url_tracked(device.clone(), uri).await? else {
+        return Ok("File queued. Delivery unconfirmed.");
+    };
+    let _ = updates.send("File queued. Waiting for the phone…").await;
+    loop {
+        if let ServerPayload::ShareResult { result } = events.next_message().await?.payload
+            && result.transfer_id == id
+            && result.device_id == device
+        {
+            return Ok(match result.status {
+                handover_core::ShareStatus::Completed => {
+                    "Saved on phone. Use Share in the file notification if available."
+                }
+                handover_core::ShareStatus::Failed => {
+                    "File transfer failed. Check Sharing for details."
+                }
+            });
+        }
+    }
+}
+
+fn install_drop(picture: &gtk::Picture, session: String) -> gtk::Label {
+    let label = gtk::Label::new(Some("Drop one file here to send it to the phone"));
+    label.set_wrap(true);
+    let target = gtk::DropTarget::new(
+        gtk::gdk::FileList::static_type(),
+        gtk::gdk::DragAction::COPY,
+    );
+    let status = label.clone();
+    let busy = std::rc::Rc::new(std::cell::Cell::new(false));
+    target.connect_drop(move |_, value, _, _| {
+        if busy.get() {
+            return false;
+        }
+        let Ok(files) = value.get::<gtk::gdk::FileList>() else {
+            return false;
+        };
+        let files = files.files();
+        let [file] = files.as_slice() else {
+            status.set_text("Drop one file at a time.");
+            return false;
+        };
+        let Some(path) = file.path() else {
+            status.set_text("Choose a local file.");
+            return false;
+        };
+        let uri = file.uri().to_string();
+        busy.set(true);
+        status.set_text("Checking file and phone session…");
+        let (updates, receiver) = async_channel::bounded(2);
+        let session = session.clone();
+        std::thread::spawn(move || {
+            let outcome = if !path.is_file() {
+                "Only regular files can be sent."
+            } else if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(async {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(180),
+                        send_drop(&session, uri, &updates),
+                    )
+                    .await
+                    {
+                        Ok(Ok(message)) => message,
+                        _ => "Delivery unconfirmed. Check Sharing.",
+                    }
+                })
+            } else {
+                "Could not start file transfer."
+            };
+            let _ = updates.send_blocking(outcome);
+        });
+        let status = status.clone();
+        let busy = busy.clone();
+        gtk::glib::spawn_future_local(async move {
+            while let Ok(update) = receiver.recv().await {
+                status.set_text(update);
+            }
+            busy.set(false);
+        });
+        true
+    });
+    picture.add_controller(target);
+    label
+}
+
+pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("org.handover.PhoneViewer")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -94,6 +209,7 @@ pub(crate) fn run(control: bool) -> gtk::glib::ExitCode {
         picture.set_hexpand(true);
         picture.set_vexpand(true);
         content.append(&picture);
+        if let Some(id)=session.clone(){content.append(&install_drop(&picture,id));}
         let (commands, receiver) = std::sync::mpsc::sync_channel::<String>(8);
         std::thread::spawn(move || {
             let mut output = std::io::stdout().lock();
@@ -225,6 +341,31 @@ pub(crate) fn run(control: bool) -> gtk::glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drops_require_the_exact_live_phone_session() {
+        use handover_core::*;
+        let mut session = RemoteDesktopSession {
+            session_id: "live".into(),
+            device_id: DeviceId::new("phone"),
+            target: RemoteDesktopTarget::Phone,
+            mode: RemoteDesktopMode::Desktop,
+            phase: RemoteDesktopPhase::Connected,
+            input_allowed: false,
+            screen_allowed: true,
+            preview_enabled: true,
+            failure: None,
+        };
+        assert_eq!(
+            drop_recipient(std::slice::from_ref(&session), "live"),
+            Some(session.device_id.clone())
+        );
+        assert!(drop_recipient(std::slice::from_ref(&session), "old").is_none());
+        session.phase = RemoteDesktopPhase::Closed;
+        assert!(drop_recipient(std::slice::from_ref(&session), "live").is_none());
+        session.phase = RemoteDesktopPhase::Connected;
+        session.target = RemoteDesktopTarget::Computer;
+        assert!(drop_recipient(&[session], "live").is_none());
+    }
     #[test]
     fn input_tracks_portrait_and_landscape_without_accepting_letterbox_margins() {
         assert_eq!(
