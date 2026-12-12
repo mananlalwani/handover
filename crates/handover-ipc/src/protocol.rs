@@ -132,6 +132,8 @@ pub enum Method {
     DeviceLock { device_id: DeviceId },
     #[serde(rename = "device.keep_awake")]
     DeviceKeepAwake { device_id: DeviceId, inhibit: bool },
+    #[serde(rename = "markup.request")]
+    MarkupRequest { device_id: DeviceId, path: String },
     #[serde(rename = "capture.request")]
     CaptureRequest {
         device_id: DeviceId,

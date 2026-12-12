@@ -89,6 +89,8 @@ pub enum Command {
     /// each event until interrupted with Ctrl-C. Reconnects with a short
     /// delay when the daemon is unavailable.
     Monitor,
+    /// Send a PNG for markup and save a new copy alongside it.
+    Markup { device: String, path: PathBuf },
     /// Request a photo or, with --scan, a multipage PDF in an existing folder.
     Capture {
         device: String,

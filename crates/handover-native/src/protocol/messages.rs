@@ -235,6 +235,8 @@ pub(crate) enum Message {
         capture: bool,
         #[serde(default)]
         photo_import: bool,
+        #[serde(default)]
+        markup: bool,
         id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -666,6 +668,8 @@ pub(crate) enum Message {
         size: u64,
         #[serde(default, skip_serializing_if = "is_false")]
         clipboard: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        markup: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mime: Option<String>,
         #[serde(skip)]

@@ -62,6 +62,24 @@ async fn main() -> ExitCode {
             }
             .await
         }
+        Some(Command::Markup { device, path }) => {
+            async {
+                let path = path.canonicalize()?;
+                let mut client = connected_client().await?;
+                let id = select_device(&client.devices().await?, &device)?;
+                client
+                    .request_markup(
+                        id,
+                        path.to_str()
+                            .ok_or_else(|| CliError::DeviceSelection("Invalid path".into()))?
+                            .into(),
+                    )
+                    .await?;
+                println!("Markup queued. Review and return the copy within 15 minutes.");
+                Ok(())
+            }
+            .await
+        }
         Some(Command::Capture {
             device,
             directory,

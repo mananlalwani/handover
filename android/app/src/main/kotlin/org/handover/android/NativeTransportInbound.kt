@@ -492,7 +492,9 @@ private fun NativeTransport.handleShareInbound(
                 sendTransferFailureAndClose(transferId, TRANSFER_SIZE_LIMIT); return
             }
             if (!isTransferId(transferId)) { socket?.close(); return }
-            if (message.optBoolean("clipboard", false)) {
+            if (message.optBoolean("markup", false)) {
+                receiveMarkup(input, transferId, size)
+            } else if (message.optBoolean("clipboard", false)) {
                 val mime = message.optString("mime").takeIf { it.isNotEmpty() }
                 if (mime == null || size > MAX_CLIPBOARD_FILE_BYTES) {
                     sendTransferFailureAndClose(transferId, TRANSFER_INVALID_RESOURCE); return

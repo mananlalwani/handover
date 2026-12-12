@@ -55,6 +55,9 @@ _handoverctl() {
             handoverctl,help)
                 cmd="handoverctl__subcmd__help"
                 ;;
+            handoverctl,markup)
+                cmd="handoverctl__subcmd__markup"
+                ;;
             handoverctl,media)
                 cmd="handoverctl__subcmd__media"
                 ;;
@@ -240,6 +243,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,help)
                 cmd="handoverctl__subcmd__help__subcmd__help"
+                ;;
+            handoverctl__subcmd__help,markup)
+                cmd="handoverctl__subcmd__help__subcmd__markup"
                 ;;
             handoverctl__subcmd__help,media)
                 cmd="handoverctl__subcmd__help__subcmd__media"
@@ -692,7 +698,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor markup capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1410,7 +1416,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help)
-            opts="browser-host status remote audio devices native notifications contacts media monitor capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="browser-host status remote audio devices native notifications contacts media monitor markup capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1802,6 +1808,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__markup)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -2490,6 +2510,20 @@ _handoverctl() {
         handoverctl__subcmd__help__subcmd__status)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__markup)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -3868,7 +3902,7 @@ _handoverctl_generated_device_completion() {
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${prev}" in
-        capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

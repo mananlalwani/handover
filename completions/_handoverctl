@@ -538,6 +538,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(markup)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+':path:_files' \
+&& ret=0
+;;
 (capture)
 _arguments "${_arguments_options[@]}" : \
 '--scan[]' \
@@ -1253,6 +1261,10 @@ esac
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(markup)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (capture)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1475,6 +1487,7 @@ _handoverctl_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'markup:Send a PNG for markup and save a new copy alongside it' \
 'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
@@ -1801,6 +1814,7 @@ _handoverctl__subcmd__help_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'markup:Send a PNG for markup and save a new copy alongside it' \
 'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
@@ -1976,6 +1990,11 @@ _handoverctl__subcmd__help__subcmd__devices_commands() {
 _handoverctl__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help help commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__markup_commands] )) ||
+_handoverctl__subcmd__help__subcmd__markup_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help markup commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__media_commands] )) ||
 _handoverctl__subcmd__help__subcmd__media_commands() {
@@ -2263,6 +2282,11 @@ _handoverctl__subcmd__help__subcmd__send-url_commands() {
 _handoverctl__subcmd__help__subcmd__status_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help status commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__markup_commands] )) ||
+_handoverctl__subcmd__markup_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl markup commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__media_commands] )) ||
 _handoverctl__subcmd__media_commands() {
@@ -2847,7 +2871,7 @@ _handoverctl_live_devices() {
 }
 _handoverctl_generated_device_completion() {
     case "${words[CURRENT-1]}" in
-        capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

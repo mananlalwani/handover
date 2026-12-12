@@ -35,6 +35,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('contacts', 'contacts', [CompletionResultType]::ParameterValue, 'List or request an on-demand native contacts snapshot')
             [CompletionResult]::new('media', 'media', [CompletionResultType]::ParameterValue, 'List media sessions, or send one playback command')
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
+            [CompletionResult]::new('markup', 'markup', [CompletionResultType]::ParameterValue, 'Send a PNG for markup and save a new copy alongside it')
             [CompletionResult]::new('capture', 'capture', [CompletionResultType]::ParameterValue, 'Request a photo or, with --scan, a multipage PDF in an existing folder')
             [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
@@ -403,6 +404,11 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         'handoverctl;monitor' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
+        'handoverctl;markup' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;capture' {
@@ -783,6 +789,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('contacts', 'contacts', [CompletionResultType]::ParameterValue, 'List or request an on-demand native contacts snapshot')
             [CompletionResult]::new('media', 'media', [CompletionResultType]::ParameterValue, 'List media sessions, or send one playback command')
             [CompletionResult]::new('monitor', 'monitor', [CompletionResultType]::ParameterValue, 'Print live normalized device and notification changes')
+            [CompletionResult]::new('markup', 'markup', [CompletionResultType]::ParameterValue, 'Send a PNG for markup and save a new copy alongside it')
             [CompletionResult]::new('capture', 'capture', [CompletionResultType]::ParameterValue, 'Request a photo or, with --scan, a multipage PDF in an existing folder')
             [CompletionResult]::new('continue-page', 'continue-page', [CompletionResultType]::ParameterValue, 'Offer a web page on a paired device')
             [CompletionResult]::new('send-url', 'send-url', [CompletionResultType]::ParameterValue, 'Send a URL to one paired device')
@@ -931,6 +938,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;monitor' {
+            break
+        }
+        'handoverctl;help;markup' {
             break
         }
         'handoverctl;help;capture' {

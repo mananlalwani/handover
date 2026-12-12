@@ -34,9 +34,9 @@ internal object PhoneCapture {
     private var timer: Runnable? = null
     var changed: (() -> Unit)? = null
 
-    class Request(val id: String, val peer: String, val scan: Boolean, val folder: File) {
+    class Request(val id: String, val peer: String, val scan: Boolean, val folder: File, val markup: Markup? = null) {
         val expires = SystemClock.elapsedRealtime() + TTL
-        val label = if (scan) "Scan document for Linux" else "Take photo for Linux"
+        val label = if (markup != null) "Mark up PNG for Linux" else if (scan) "Scan document for Linux" else "Take photo for Linux"
         val pages = mutableListOf<File>()
         var taking: File? = null
         var sending = false
@@ -47,12 +47,14 @@ internal object PhoneCapture {
     fun intent(context: Context, request: Request) =
         Intent(context, CaptureActivity::class.java).setAction(request.id)
 
-    @Synchronized fun request(context: Context, peer: String, id: String, scan: Boolean) {
+    @Synchronized fun request(context: Context, peer: String, id: String, scan: Boolean, source: File? = null) {
         if (!NativeTransport.isTransferId(id) || NativeTransport.trustedPeerFingerprint(context) != peer) return
         if (pending?.id == id) return
+        val markup = source?.let { Markup(requireNotNull(BitmapFactory.decodeFile(it.path))) }
         clear(context)
         val app = context.applicationContext
-        val request = Request(id, peer, scan, File(app.cacheDir, "captures/$id"))
+        val request = Request(id, peer, scan, File(app.cacheDir, "captures/$id"), markup)
+        if (markup != null) check(request.folder.mkdirs() || request.folder.isDirectory)
         pending = request
         timer = Runnable { cancel(app, request) }.also { main.postDelayed(it, TTL) }
         val manager = app.getSystemService(NotificationManager::class.java)
@@ -189,6 +191,37 @@ class CaptureActivity : Activity() {
             textSize = 18f
             text = "${request.label} · ${request.peer.take(8)}\n${request.status}"
         })
+        val markup = request.markup
+        if (markup != null) {
+            val editor = MarkupView(this, markup)
+            layout.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
+            editor.isEnabled = !request.sending && request.prepared == null
+            if (editor.isEnabled) {
+                val tools = LinearLayout(this)
+                fun tool(label: String, action: () -> Unit) {
+                    tools.addView(Button(this).apply {
+                        text = label
+                        isAllCaps = false
+                        setPadding(0, 0, 0, 0)
+                        setOnClickListener { action() }
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                tool("Undo") { markup.strokes.removeLastOrNull(); editor.invalidate() }
+                tool("Crop") {
+                    editor.cropping = true
+                    android.widget.Toast.makeText(this, "Drag a rectangle to crop", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                tool("Pen") { editor.cropping = false }
+                tool("Full") { markup.crop.set(0, 0, markup.image.width, markup.image.height); editor.invalidate() }
+                layout.addView(tools)
+            }
+            if (!request.sending) {
+                button("Send PNG copy") { editor.isEnabled = false; submit() }
+                button("Cancel") { PhoneCapture.cancel(this, request); finish() }
+            }
+            setContentView(layout)
+            return
+        }
         val preview = ImageView(this)
         layout.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         pages.lastOrNull()?.let { file ->
@@ -260,7 +293,7 @@ class CaptureActivity : Activity() {
         val pages = request.pages.toList()
         Thread({
             val prepared = runCatching {
-                request.prepared ?: if (request.scan) File(request.folder, "Scan.pdf").also {
+                request.prepared ?: request.markup?.save(File(request.folder, "Markup.png")) ?: if (request.scan) File(request.folder, "Scan.pdf").also {
                     scanPdf(pages, it)
                 } else pages.single()
             }.getOrNull()

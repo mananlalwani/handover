@@ -732,6 +732,19 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::MarkupRequest { device_id, path } => {
+            let Ok(Ok(source)) = tokio::task::spawn_blocking(move || {
+                handover_native::MarkupSource::open(path.into())
+            })
+            .await
+            else {
+                return err(
+                    ErrorCode::InvalidResource,
+                    "Choose a PNG of at most 16 MiB and 8 megapixels",
+                );
+            };
+            native_device_cmd(&device_id, "markup", |n, id| n.request_markup(id, source))
+        }
         Method::CaptureRequest {
             device_id,
             directory,

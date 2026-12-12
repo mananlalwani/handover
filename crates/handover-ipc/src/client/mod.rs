@@ -272,6 +272,14 @@ impl Client {
             .await
     }
 
+    pub async fn request_markup(
+        &mut self,
+        device_id: DeviceId,
+        path: String,
+    ) -> Result<(), IpcError> {
+        self.request_accepted(Method::MarkupRequest { device_id, path })
+            .await
+    }
     pub async fn request_capture(
         &mut self,
         device_id: DeviceId,

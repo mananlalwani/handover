@@ -16,6 +16,9 @@ use crate::protocol::*;
 pub(crate) fn clipboard_temp_path(message: &Message) -> Option<&PathBuf> {
     match message {
         Message::ShareFile {
+            markup: true, path, ..
+        }
+        | Message::ShareFile {
             clipboard: true,
             path,
             ..

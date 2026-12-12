@@ -56,6 +56,7 @@ impl NativeBackend {
             pages,
             capture,
             photo_import: _,
+            markup,
             screen_capture,
         } = hello
         else {
@@ -82,6 +83,7 @@ impl NativeBackend {
                 volume_control: true,
                 pages: true,
                 capture: false,
+                markup: false,
                 photo_import: self.downloads_directory.is_some(),
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
@@ -123,7 +125,7 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
             },
         )?;
-        let added = self.publish_connected(&tls, &mut peer, &mut session, capture)?;
+        let added = self.publish_connected(&tls, &mut peer, &mut session, capture, markup)?;
         event(StateEvent::Device(DeviceEvent::Added(added)));
         send_initial_syncs(&mut tls, peer.volume_control)?;
         let now = Instant::now();
@@ -151,6 +153,7 @@ impl NativeBackend {
         peer: &mut Peer,
         session: &mut Session<'_>,
         capture: bool,
+        markup: bool,
     ) -> Result<handover_core::Device, NativeError> {
         let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
@@ -165,6 +168,11 @@ impl NativeBackend {
             .active
             .insert(peer.id.clone(), tls.get_ref().socket().try_clone()?);
         inner.peers.peers.insert(peer.id.clone(), peer.clone());
+        if markup {
+            inner.markup_peers.insert(peer.id.clone());
+        } else {
+            inner.markup_peers.remove(&peer.id);
+        }
         if capture {
             inner.capture_peers.insert(peer.id.clone());
         } else {
@@ -426,10 +434,11 @@ impl SessionLoop<'_> {
                 size,
                 transfer_id,
                 clipboard,
+                markup,
                 ..
             } = message
             {
-                self.send_share_file(path, *size, transfer_id, *clipboard, started)?;
+                self.send_share_file(path, *size, transfer_id, *clipboard || *markup, started)?;
             }
         }
         Ok(())

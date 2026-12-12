@@ -5,6 +5,7 @@ mod audio_controls;
 mod audio_output;
 mod audio_rtc;
 mod capture;
+pub use capture::MarkupSource;
 mod contacts;
 mod custom_commands;
 pub use custom_commands::parse_custom_commands;
@@ -124,6 +125,7 @@ pub(crate) struct Runtime {
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
     pub(crate) capture_peers: BTreeSet<String>,
+    pub(crate) markup_peers: BTreeSet<String>,
     pub(crate) captures: BTreeMap<String, capture::PendingCapture>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
     // Latest call-state generation reported by each peer. A queued call
@@ -271,6 +273,7 @@ impl Session<'_> {
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
             inner.capture_peers.remove(&self.peer.id);
+            inner.markup_peers.remove(&self.peer.id);
             self.backend
                 .remote_desktop
                 .lock()
@@ -473,6 +476,7 @@ impl NativeBackend {
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
                 capture_peers: BTreeSet::new(),
+                markup_peers: BTreeSet::new(),
                 captures: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
                 call_generations: BTreeMap::new(),
@@ -608,6 +612,7 @@ impl NativeBackend {
         }
         inner.captures.remove(id);
         inner.capture_peers.remove(id);
+        inner.markup_peers.remove(id);
         inner.notif_enabled.remove(id);
         inner.notif_keys.remove(id);
         inner.media_enabled.remove(id);
@@ -1026,6 +1031,7 @@ impl NativeBackend {
                 transfer_id: transfer_id.clone(),
                 name,
                 size,
+                markup: false,
                 clipboard: false,
                 mime: None,
                 path,
@@ -1073,6 +1079,7 @@ impl NativeBackend {
                 transfer_id: transfer_id.clone(),
                 name,
                 size: metadata.len(),
+                markup: false,
                 clipboard: true,
                 mime: Some(mime),
                 path,
@@ -1848,6 +1855,7 @@ mod tests {
             transfer_id: clip_id.into(),
             name: "clip.png".into(),
             size: 6,
+            markup: false,
             clipboard: true,
             mime: Some("image/png".into()),
             path: temp.clone(),
@@ -1857,6 +1865,7 @@ mod tests {
             transfer_id: user_id.into(),
             name: "keep.txt".into(),
             size: 4,
+            markup: false,
             clipboard: false,
             mime: None,
             path: user.clone(),
