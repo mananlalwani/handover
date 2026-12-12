@@ -67,7 +67,9 @@ For live full-screen mirroring, set `HANDOVER_CAST_AUDIO=1` for `handoverd` and 
 
 Start `handoverd` with `HANDOVER_WEBCAM=1` and GStreamer’s `gst-launch-1.0`, rawvideoparse, videoconvert and PipeWire plugin installed. This allows paired phones to publish video. Reconnect, open **Phone webcam**, grant camera access and tap **Start webcam**. Select **Handover-Webcam** in a PipeWire camera client. Stop or leave the preview to end capture.
 
-This preview requires a rear camera supporting 320×240 NV21. It sends up to 10 frames per second (about 12 Mbit/s) and drops frames under load. It has no audio and does not create a V4L2 device. Clients that only support V4L2 will not see it.
+The preview uses 1280×720 NV21 at a target of 30 frames per second when both devices support HD. It falls back to 320×240 at up to 10 frames per second on older peers or cameras without 720p. HD compresses each frame independently and drops frames under load. This creates a PipeWire source. V4L2-only clients cannot see it.
+
+To send sound alongside the camera, also enable the phone microphone on Linux and choose **Start microphone** on the webcam screen. Grant both permissions before starting the two streams because permission dialogs may pause capture. Each stream has its own stop button. Leaving the screen ends both.
 
 ## Phone microphone (experimental)
 

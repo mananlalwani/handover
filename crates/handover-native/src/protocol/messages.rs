@@ -195,6 +195,8 @@ pub(crate) enum Message {
     Webcam {
         protocol: u32,
         part: u8,
+        #[serde(default)]
+        jpeg_parts: u8,
         data: Option<String>,
     },
     CastAudio {
@@ -257,6 +259,8 @@ pub(crate) enum Message {
         cast_audio: bool,
         #[serde(default)]
         webcam: bool,
+        #[serde(default)]
+        webcam_hd: bool,
         #[serde(default)]
         compose_mail: bool,
         #[serde(default)]

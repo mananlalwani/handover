@@ -22,10 +22,11 @@ impl SessionLoop<'_> {
             Message::Webcam {
                 protocol: WIRE_VERSION,
                 part,
+                jpeg_parts,
                 data,
             } => {
                 self.last_received = Instant::now();
-                self.webcam.receive(part, data.as_deref());
+                self.webcam.receive(part, jpeg_parts, data.as_deref());
                 Ok(true)
             }
             Message::CastAudio {

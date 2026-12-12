@@ -103,6 +103,7 @@ class NativeTransport(internal val context: Context) {
         ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
     internal val contactRefresh = ContactRefresh(this)
     @Volatile internal var castAudioSupported = false
+    @Volatile internal var webcamHdSupported = false
     @Volatile internal var webcamSupported = false
     @Volatile internal var microphoneSupported = false
     internal val photoImports = PhotoImports(this)

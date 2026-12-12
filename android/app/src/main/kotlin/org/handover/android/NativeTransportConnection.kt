@@ -130,6 +130,7 @@ internal fun NativeTransport.connectionLoop() {
             RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             fileTransfers.closeSession(socket)
             castAudioSupported = false
+            webcamHdSupported = false
             webcamSupported = false
             microphoneSupported = false
             photoImports.supported = false

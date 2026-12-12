@@ -5,7 +5,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.Camera
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Base64
@@ -17,6 +21,7 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WebcamActivity : Activity() {
+    private lateinit var microphone: MicrophoneControls
     private lateinit var preview: SurfaceView
     private lateinit var status: TextView
     private lateinit var toggle: Button
@@ -25,6 +30,7 @@ class WebcamActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        microphone = MicrophoneControls(this)
         preview = SurfaceView(this)
         status = TextView(this).apply { text = "Share the rear camera while this screen is open." }
         toggle = Button(this).apply {
@@ -36,10 +42,12 @@ class WebcamActivity : Activity() {
             addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(status)
             addView(toggle)
+            addView(microphone)
         })
     }
 
     override fun onPause() {
+        microphone.stopCapture()
         stop("Webcam stopped")
         super.onPause()
     }
@@ -73,49 +81,84 @@ class WebcamActivity : Activity() {
         try {
             val device = Camera.open()
             camera = device
+            val hd = transport.webcamHdSupported && device.parameters.supportedPreviewSizes.any {
+                it.width == 1280 && it.height == 720
+            }
+            val width = if (hd) 1280 else 320
+            val height = if (hd) 720 else 240
             device.parameters = device.parameters.apply {
-                setPreviewSize(320, 240)
+                setPreviewSize(width, height)
+                if (hd) supportedPreviewFpsRange.filter { it[1] == 30000 }
+                    .maxByOrNull { it[0] }?.let { setPreviewFpsRange(it[0], it[1]) }
                 previewFormat = ImageFormat.NV21
             }
             device.setPreviewDisplay(preview.holder)
             device.setErrorCallback { _, source -> if (camera === source) stop("Camera unavailable") }
+            val encoder = Executors.newSingleThreadExecutor()
             stopSending = {
+                encoder.shutdownNow()
                 live.set(false)
                 transport.sendTo(session, packet(0))
             }
             device.setPreviewCallback { bytes, source ->
                 if (camera !== source) return@setPreviewCallback
-                if (!transport.ownsOutput(session) || bytes?.size != 115200) {
+                if (!transport.ownsOutput(session) || bytes?.size != width * height * 3 / 2) {
                     stop("Connection lost or incompatible camera format")
                     return@setPreviewCallback
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now < next || !pending.compareAndSet(false, true)) return@setPreviewCallback
-                next = now + 100
-                val frame = bytes.copyOf()
-                val accepted = transport.enqueue {
-                    try {
-                        transport.withPairedOutput(session) { output ->
-                            for (part in 0..2) {
-                                if (!live.get()) break
-                                val data = Base64.encodeToString(frame, part * 38400, 38400, Base64.NO_WRAP)
-                                transport.write(output, packet(part).put("data", data))
-                            }
-                        }
-                    } catch (_: Exception) {
-                        runOnUiThread { if (live.get()) stop("Connection lost") }
-                    } finally {
+                next = now + if (hd) 30 else 100
+                val raw = bytes.copyOf()
+                // Only one frame may be encoding or waiting for the TLS writer.
+                encoder.execute {
+                    val frame = if (hd) encodePreview(raw) else raw
+                    if (frame == null || !live.get()) {
                         pending.set(false)
+                        return@execute
                     }
+                    val parts = (frame.size + CHUNK - 1) / CHUNK
+                    val accepted = transport.enqueue {
+                        try {
+                            transport.withPairedOutput(session) { output ->
+                                for (part in 0 until parts) {
+                                    if (!live.get()) break
+                                    val offset = part * CHUNK
+                                    val data = Base64.encodeToString(frame, offset, minOf(CHUNK, frame.size - offset), Base64.NO_WRAP)
+                                    val packet = packet(part).put("data", data)
+                                    if (hd) packet.put("jpeg_parts", parts)
+                                    transport.write(output, packet)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            runOnUiThread { if (live.get()) stop("Connection lost") }
+                        } finally {
+                            pending.set(false)
+                        }
+                    }
+                    if (!accepted) runOnUiThread { if (live.get()) stop("Connection unavailable") }
                 }
-                if (!accepted) stop("Connection unavailable")
             }
             device.startPreview()
             preview.keepScreenOn = true
             toggle.text = "Stop webcam"
-            status.text = "Sharing camera. Select Handover-Webcam on Linux."
+            status.text = "Sharing $width × $height. Select Handover-Webcam on Linux."
         } catch (_: Exception) {
-            stop("Could not start a 320 × 240 rear camera preview.")
+            stop("Could not start the rear camera preview.")
         }
     }
+}
+
+private const val CHUNK = 38400
+
+internal fun encodePreview(raw: ByteArray): ByteArray? {
+    if (raw.size != 1280 * 720 * 3 / 2) return null
+    val output = ByteArrayOutputStream()
+    val image = YuvImage(raw, ImageFormat.NV21, 1280, 720, null)
+    for (quality in intArrayOf(75, 45)) {
+        output.reset()
+        if (image.compressToJpeg(Rect(0, 0, 1280, 720), quality, output) &&
+            output.size() in 1..8 * CHUNK) return output.toByteArray()
+    }
+    return null
 }

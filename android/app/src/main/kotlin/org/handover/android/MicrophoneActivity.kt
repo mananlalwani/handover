@@ -9,7 +9,6 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.util.Base64
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,24 +16,38 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MicrophoneActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var start: Button
-    private lateinit var mute: Button
-    private var busy = false
-    @Volatile private var running = false
-    @Volatile private var muted = false
-    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private lateinit var microphone: MicrophoneControls
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply {
+        microphone = MicrophoneControls(this)
+        setContentView(microphone)
+    }
+
+    override fun onPause() {
+        microphone.stopCapture()
+        super.onPause()
+    }
+}
+
+internal class MicrophoneControls(private val activity: Activity) : LinearLayout(activity) {
+    private val status: TextView
+    private val start: Button
+    private val mute: Button
+    private var busy = false
+    @Volatile private var running = false
+    @Volatile private var muted = false
+    private val audio by lazy { activity.getSystemService(AudioManager::class.java) }
+
+    init {
+        status = TextView(activity).apply {
             text = "Send microphone audio to your paired desktop while this screen is open."
         }
-        start = Button(this).apply {
+        start = Button(activity).apply {
             text = "Start microphone"
             setOnClickListener { if (running) stopCapture() else if (!busy) begin() }
         }
-        mute = Button(this).apply {
+        mute = Button(activity).apply {
             text = "Mute"
             isEnabled = false
             setOnClickListener {
@@ -42,28 +55,24 @@ class MicrophoneActivity : Activity() {
                 text = if (muted) "Unmute" else "Mute"
             }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            addView(status)
+        orientation = VERTICAL
+        gravity = android.view.Gravity.CENTER
+        addView(status)
+        addView(LinearLayout(activity).apply {
             addView(start)
             addView(mute)
         })
     }
 
-    private fun stopCapture() {
+    fun stopCapture() {
+        if (!running) return
         start.isEnabled = false
         mute.isEnabled = false
         running = false
     }
 
-    override fun onPause() {
-        if (running) stopCapture()
-        super.onPause()
-    }
 
-    private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+    private fun permitted() = activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED && audio.mode == AudioManager.MODE_NORMAL
 
     private fun begin() {
@@ -73,9 +82,9 @@ class MicrophoneActivity : Activity() {
             status.text = "Connect to a paired desktop with phone microphone support enabled."
             return
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status.text = "Allow microphone access and tap Start again."
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
         busy = true
@@ -84,7 +93,7 @@ class MicrophoneActivity : Activity() {
         start.text = "Stop"
         mute.isEnabled = true
         status.text = "Starting microphone…"
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepScreenOn = true
         Thread({
             try {
                 capture(transport, session)
@@ -93,8 +102,8 @@ class MicrophoneActivity : Activity() {
             } finally {
                 running = false
                 transport.sendTo(session, message())
-                runOnUiThread {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.runOnUiThread {
+                    keepScreenOn = false
                     start.text = "Start microphone"
                     start.isEnabled = true
                     busy = false
@@ -121,7 +130,7 @@ class MicrophoneActivity : Activity() {
         try {
             recorder.startRecording()
             if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
-            runOnUiThread { status.text = "Recording for the paired desktop. Select Handover Phone Microphone on Linux." }
+            activity.runOnUiThread { status.text = "Recording for the paired desktop. Select Handover Phone Microphone on Linux." }
             while (running && permitted() && transport.ownsOutput(session)) {
                 if (recorder.read(frame, 0, frame.size) != frame.size || !running || !permitted()) break
                 if (!pending.compareAndSet(false, true)) continue
