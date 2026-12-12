@@ -17,6 +17,38 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
 internal class GuestReceiver(val host: InetAddress, val port: Int, val pin: String, val token: String) {
+    fun upload(name: String, size: Long, attach: (SSLSocket) -> Boolean,
+               open: () -> java.io.InputStream): Boolean {
+        require(size in 0L..268435456L)
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, arrayOf(PinnedIdentityTrustManager(pin)), null)
+        return (context.socketFactory.createSocket() as SSLSocket).use { tls ->
+            if (!attach(tls)) return@use false
+            tls.connect(InetSocketAddress(host, port), 10000)
+            tls.soTimeout = 120000
+            tls.startHandshake()
+            val output = tls.outputStream
+            val input = tls.inputStream
+            val offer = JSONObject().put("name", name).put("size", size).put("token", token)
+            output.write((offer.toString() + "\n").toByteArray())
+            output.flush()
+            fun expect(line: String) = line.all { input.read() == it.code }
+            check(expect("READY\n"))
+            open().use { source ->
+                val buffer = ByteArray(32768)
+                var remaining = size
+                while (remaining > 0) {
+                    val count = source.read(buffer, 0, minOf(buffer.size, remaining.toInt()))
+                    check(count > 0)
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
+            }
+            output.flush()
+            expect("SAVED\n")
+        }
+    }
+
     companion object {
         fun parse(raw: String): GuestReceiver {
             val fields = raw.split(':', limit = 6)
@@ -111,34 +143,10 @@ class GuestActivity : Activity() {
         status.text = "Waiting for the computer to approve and save the file…"
         Thread {
             val success = runCatching {
-                val context = SSLContext.getInstance("TLS")
-                context.init(null, arrayOf(PinnedIdentityTrustManager(peer.pin)), null)
-                (context.socketFactory.createSocket() as SSLSocket).use { tls ->
-                    socket = tls
-                    if (isDestroyed) return@use false
-                    tls.connect(InetSocketAddress(peer.host, peer.port), 10000)
-                    tls.soTimeout = 120000
-                    tls.startHandshake()
-                    val output = tls.outputStream
-                    val input = tls.inputStream
-                    val offer = JSONObject().put("name", name).put("size", size).put("token", peer.token)
-                    output.write((offer.toString() + "\n").toByteArray())
-                    output.flush()
-                    fun expect(line: String) = line.all { input.read() == it.code }
-                    check(expect("READY\n"))
-                    requireNotNull(contentResolver.openInputStream(uri)).use { source ->
-                        val buffer = ByteArray(32768)
-                        var remaining = size
-                        while (remaining > 0) {
-                            val count = source.read(buffer, 0, minOf(buffer.size, remaining.toInt()))
-                            check(count > 0)
-                            output.write(buffer, 0, count)
-                            remaining -= count
-                        }
-                    }
-                    output.flush()
-                    expect("SAVED\n")
-                }
+                peer.upload(name, size, attach = {
+                    socket = it
+                    !isDestroyed
+                }) { requireNotNull(contentResolver.openInputStream(uri)) }
             }.getOrDefault(false)
             socket = null
             runOnUiThread {

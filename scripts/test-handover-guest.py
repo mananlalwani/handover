@@ -1,5 +1,6 @@
 """Exercise both guest endpoints over real TLS on loopback."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
@@ -44,6 +45,33 @@ class GuestTest(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), source.read_bytes())
                 if existing:
                     self.assertEqual(target.read_bytes(), b"original")
+
+    @unittest.skipUnless(os.getenv("HANDOVER_GUEST_EMULATOR"), "requires Dev APK and instrumentation")
+    def test_android(self):
+        serial = os.environ["HANDOVER_GUEST_EMULATOR"]
+        self.assertRegex(serial, r"^emulator-\d+$")
+        adb = ["adb", "-s", serial, "shell"]
+        with tempfile.TemporaryDirectory() as root, subprocess.Popen(
+            [TOOL, "receive", "127.0.0.1", root],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as receiver:
+            try:
+                invitation = receiver.stdout.readline().replace(":127.0.0.1:", ":10.0.2.2:")
+                subprocess.run(adb + ["run-as org.handover.android.dev sh -c 'cat > cache/guest-test.invite'"],
+                               input=invitation, text=True, check=True, timeout=5)
+                receiver.stdin.write("y\n")
+                receiver.stdin.flush()
+                result = subprocess.run(adb + [
+                    "am", "instrument", "-w", "-e", "class",
+                    "org.handover.android.GuestUploadInstrumentedTest",
+                    "org.handover.android.dev.test/androidx.test.runner.AndroidJUnitRunner"
+                ], text=True, capture_output=True, check=True, timeout=30)
+                self.assertIn("OK (1 test)", result.stdout)
+                self.assertEqual(receiver.wait(timeout=5), 0)
+                self.assertEqual((Path(root) / "android-fixture.bin").read_bytes(), bytes(range(256)) * 512)
+            finally:
+                if receiver.poll() is None:
+                    receiver.terminate()
 
     def test_once(self):
         self.transfer(True)
