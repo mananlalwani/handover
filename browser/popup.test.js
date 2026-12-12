@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const path = require("node:path");
 
 async function popup(tab, page = {}) {
+  let activeTab = tab;
   const messages = [];
   const buttons = [];
   const status = {};
@@ -25,7 +26,7 @@ async function popup(tab, page = {}) {
         return [{result}];
       },
     },
-    tabs: {query: async () => [tab]},
+    tabs: {query: async () => [activeTab]},
     runtime: {
       async sendNativeMessage(host, request) {
         assert.equal(host, "org.handover.pages");
@@ -41,7 +42,7 @@ async function popup(tab, page = {}) {
   };
   await vm.runInNewContext(fs.readFileSync(path.join(__dirname, "extension/popup.js"), "utf8"),
     {document, browser: api, URL, TextEncoder, setTimeout});
-  return {messages, buttons, status, input, option, label};
+  return {messages, buttons, status, input, option, label, activate(next) { activeTab = next; }};
 }
 
 test("only a phone click submits the page, including the fragment", async () => {
@@ -134,4 +135,30 @@ test("existing article fragments and nonmatching media URLs stay unchanged", asy
     await ui.buttons[0].onclick();
     assert.equal(ui.messages[1].url, url);
   }
+});
+
+test("changing the active page after review cancels both plain and resume sends", async () => {
+  const tab = {id: 17, url: "https://example.org/movie.webm", title: "Reviewed"};
+  for (const next of [undefined, {...tab, id: 18}, {...tab, incognito: true},
+    {...tab, url: tab.url + "?new"}, {...tab, url: undefined},
+    {...tab, pendingUrl: "https://example.org/next"}]) {
+    for (const checked of [false, true]) {
+      const ui = await popup(tab, player({currentSrc: tab.url}));
+      ui.input.checked = checked;
+      ui.activate(next);
+      await ui.buttons[0].onclick();
+      assert.deepEqual(ui.messages, [{action: "list"}]);
+      assert.match(ui.status.textContent, /page changed/i);
+      assert.equal(ui.buttons.length, 0);
+    }
+  }
+});
+
+test("a changing player title never replaces the reviewed title", async () => {
+  const tab = {id: 17, url: "https://example.org/movie.webm", title: "Reviewed"};
+  const ui = await popup(tab, player({currentSrc: tab.url}));
+  ui.activate({...tab, title: "New title"});
+  await ui.buttons[0].onclick();
+  assert.equal(ui.messages[1].title, tab.title);
+  assert.equal(ui.messages[1].url, tab.url + "#t=83");
 });

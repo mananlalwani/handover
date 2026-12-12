@@ -31,7 +31,7 @@ From Android, use a site's timestamped share link or a section link when availab
 
 ## Privacy and compatibility
 
-The popup reads the active tab only when invoked. Private tabs are excluded. Only selecting a phone submits the URL and title. The URL includes the query string and fragment, which can contain private information. The scripting permission lets the extension inspect playback timing, media identity and heading positions and IDs in that tab. It does not collect article text, cookies or browsing history. No account or browser sync is required.
+The popup reads the active tab only when invoked. Private tabs are excluded. Selecting a phone rechecks the active tab before submitting the reviewed URL and title. If the tab or address changed, reopen the popup to review the new page. The URL includes the query string and fragment, which can contain private information. The scripting permission lets the extension inspect playback timing, media identity and heading positions and IDs in that tab. It does not collect article text, cookies or browsing history. No account or browser sync is required.
 
 A queued request can still fail. The receiving side decides whether to offer a continuation or an ordinary link according to peer support. A continuation expires after 15 minutes. Android's **Send to PC** shares links in the opposite direction without an extension.
 

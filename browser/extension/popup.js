@@ -110,6 +110,13 @@ async function show() {
       const address = resume && document.querySelector("input").checked ? resume.url : tab.url;
       option.hidden = true;
       targets.replaceChildren();
+      statusLine.textContent = "Checking page…";
+      const [active] = await api.tabs.query({active: true, currentWindow: true}).catch(() => []);
+      if (!active || active.incognito || active.id !== tab.id || active.url !== tab.url ||
+          (active.pendingUrl && active.pendingUrl !== tab.url)) {
+        statusLine.textContent = "The page changed. Reopen Handover to review it.";
+        return;
+      }
       statusLine.textContent = "Sending…";
       try {
         const title = Array.from(tab.title ?? "").slice(0, 240).join("").replace(/[\x00-\x1f\x7f-\x9f]/g, "");
