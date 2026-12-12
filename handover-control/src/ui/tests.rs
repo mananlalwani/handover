@@ -705,9 +705,15 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         .filter_map(|w| w.downcast::<gtk::DropDown>().ok())
         .collect::<Vec<_>>();
     assert_eq!(dropdowns.len(), 3);
+    let use_laptop = button(&ui.body, "Use laptop for calls");
     for dropdown in &dropdowns {
+        assert!(!use_laptop.is_sensitive());
         dropdown.set_selected(1);
     }
+    assert!(use_laptop.is_sensitive());
+    dropdowns[1].set_selected(0);
+    assert!(!use_laptop.is_sensitive());
+    dropdowns[1].set_selected(1);
     button(&ui.body, "Use laptop for calls").emit_clicked();
     spin(|| {
         ui.model

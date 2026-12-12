@@ -236,7 +236,7 @@ impl Controller {
         if self.owned.is_none() && !self.blocked {
             let phone = selection.device_id.clone();
             let state = state.clone();
-            let active = move || call_generation(&state, &phone).is_some();
+            let active = move || call_generation(&state, &phone) == generation;
             let journal = self.journal.clone();
             let persist = move |profile: &backend::ProfileRecovery| {
                 write_profile(
@@ -290,7 +290,7 @@ impl Controller {
             };
         }
         // The call can end while local setup awaits an audio-server response.
-        if call_generation(state, &selection.device_id).is_none() {
+        if call_generation(state, &selection.device_id) != generation {
             let _ = self.stop().await;
             route.state = CallAudioRouteState::WaitingForCall;
         }
@@ -398,12 +398,15 @@ async fn observe_audio() {
     loop {
         let child = tokio::process::Command::new("pactl")
             .arg("subscribe")
+            .env("LC_ALL", "C")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .spawn();
         if let Ok(mut child) = child {
+            // Reconcile devices that returned while pactl was disconnected.
+            notify();
             if let Some(stdout) = child.stdout.take() {
                 let mut lines = BufReader::new(stdout.take(1024 * 1024)).lines();
                 while let Ok(Some(line)) = lines.next_line().await {

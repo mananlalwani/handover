@@ -208,14 +208,22 @@ impl Window {
         }
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let use_laptop = gtk::Button::with_label("Use laptop for calls");
-        use_laptop.set_sensitive(
-            model.ready(&id)
-                && controls.observed
-                && !controls.endpoints.is_empty()
-                && !controls.inputs.is_empty()
-                && !controls.outputs.is_empty()
-                && !self.busy(),
-        );
+        let ready = model.ready(&id) && controls.observed && !self.busy();
+        let complete = Rc::new(std::cell::Cell::new([false; 3]));
+        for (index, dropdown) in dropdowns.iter().enumerate() {
+            let complete = complete.clone();
+            let button = use_laptop.downgrade();
+            let update = move |choice: &gtk::DropDown| {
+                let mut chosen = complete.get();
+                chosen[index] = !matches!(choice.selected(), 0 | gtk::INVALID_LIST_POSITION);
+                complete.set(chosen);
+                if let Some(button) = button.upgrade() {
+                    button.set_sensitive(ready && chosen.iter().all(|v| *v));
+                }
+            };
+            update(dropdown);
+            dropdown.connect_selected_notify(update);
+        }
         let weak = Rc::downgrade(self);
         let phone = id.clone();
         let snapshot = controls.clone();
@@ -272,7 +280,7 @@ impl Window {
                 } => format!("Call audio is running for {owner}"),
                 CallAudioRouteState::Routing {
                     duplex_running: false,
-                } => format!("Audio routes are connected for {owner}. Waiting for call audio."),
+                } => format!("Waiting for confirmation of two-way audio for {owner}."),
                 CallAudioRouteState::Failed { message } => message.clone(),
             };
             panel.append(&text(&status, "body-copy"));
