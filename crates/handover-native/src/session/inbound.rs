@@ -19,6 +19,14 @@ use crate::{
 impl SessionLoop<'_> {
     pub(super) fn handle_inbound(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
+            Message::Microphone {
+                protocol: WIRE_VERSION,
+                pcm,
+            } => {
+                self.last_received = Instant::now();
+                self.microphone.receive(pcm.as_deref());
+                Ok(true)
+            }
             Message::Ping {
                 protocol: WIRE_VERSION,
             } => {

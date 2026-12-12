@@ -192,6 +192,10 @@ pub(crate) enum Message {
         #[serde(default)]
         request_id: Option<String>,
     },
+    Microphone {
+        protocol: u32,
+        pcm: Option<String>,
+    },
     AudioReady {
         protocol: u32,
         #[serde(default)]
@@ -237,6 +241,8 @@ pub(crate) enum Message {
         capture: bool,
         #[serde(default)]
         photo_import: bool,
+        #[serde(default)]
+        microphone: bool,
         #[serde(default)]
         compose_mail: bool,
         #[serde(default)]
@@ -744,6 +750,7 @@ impl Message {
             | Self::AudioDiagnostics { protocol, .. }
             | Self::AudioStreamSet { protocol, .. }
             | Self::AudioPlaybackToggle { protocol, .. }
+            | Self::Microphone { protocol, .. }
             | Self::AudioReady { protocol, .. }
             | Self::AudioRtcOffer { protocol, .. }
             | Self::AudioRtcAnswer { protocol, .. }

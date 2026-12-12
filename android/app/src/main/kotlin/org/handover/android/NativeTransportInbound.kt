@@ -58,6 +58,7 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
                 return true
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
+            microphoneSupported = message.optBoolean("microphone", false)
             photoImports.supported = message.optBoolean("photo_import", false)
             pagesSupported = message.optBoolean("pages", false)
             volumeControlServer = message.optBoolean("volume_control", false)

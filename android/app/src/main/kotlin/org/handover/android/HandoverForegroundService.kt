@@ -160,6 +160,7 @@ class HandoverForegroundService : Service() {
         }
         const val ACTION_STOP_AUDIO = "org.handover.android.STOP_AUDIO"
         @Volatile private var activeTransport: NativeTransport? = null
+        internal fun microphoneTransport() = activeTransport?.takeIf { it.microphoneSupported }
         internal fun desktopTransport(): RemoteDesktopTransport? = activeTransport?.remoteDesktop
         fun requestDevUpdate(): Boolean = activeTransport?.requestDevUpdate() == true
         fun devUpdateNotice(): String = activeTransport?.devUpdateNotice.orEmpty()

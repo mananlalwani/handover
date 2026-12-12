@@ -102,6 +102,7 @@ class NativeTransport(internal val context: Context) {
     internal val writerExecutor = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
     internal val contactRefresh = ContactRefresh(this)
+    @Volatile internal var microphoneSupported = false
     internal val photoImports = PhotoImports(this)
     internal val fileTransfers by lazy { PhoneFileTransfers(this) }
     internal val receivedDownloadQuota = ReceivedDownloadQuota(context)

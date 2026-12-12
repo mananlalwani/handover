@@ -43,6 +43,14 @@ If you opened Google Messages in a web browser, close that tab and choose **Reco
 - **Contacts and recent activity** — After a chunked sync, the phone observes contact changes for that connection. Search a selected phone by name, email or number, or run “handoverctl contacts find DEVICE QUERY”. The Calls page shows up to 20 observed phase changes per connection. These contain no call log, caller numbers or inferred outcomes.
 - **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 
+## Phone microphone (experimental)
+
+On Linux, start `handoverd` with `HANDOVER_PHONE_MIC=1` in its environment and `pw-cat` on its path. This allows paired devices to publish audio to PipeWire. Reconnect the phone after restarting the daemon.
+
+On Android, open **Phone microphone** and tap **Start microphone**. Grant recording permission and tap Start again. Keep this screen open and select **Handover Phone Microphone** in the Linux application. Confirm input with its level meter. Android can silence capture when another app uses the microphone.
+
+**Mute** sends silence while keeping the input available. **Stop**, leaving the screen, losing the connection or entering call audio mode ends capture. Start again manually to resume. Audio travels over the paired connection as 48 kHz mono PCM. Heavy transfers can cause gaps.
+
 ## Laptop audio
 
 Stream laptop sound to your paired phone over encrypted WebRTC (requires `parec` from `libpulse` / `pulseaudio-utils` and a reachable LAN or Tailscale UDP path).

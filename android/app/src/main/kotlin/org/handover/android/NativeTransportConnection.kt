@@ -129,6 +129,7 @@ internal fun NativeTransport.connectionLoop() {
             remoteDesktop.close()
             RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             fileTransfers.closeSession(socket)
+            microphoneSupported = false
             photoImports.supported = false
             ContinuePage.clearApp(context)
             LocationRequest.clear(this)

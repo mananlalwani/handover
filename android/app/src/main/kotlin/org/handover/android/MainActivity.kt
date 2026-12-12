@@ -746,6 +746,7 @@ class MainActivity : android.app.Activity() {
             menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
             menuButton("Files, power & commands", "Browse files, sleep or power off your laptop") { showPage(remotePage) },
             menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
+            menuButton("Phone microphone", "Send live audio to Linux") { startActivity(Intent(this@MainActivity, MicrophoneActivity::class.java)) },
             menuButton("System volume", "Audio output level") { showPage(volumePage) },
         ))
         addView(navigationGroup("Settings",
