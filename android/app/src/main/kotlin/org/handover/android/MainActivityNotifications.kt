@@ -59,6 +59,7 @@ internal fun MainActivity.openNotificationForwarding() {
                 "Notification access is off. Enable it in Permissions to start forwarding."
             }
         }),
+        actionButton("Phone Focus") { phoneFocusDialog() },
         panel(search, summary, matches, actions, rows, more),
         TextView(this).apply {
             text = "Allow all and Block all apply to every app in this list. New apps are allowed by default.\n\nMissing an app? Let it post a notification, then reopen this page. For chats connected separately on your laptop, use Mute in Messages."

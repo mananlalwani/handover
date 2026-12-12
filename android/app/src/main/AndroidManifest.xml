@@ -3,6 +3,7 @@
     <permission
         android:name="${applicationId}.permission.TEST_CONTROL"
         android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />

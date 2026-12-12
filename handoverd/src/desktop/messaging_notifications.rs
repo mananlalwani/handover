@@ -317,6 +317,13 @@ impl NotificationSession<'_> {
         Ok(())
     }
 
+    fn remember_message(&mut self, id: MessageId) {
+        self.seen.push_back(id);
+        if self.seen.len() > SEEN {
+            self.seen.pop_front();
+        }
+    }
+
     async fn notify_message(
         &mut self,
         message: handover_core::Message,
@@ -364,6 +371,10 @@ impl NotificationSession<'_> {
             body.to_string()
         };
         let prefs = handover_core::DesktopSettings::load();
+        if prefs.focus {
+            self.remember_message(message.id);
+            return Ok(());
+        }
         let otp = if prefs.otp_notifications {
             super::otp::extract(&title, body)
         } else {
@@ -423,10 +434,7 @@ impl NotificationSession<'_> {
         )
         .await??;
         if id > 0 {
-            self.seen.push_back(message.id.clone());
-            if self.seen.len() > SEEN {
-                self.seen.pop_front();
-            }
+            self.remember_message(message.id.clone());
             self.ids.insert(
                 id,
                 (

@@ -127,7 +127,7 @@ pub(crate) async fn run_battery_alerts(
                         let prefs = handover_core::DesktopSettings::load();
                         if let Some(alert) =
                             tracker.apply_with_threshold(&event, prefs.low_battery_threshold)
-                            && prefs.battery_alerts
+                            && prefs.battery_alerts && !prefs.focus
                         {
                             post_alert(&connection, &alert).await;
                         }

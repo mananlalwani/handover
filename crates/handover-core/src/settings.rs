@@ -20,6 +20,8 @@ pub struct DesktopSettings {
     pub low_battery_threshold: u8,
     /// Detect OTP / verification codes in notifications and attach a one-click Copy action.
     pub otp_notifications: bool,
+    /// Suppress new Handover desktop alerts without stopping synchronization.
+    pub focus: bool,
     /// Offer inline reply directly on Google Messages desktop notifications when supported.
     pub inline_reply_messages: bool,
 }
@@ -31,6 +33,7 @@ impl Default for DesktopSettings {
             auto_pause_media_on_call: true,
             battery_alerts: true,
             low_battery_threshold: 15,
+            focus: false,
             otp_notifications: true,
             inline_reply_messages: true,
         }
@@ -102,6 +105,7 @@ impl DesktopSettings {
                         settings.low_battery_threshold = parsed.clamp(5, 40);
                     }
                 }
+                "focus" => settings.focus = parse_bool(value, false),
                 "otp_notifications" => settings.otp_notifications = parse_bool(value, true),
                 "inline_reply_messages" => {
                     settings.inline_reply_messages = parse_bool(value, true);
@@ -118,12 +122,14 @@ impl DesktopSettings {
              auto_pause_media_on_call={}\n\
              battery_alerts={}\n\
              low_battery_threshold={}\n\
+             focus={}\n\
              otp_notifications={}\n\
              inline_reply_messages={}\n",
             self.auto_download_media,
             self.auto_pause_media_on_call,
             self.battery_alerts,
             self.low_battery_threshold.clamp(5, 40),
+            self.focus,
             self.otp_notifications,
             self.inline_reply_messages,
         )
@@ -160,6 +166,7 @@ mod tests {
             auto_pause_media_on_call: false,
             battery_alerts: true,
             low_battery_threshold: 25,
+            focus: true,
             otp_notifications: false,
             inline_reply_messages: true,
         };

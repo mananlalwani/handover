@@ -318,6 +318,19 @@ async fn post(
         return Ok(());
     }
     let replaces_id = previous.and_then(|entry| entry.desktop_id).unwrap_or(0);
+    if handover_core::DesktopSettings::load().focus {
+        if replaces_id != 0 {
+            close(proxy, replaces_id).await;
+        }
+        model.entries.insert(
+            notification.id.clone(),
+            Entry {
+                notification,
+                desktop_id: None,
+            },
+        );
+        return Ok(());
+    }
     let mut hints = HashMap::<&str, Value<'_>>::new();
     hints.insert("desktop-entry", "handover".into());
     hints.insert("resident", true.into());

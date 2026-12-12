@@ -159,6 +159,12 @@ impl Window {
             "Desktop notification actions and Google Messages attachment handling",
         );
         messaging.append(&self.settings_switch_row(
+            "Focus",
+            "Mute new Handover phone, message and battery alerts on this desktop. Sync continues.",
+            prefs.focus,
+            |settings, value| settings.focus = value,
+        ));
+        messaging.append(&self.settings_switch_row(
             "One-click OTP copy",
             "Detect verification codes in incoming notifications and add a Copy action.",
             prefs.otp_notifications,

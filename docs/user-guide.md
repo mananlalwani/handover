@@ -31,6 +31,7 @@ If you opened Google Messages in a web browser, close that tab and choose **Reco
 ## Notifications and media
 
 - On Android's **Notifications** page, allow or block forwarding per app (new apps are allowed by default). Blocking removes desktop entries without dismissing phone notifications.
+- **Focus** in desktop Settings mutes new Handover phone, message and battery popups while sync continues. On Android 15 or later, **Notifications → Phone Focus** manages a separate priority-only rule with your permission. Other Android rules still apply. Older phones open system settings.
 - The Notifications page and the CLI show current and total units when the app provides them. Indeterminate progress has no estimated percentage. A disconnected card is marked last reported until the daemon removes it. Reconnection rebuilds from active phone notifications.
 - On Android 12 or later, **Review on phone** requests a one-minute confirmation on an unlocked phone for eligible activity notifications. Tap the phone prompt to open the current notification. Changes, removal, or blocked forwarding invalidate the request. Android may still prevent the app from opening.
 - An action may still appear on your desktop while your phone is locked. Unlock the phone before invoking the action or sending a reply.
