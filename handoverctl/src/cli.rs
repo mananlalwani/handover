@@ -340,6 +340,8 @@ pub enum NativeCommand {
         #[arg(value_name = "DEVICE")]
         device: String,
     },
+    /// Ask for a one-time approximate location, subject to phone review.
+    Locate { device: String },
     /// Ring and vibrate a native device selected by name or ID.
     ///
     /// Queued on the phone. Use `monitor` to observe the Android result.

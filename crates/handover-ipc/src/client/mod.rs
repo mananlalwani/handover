@@ -272,6 +272,10 @@ impl Client {
             .await
     }
 
+    pub async fn request_location(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
+        self.request_accepted(Method::RequestLocation { device_id })
+            .await
+    }
     pub async fn compose_mail(
         &mut self,
         device_id: DeviceId,

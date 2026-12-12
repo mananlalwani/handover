@@ -4,6 +4,12 @@ mod audio;
 mod audio_controls;
 mod audio_output;
 mod audio_rtc;
+pub(crate) struct PhoneFeatures {
+    capture: bool,
+    markup: bool,
+    compose_mail: bool,
+    location_review: bool,
+}
 mod capture;
 pub use capture::MarkupSource;
 mod contacts;
@@ -124,9 +130,7 @@ pub(crate) struct Runtime {
     pub(crate) outbox: BTreeMap<String, Vec<Message>>,
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
-    pub(crate) capture_peers: BTreeSet<String>,
-    pub(crate) markup_peers: BTreeSet<String>,
-    pub(crate) mail_peers: BTreeSet<String>,
+    pub(crate) phone_features: BTreeMap<String, PhoneFeatures>,
     pub(crate) captures: BTreeMap<String, capture::PendingCapture>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
     // Latest call-state generation reported by each peer. A queued call
@@ -273,9 +277,7 @@ impl Session<'_> {
             }
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
-            inner.capture_peers.remove(&self.peer.id);
-            inner.markup_peers.remove(&self.peer.id);
-            inner.mail_peers.remove(&self.peer.id);
+            inner.phone_features.remove(&self.peer.id);
             self.backend
                 .remote_desktop
                 .lock()
@@ -477,9 +479,7 @@ impl NativeBackend {
                 outbox: BTreeMap::new(),
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
-                capture_peers: BTreeSet::new(),
-                markup_peers: BTreeSet::new(),
-                mail_peers: BTreeSet::new(),
+                phone_features: BTreeMap::new(),
                 captures: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
                 call_generations: BTreeMap::new(),
@@ -614,9 +614,7 @@ impl NativeBackend {
             inner.connectivity.remove(id);
         }
         inner.captures.remove(id);
-        inner.capture_peers.remove(id);
-        inner.markup_peers.remove(id);
-        inner.mail_peers.remove(id);
+        inner.phone_features.remove(id);
         inner.notif_enabled.remove(id);
         inner.notif_keys.remove(id);
         inner.media_enabled.remove(id);
@@ -687,6 +685,27 @@ impl NativeBackend {
         Ok(())
     }
 
+    pub fn request_location(&self, peer: &str) -> Result<(), NativeCommandError> {
+        let mut inner = self.lock_inner();
+        if !inner.active.contains_key(peer) {
+            return Err(NativeCommandError::Offline);
+        }
+        if !inner
+            .phone_features
+            .get(peer)
+            .is_some_and(|f| f.location_review)
+        {
+            return Err(NativeCommandError::Unsupported);
+        }
+        let queue = inner.outbox.entry(peer.into()).or_default();
+        if queue.len() >= MAX_OUTBOX_PER_PEER {
+            return Err(NativeCommandError::QueueFull);
+        }
+        queue.push(Message::LocationReview {
+            protocol: WIRE_VERSION,
+        });
+        Ok(())
+    }
     pub fn compose_mail(
         &self,
         peer: &str,
@@ -697,7 +716,11 @@ impl NativeBackend {
         if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
-        if !inner.mail_peers.contains(peer) {
+        if !inner
+            .phone_features
+            .get(peer)
+            .is_some_and(|f| f.compose_mail)
+        {
             return Err(NativeCommandError::Unsupported);
         }
         let queue = inner.outbox.entry(peer.into()).or_default();

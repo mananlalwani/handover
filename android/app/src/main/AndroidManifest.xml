@@ -3,6 +3,7 @@
     <permission
         android:name="${applicationId}.permission.TEST_CONTROL"
         android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -56,6 +57,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+        <activity android:name=".LocationReviewActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".CaptureActivity" android:exported="false" />
         <activity android:name=".OpenNotificationActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
         <activity android:name=".ContinuePageActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />

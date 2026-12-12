@@ -157,6 +157,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand pair 'Approve a pending pairing request after comparing codes'
             cand unpair 'Revoke a trusted native peer'
             cand ping 'Send a user-visible liveness ping to a native device name or ID'
+            cand locate 'Ask for a one-time approximate location, subject to phone review'
             cand ring 'Ring and vibrate a native device selected by name or ID'
             cand lock 'Lock a native phone when device-admin access is enabled'
             cand keep-awake 'Ask a native phone to hold its wake lock (or release it with --release)'
@@ -184,6 +185,10 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;native;ping'= {
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
+        }
+        &'handoverctl;native;locate'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
         }
         &'handoverctl;native;ring'= {
             cand -h 'Print help (see more with ''--help'')'
@@ -217,6 +222,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand pair 'Approve a pending pairing request after comparing codes'
             cand unpair 'Revoke a trusted native peer'
             cand ping 'Send a user-visible liveness ping to a native device name or ID'
+            cand locate 'Ask for a one-time approximate location, subject to phone review'
             cand ring 'Ring and vibrate a native device selected by name or ID'
             cand lock 'Lock a native phone when device-admin access is enabled'
             cand keep-awake 'Ask a native phone to hold its wake lock (or release it with --release)'
@@ -234,6 +240,8 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;native;help;unpair'= {
         }
         &'handoverctl;native;help;ping'= {
+        }
+        &'handoverctl;native;help;locate'= {
         }
         &'handoverctl;native;help;ring'= {
         }
@@ -723,6 +731,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand pair 'Approve a pending pairing request after comparing codes'
             cand unpair 'Revoke a trusted native peer'
             cand ping 'Send a user-visible liveness ping to a native device name or ID'
+            cand locate 'Ask for a one-time approximate location, subject to phone review'
             cand ring 'Ring and vibrate a native device selected by name or ID'
             cand lock 'Lock a native phone when device-admin access is enabled'
             cand keep-awake 'Ask a native phone to hold its wake lock (or release it with --release)'
@@ -739,6 +748,8 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;help;native;unpair'= {
         }
         &'handoverctl;help;native;ping'= {
+        }
+        &'handoverctl;help;native;locate'= {
         }
         &'handoverctl;help;native;ring'= {
         }

@@ -130,6 +130,7 @@ internal fun NativeTransport.connectionLoop() {
             RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             fileTransfers.closeSession(socket)
             photoImports.supported = false
+            LocationRequest.clear(this)
             contactRefresh.disconnect()
             photoImports.disconnect()
             pagesSupported = false

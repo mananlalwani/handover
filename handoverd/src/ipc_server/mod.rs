@@ -732,6 +732,11 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::RequestLocation { device_id } => {
+            native_device_cmd(&device_id, "location request", |n, id| {
+                n.request_location(id)
+            })
+        }
         Method::ComposeMail {
             device_id,
             subject,

@@ -43,6 +43,9 @@ impl Window {
             labels.append(&text(detail, "card-subtitle"));
             row.append(&labels);
             row.append(&self.button(label, ready, Request::Phone(id.clone(), action, enabled)));
+            if action == DeviceCommandAction::Ring {
+                row.append(&self.button("Ask for location", ready, Request::Location(id.clone())));
+            }
             if action == DeviceCommandAction::KeepAwake {
                 row.append(&self.button(
                     "Release",

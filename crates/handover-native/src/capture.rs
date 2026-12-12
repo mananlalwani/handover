@@ -66,7 +66,7 @@ impl NativeBackend {
         if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
-        if !inner.markup_peers.contains(peer) {
+        if !inner.phone_features.get(peer).is_some_and(|f| f.markup) {
             return Err(NativeCommandError::Unsupported);
         }
         if inner.outbox.entry(peer.into()).or_default().len() >= MAX_OUTBOX_PER_PEER
@@ -128,7 +128,7 @@ impl NativeBackend {
         if !inner.active.contains_key(peer) {
             return Err(NativeCommandError::Offline);
         }
-        if !inner.capture_peers.contains(peer) {
+        if !inner.phone_features.get(peer).is_some_and(|f| f.capture) {
             return Err(NativeCommandError::Unsupported);
         }
         let queue = inner.outbox.entry(peer.into()).or_default();

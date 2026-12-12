@@ -542,6 +542,13 @@ async fn native(command: NativeCommand) -> Result<(), CliError> {
             client.device_ping(id).await?;
             println!("Ping queued; use monitor to observe the Android result");
         }
+        NativeCommand::Locate { device } => {
+            let id = select_device(&client.devices().await?, &device)?;
+            client.request_location(id).await?;
+            println!(
+                "Request queued. Review on the phone within two minutes. Approved links appear in Sharing."
+            );
+        }
         NativeCommand::Ring { device } => {
             let id = DeviceId::new(format!(
                 "native:{}",

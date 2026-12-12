@@ -240,6 +240,8 @@ pub(crate) enum Message {
         #[serde(default)]
         compose_mail: bool,
         #[serde(default)]
+        location_review: bool,
+        #[serde(default)]
         markup: bool,
         id: String,
         name: String,
@@ -650,6 +652,9 @@ pub(crate) enum Message {
         size: u64,
         mime: String,
     },
+    LocationReview {
+        protocol: u32,
+    },
     ComposeMail {
         protocol: u32,
         subject: String,
@@ -798,6 +803,7 @@ impl Message {
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
             | Self::PhotoImport { protocol, .. }
+            | Self::LocationReview { protocol, .. }
             | Self::ComposeMail { protocol, .. }
             | Self::CaptureRequest { protocol, .. }
             | Self::CaptureReturn { protocol, .. }

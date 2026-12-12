@@ -259,6 +259,13 @@ _arguments "${_arguments_options[@]}" : \
 ':device -- Native peer name (when unique) or peer ID:_default' \
 && ret=0
 ;;
+(locate)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+&& ret=0
+;;
 (ring)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -335,6 +342,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (ping)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(locate)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1200,6 +1211,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (ping)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(locate)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -2263,6 +2278,7 @@ _handoverctl__subcmd__help__subcmd__native_commands() {
 'pair:Approve a pending pairing request after comparing codes' \
 'unpair:Revoke a trusted native peer' \
 'ping:Send a user-visible liveness ping to a native device name or ID' \
+'locate:Ask for a one-time approximate location, subject to phone review' \
 'ring:Ring and vibrate a native device selected by name or ID' \
 'lock:Lock a native phone when device-admin access is enabled' \
 'keep-awake:Ask a native phone to hold its wake lock (or release it with --release)' \
@@ -2286,6 +2302,11 @@ _handoverctl__subcmd__help__subcmd__native__subcmd__filesystem-list_commands() {
 _handoverctl__subcmd__help__subcmd__native__subcmd__keep-awake_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help native keep-awake commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__native__subcmd__locate_commands] )) ||
+_handoverctl__subcmd__help__subcmd__native__subcmd__locate_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help native locate commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__native__subcmd__lock_commands] )) ||
 _handoverctl__subcmd__help__subcmd__native__subcmd__lock_commands() {
@@ -2730,6 +2751,7 @@ _handoverctl__subcmd__native_commands() {
 'pair:Approve a pending pairing request after comparing codes' \
 'unpair:Revoke a trusted native peer' \
 'ping:Send a user-visible liveness ping to a native device name or ID' \
+'locate:Ask for a one-time approximate location, subject to phone review' \
 'ring:Ring and vibrate a native device selected by name or ID' \
 'lock:Lock a native phone when device-admin access is enabled' \
 'keep-awake:Ask a native phone to hold its wake lock (or release it with --release)' \
@@ -2758,6 +2780,7 @@ _handoverctl__subcmd__native__subcmd__help_commands() {
 'pair:Approve a pending pairing request after comparing codes' \
 'unpair:Revoke a trusted native peer' \
 'ping:Send a user-visible liveness ping to a native device name or ID' \
+'locate:Ask for a one-time approximate location, subject to phone review' \
 'ring:Ring and vibrate a native device selected by name or ID' \
 'lock:Lock a native phone when device-admin access is enabled' \
 'keep-awake:Ask a native phone to hold its wake lock (or release it with --release)' \
@@ -2787,6 +2810,11 @@ _handoverctl__subcmd__native__subcmd__help__subcmd__help_commands() {
 _handoverctl__subcmd__native__subcmd__help__subcmd__keep-awake_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl native help keep-awake commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__native__subcmd__help__subcmd__locate_commands] )) ||
+_handoverctl__subcmd__native__subcmd__help__subcmd__locate_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl native help locate commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__native__subcmd__help__subcmd__lock_commands] )) ||
 _handoverctl__subcmd__native__subcmd__help__subcmd__lock_commands() {
@@ -2832,6 +2860,11 @@ _handoverctl__subcmd__native__subcmd__help__subcmd__unpair_commands() {
 _handoverctl__subcmd__native__subcmd__keep-awake_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl native keep-awake commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__native__subcmd__locate_commands] )) ||
+_handoverctl__subcmd__native__subcmd__locate_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl native locate commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__native__subcmd__lock_commands] )) ||
 _handoverctl__subcmd__native__subcmd__lock_commands() {
@@ -2979,7 +3012,7 @@ _handoverctl_live_devices() {
 }
 _handoverctl_generated_device_completion() {
     case "${words[CURRENT-1]}" in
-        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        resume-pdf|directions|compose-mail|markup|capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|locate|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

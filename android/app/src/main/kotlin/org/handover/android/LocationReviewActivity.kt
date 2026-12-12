@@ -1,0 +1,141 @@
+package org.handover.android
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.SystemClock
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.time.Instant
+import java.util.UUID
+
+internal object LocationRequest {
+    data class Review(val id: String, val transport: NativeTransport,
+        val session: NativeTransport.OutputSession, val until: Long)
+    private const val NOTICE = 7315
+    private const val TTL = 120_000L
+    private var pending: Review? = null
+
+    @Synchronized fun offer(transport: NativeTransport) {
+        val session = transport.pairedOutput() ?: return
+        if (!transport.pagesSupported) return
+        val context = transport.context
+        val review = Review(UUID.randomUUID().toString(), transport, session, SystemClock.elapsedRealtime() + TTL)
+        pending = review
+        val tap = PendingIntent.getActivity(context, 0, Intent(context, LocationReviewActivity::class.java)
+            .setAction(review.id), PendingIntent.FLAG_IMMUTABLE)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = NativeTransport.SHARE_CHANNEL
+        manager.createNotificationChannel(NotificationChannel(channel, "Received shares", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.notify(NOTICE, Notification.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Review a location request from Linux")
+            .setContentText("Tap to choose whether to share an approximate fix")
+            .setContentIntent(tap).setTimeoutAfter(TTL).setAutoCancel(true).build())
+    }
+
+    @Synchronized fun current(id: String?) = pending?.takeIf {
+        id == it.id && SystemClock.elapsedRealtime() < it.until && it.transport.ownsOutput(it.session)
+    }
+
+    @Synchronized fun clear(transport: NativeTransport, id: String? = null) {
+        if (pending?.transport !== transport || id != null && pending?.id != id) return
+        pending = null
+        transport.context.getSystemService(NotificationManager::class.java).cancel(NOTICE)
+    }
+
+    fun fresh(fix: Location, now: Long = SystemClock.elapsedRealtimeNanos()) =
+        fix.elapsedRealtimeNanos in (now - 60_000_000_000L)..now && fix.time > 0 && fix.hasAccuracy() &&
+            fix.accuracy.isFinite() && fix.accuracy >= 0 && fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
+}
+
+@android.annotation.TargetApi(30)
+class LocationReviewActivity : Activity() {
+    private lateinit var review: LocationRequest.Review
+    private lateinit var info: TextView
+    private lateinit var send: Button
+    private var signal: CancellationSignal? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        review = LocationRequest.current(intent.action) ?: return finish()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 96, 32, 64)
+            addView(TextView(context).apply {
+                text = "Linux · ${review.session.fingerprint.take(8)} requests one approximate location. Opening the link on Linux shares coordinates with OpenStreetMap."
+            })
+            info = TextView(context)
+            addView(info)
+            addView(Button(context).apply {
+                text = "Get approximate location"
+                setOnClickListener {
+                    if (allowed()) locate() else requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+                }
+            })
+            send = Button(context).apply { text = "Send map link"; isEnabled = false }
+            addView(send)
+            addView(Button(context).apply { text = "Cancel"; setOnClickListener { finish() } })
+        })
+    }
+
+    private fun allowed() = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (allowed()) locate() else info.text = "Location denied. Nothing sent."
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun locate() {
+        if (!allowed() || LocationRequest.current(intent.action) !== review) return finish()
+        signal?.cancel()
+        send.isEnabled = false
+        val manager = getSystemService(LocationManager::class.java)
+        val request = CancellationSignal()
+        signal = request
+        info.text = "Waiting for a fresh fix…"
+        runCatching {
+            val provider = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                .first { it in manager.allProviders && manager.isProviderEnabled(it) }
+            manager.getCurrentLocation(provider, request, mainExecutor) { fix ->
+                if (request.isCanceled || isFinishing || isDestroyed) return@getCurrentLocation
+                if (fix == null || !LocationRequest.fresh(fix)) {
+                    info.text = "No recent fix. Try again."
+                    return@getCurrentLocation
+                }
+                val title = "Approximate location · ${Instant.ofEpochMilli(fix.time)} · accuracy ${fix.accuracy} m"
+                val link = "https://www.openstreetmap.org/?mlat=${fix.latitude}&mlon=${fix.longitude}"
+                info.text = "$title\n${fix.latitude}, ${fix.longitude}"
+                send.isEnabled = true
+                send.setOnClickListener {
+                    send.isEnabled = false
+                    if (!allowed() || !LocationRequest.fresh(fix) || LocationRequest.current(intent.action) !== review) {
+                        info.text = "Fix or request expired. Nothing sent."
+                    } else if (review.transport.shareUrl(link, review.session.fingerprint, title, review.session)) {
+                        LocationRequest.clear(review.transport, review.id)
+                        info.text = "Map link queued. Delivery unconfirmed."
+                    } else info.text = "Could not queue link."
+                }
+            }
+        }.onFailure { info.text = "Location unavailable. Check phone settings." }
+    }
+
+    override fun onDestroy() {
+        signal?.cancel()
+        if (isFinishing && ::review.isInitialized) LocationRequest.clear(review.transport, review.id)
+        super.onDestroy()
+    }
+}

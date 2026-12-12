@@ -186,6 +186,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
             [CompletionResult]::new('keep-awake', 'keep-awake', [CompletionResultType]::ParameterValue, 'Ask a native phone to hold its wake lock (or release it with --release)')
@@ -218,6 +219,11 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         'handoverctl;native;ping' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
+        'handoverctl;native;locate' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'handoverctl;native;ring' {
@@ -258,6 +264,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
             [CompletionResult]::new('keep-awake', 'keep-awake', [CompletionResultType]::ParameterValue, 'Ask a native phone to hold its wake lock (or release it with --release)')
@@ -280,6 +287,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;native;help;ping' {
+            break
+        }
+        'handoverctl;native;help;locate' {
             break
         }
         'handoverctl;native;help;ring' {
@@ -892,6 +902,7 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('pair', 'pair', [CompletionResultType]::ParameterValue, 'Approve a pending pairing request after comparing codes')
             [CompletionResult]::new('unpair', 'unpair', [CompletionResultType]::ParameterValue, 'Revoke a trusted native peer')
             [CompletionResult]::new('ping', 'ping', [CompletionResultType]::ParameterValue, 'Send a user-visible liveness ping to a native device name or ID')
+            [CompletionResult]::new('locate', 'locate', [CompletionResultType]::ParameterValue, 'Ask for a one-time approximate location, subject to phone review')
             [CompletionResult]::new('ring', 'ring', [CompletionResultType]::ParameterValue, 'Ring and vibrate a native device selected by name or ID')
             [CompletionResult]::new('lock', 'lock', [CompletionResultType]::ParameterValue, 'Lock a native phone when device-admin access is enabled')
             [CompletionResult]::new('keep-awake', 'keep-awake', [CompletionResultType]::ParameterValue, 'Ask a native phone to hold its wake lock (or release it with --release)')
@@ -913,6 +924,9 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             break
         }
         'handoverctl;help;native;ping' {
+            break
+        }
+        'handoverctl;help;native;locate' {
             break
         }
         'handoverctl;help;native;ring' {

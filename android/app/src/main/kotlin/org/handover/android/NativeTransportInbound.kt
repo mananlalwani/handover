@@ -431,6 +431,7 @@ private fun NativeTransport.handleShareInbound(
     input: BufferedInputStream,
 ) {
     when (type) {
+        "location_review" -> if (android.os.Build.VERSION.SDK_INT >= 30) LocationRequest.offer(this)
         "compose_mail" -> {
             val peer = serverFingerprint ?: return
             val subject = message.opt("subject") as? String ?: return
