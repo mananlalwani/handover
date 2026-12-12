@@ -19,7 +19,10 @@ def main():
     parser.add_argument("--dark", action="store_true", help="use the native dark appearance")
     parser.add_argument("--width", type=int, default=1120, help="fixture window width in pixels")
     parser.add_argument("--page",choices=["overview","notifications","sharing","contacts","clipboard","calls","phone-files","media","connection"],default="notifications")
+    parser.add_argument("--viewer-drop", action="store_true", help="drag a file onto the viewer using xdotool")
     args = parser.parse_args()
+    if args.viewer_drop and not shutil.which("xdotool"):
+        raise SystemExit("xdotool is required for --viewer-drop")
     if args.screenshot and not shutil.which("import"):
         raise SystemExit("ImageMagick import is required for --screenshot")
     for tool in ("cargo", "dbus-daemon", "Xvfb"):
@@ -43,6 +46,7 @@ def main():
             environment["HANDOVER_CONTROL_TEST_SCREENSHOT"] = str(args.screenshot.resolve())
         with private_gui(root, environment):
             if run_test(test_binary,
+                        "phone_viewer::drop_test::drag_file_to_phone" if args.viewer_drop else
                         "ui::tests::native_control_center_uses_daemon_state_and_never_replays_commands",
                         environment, timeout=120):
                 raise SystemExit("native control center GUI integration failed")

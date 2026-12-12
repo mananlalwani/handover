@@ -387,3 +387,6 @@ mod tests {
         assert!(png_frame(&mut &b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0"[..]).is_err());
     }
 }
+
+#[cfg(test)]
+mod drop_test;
