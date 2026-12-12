@@ -42,6 +42,16 @@ internal class RemoteDesktopRtcSession private constructor(
     private val onRemoteInput: (ByteArray) -> Unit,
 ) {
     companion object {
+        internal fun scaledCaptureSize(width: Int, height: Int): Pair<Int, Int> {
+            require(width > 0 && height > 0)
+            val longest = maxOf(width, height)
+            fun even(edge: Int): Int {
+                val scaled = if (longest > 1280) (edge * 1280L / longest).toInt() else edge
+                return maxOf(2, scaled / 2 * 2)
+            }
+            return even(width) to even(height)
+        }
+
         private const val MAX_SDP = 30 * 1024
         private const val MAX_INPUT = 4096
         private var webrtcInitialized = false
@@ -110,26 +120,35 @@ internal class RemoteDesktopRtcSession private constructor(
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         displays.getDisplay(Display.DEFAULT_DISPLAY)?.getRealMetrics(metrics)
-        require(metrics.widthPixels > 0 && metrics.heightPixels > 0)
-        val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
-        val width = maxOf(2, (metrics.widthPixels * scale).toInt() / 2 * 2)
-        val height = maxOf(2, (metrics.heightPixels * scale).toInt() / 2 * 2)
-        return width to height
+        return scaledCaptureSize(metrics.widthPixels, metrics.heightPixels)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var appliedSize: Pair<Int, Int>? = null
+    private var projectedSize: Pair<Int, Int>? = null
+    private val resize = Runnable {
+        if (!closed.get()) {
+            runCatching {
+                val size = projectedSize ?: captureSize()
+                val capture = capturer
+                if (capture != null && size != appliedSize) {
+                    capture.changeCaptureFormat(size.first, size.second, 15)
+                    appliedSize = size
+                }
+            }.onFailure { onState("capture-format-failed") }
+        }
+    }
+
+    private fun scheduleResize() {
+        main.removeCallbacks(resize)
+        main.postDelayed(resize, 80)
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) = Unit
         override fun onDisplayRemoved(id: Int) = Unit
-
         override fun onDisplayChanged(id: Int) {
-            synchronized(lock) {
-                if (!closed.get() && id == Display.DEFAULT_DISPLAY) {
-                    runCatching {
-                        val (width, height) = captureSize()
-                        capturer?.changeCaptureFormat(width, height, 15)
-                    }.onFailure { onState("capture-format-failed") }
-                }
-            }
+            if (id == Display.DEFAULT_DISPLAY && projectedSize == null) scheduleResize()
         }
     }
 
@@ -209,6 +228,17 @@ internal class RemoteDesktopRtcSession private constructor(
                 capturer = ScreenCapturerAndroid(
                     requireNotNull(consent),
                     object : MediaProjection.Callback() {
+                        override fun onCapturedContentResize(width: Int, height: Int) {
+                            // A shared app can occupy only part of the display.
+                            if (width <= 0 || height <= 0 || closed.get()) return
+                            main.post {
+                                if (!closed.get()) {
+                                    projectedSize = scaledCaptureSize(width, height)
+                                    scheduleResize()
+                                }
+                            }
+                        }
+
                         override fun onStop() {
                             if (!closed.get()) onState("capture-revoked")
                         }
@@ -221,8 +251,9 @@ internal class RemoteDesktopRtcSession private constructor(
                     )
                     val (width, height) = captureSize()
                     capture.startCapture(width, height, 15)
+                    appliedSize = width to height
                 }
-                displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+                displays.registerDisplayListener(displayListener, main)
                 track = factory.createVideoTrack("screen", source).also { peer.addTrack(it) }
             } catch (error: Exception) {
                 stop()
@@ -349,6 +380,7 @@ internal class RemoteDesktopRtcSession private constructor(
 
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
+        main.removeCallbacks(resize)
         displays.unregisterDisplayListener(displayListener)
         try {
             capturer?.stopCapture()

@@ -223,9 +223,18 @@ class RemoteDesktopConsentActivity : Activity() {
                 }
             },
         )
+        if (Build.VERSION.SDK_INT >= 34) {
+            layout.addView(Button(this).apply {
+                text = "Choose an app or screen · view only"
+                setOnClickListener {
+                    val manager = getSystemService(MediaProjectionManager::class.java)
+                    startActivityForResult(manager.createScreenCaptureIntent(), 82)
+                }
+            })
+        }
         layout.addView(
             Button(this).apply {
-                text = "Choose screen to share"
+                text = "Share entire screen"
                 setOnClickListener {
                     val manager = getSystemService(MediaProjectionManager::class.java)
                     val intent = if (Build.VERSION.SDK_INT >= 34) {
@@ -260,11 +269,11 @@ class RemoteDesktopConsentActivity : Activity() {
     @Deprecated("Activity result API used consistently with the existing native activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 81) return
+        if (requestCode != 81 && requestCode != 82) return
         if (
             resultCode == RESULT_OK &&
             data != null &&
-            RemoteDesktopCapture.approve(sessionId, data, control?.isChecked == true)
+            RemoteDesktopCapture.approve(sessionId, data, requestCode == 81 && control?.isChecked == true)
         ) {
             try {
                 startForegroundService(
