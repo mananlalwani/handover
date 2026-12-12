@@ -417,6 +417,17 @@ impl NativeBackend {
             }
         }
     }
+    pub(crate) fn phone_view_connected(&self, peer: &str, id: &str) -> bool {
+        self.lock_remote_desktop()
+            .entries
+            .get(peer)
+            .is_some_and(|e| {
+                e.session.target == RemoteDesktopTarget::Phone
+                    && e.session.session_id == id
+                    && e.session.phase == RemoteDesktopPhase::Connected
+            })
+    }
+
     pub fn remote_desktop_input_allowed(&self, peer: &str, id: &str) -> bool {
         self.lock_remote_desktop()
             .entries

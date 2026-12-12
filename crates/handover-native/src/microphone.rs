@@ -12,7 +12,8 @@ pub(crate) fn available() -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct Microphone {
+pub(crate) struct AudioPipe {
+    playback: bool,
     source: Option<Source>,
     attempted: Option<Instant>,
 }
@@ -36,7 +37,19 @@ fn decode(pcm: &str) -> Option<[u8; 1920]> {
     Some(frame)
 }
 
-impl Microphone {
+pub(crate) fn cast_available() -> bool {
+    std::env::var_os("HANDOVER_CAST_AUDIO").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && crate::remote_desktop::executable_on_path("pw-cat")
+}
+
+impl AudioPipe {
+    pub(crate) fn playback() -> Self {
+        Self {
+            playback: true,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn expire(&mut self) {
         if self
             .source
@@ -60,19 +73,39 @@ impl Microphone {
                 return;
             }
             self.attempted = Some(Instant::now());
-            if !available() {
-                return;
+            let mut command = Command::new("pw-cat");
+            command.args([
+                "--raw",
+                "--playback",
+                "--rate",
+                "48000",
+                "--channels",
+                "1",
+                "--channel-map",
+                "mono",
+                "--format",
+                "s16",
+            ]);
+            if self.playback {
+                if !cast_available() {
+                    return;
+                }
+                command.args(["--media-role", "Movie"]);
+            } else {
+                if !available() {
+                    return;
+                }
+                command.args(["--target","0","-P",r#"{ media.class = "Audio/Source" node.name = "handover_phone_mic" node.description = "Handover Phone Microphone" node.virtual = true node.always-process = true }"#]);
             }
-            let Ok(child) = Command::new("pw-cat")
-                .args(["--raw", "--playback", "--target", "0"])
-                .args(["--rate", "48000", "--channels", "1", "--channel-map", "mono", "--format", "s16"])
-                .arg("-P").arg(
-                r#"{ media.class = "Audio/Source" node.name = "handover_phone_mic" node.description = "Handover Phone Microphone" node.virtual = true node.always-process = true }"#)
+            let Ok(child) = command
                 .arg("-")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .spawn() else { return };
+                .spawn()
+            else {
+                return;
+            };
             let source = Source {
                 child,
                 last: Instant::now(),
@@ -107,7 +140,7 @@ mod tests {
     #[test]
     #[ignore = "requires HANDOVER_PHONE_MIC=1 and an isolated PipeWire server with WirePlumber"]
     fn pipewire_receives_samples_and_expires() {
-        let mut mic = Microphone::default();
+        let mut mic = AudioPipe::default();
         let pcm = STANDARD.encode([42; 1920]);
         mic.receive(Some(&pcm));
         std::thread::sleep(Duration::from_millis(400));

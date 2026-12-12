@@ -31,7 +31,8 @@ pub(super) struct SessionLoop<'a> {
     pub(super) contact_chunks: crate::contacts::ContactChunks,
     pub(super) last_received: Instant,
     pub(super) last_dev_update: Option<Instant>,
-    pub(super) microphone: crate::microphone::Microphone,
+    pub(super) playback: crate::microphone::AudioPipe,
+    pub(super) microphone: crate::microphone::AudioPipe,
     pub(super) webcam: crate::webcam::Webcam,
     last_ping: Instant,
     session_started: Instant,
@@ -59,6 +60,7 @@ impl NativeBackend {
             pages,
             capture,
             photo_import: _,
+            cast_audio: _,
             microphone: _,
             webcam: _,
             compose_mail,
@@ -96,6 +98,7 @@ impl NativeBackend {
                 location_review: false,
                 launch_app: false,
                 photo_import: self.downloads_directory.is_some(),
+                cast_audio: crate::microphone::cast_available(),
                 microphone: crate::microphone::available(),
                 webcam: crate::webcam::available(),
                 screen_capture: crate::remote_host::available(),
@@ -165,6 +168,7 @@ impl NativeBackend {
             last_received: now,
             last_dev_update: None,
             last_ping: now,
+            playback: crate::microphone::AudioPipe::playback(),
             microphone: Default::default(),
             webcam: Default::default(),
             session_started: now,
@@ -241,6 +245,7 @@ fn send_initial_syncs(
 impl SessionLoop<'_> {
     fn run(&mut self) -> Result<(), NativeError> {
         loop {
+            self.playback.expire();
             self.microphone.expire();
             self.webcam.expire();
             if !self.tick_housekeeping() {

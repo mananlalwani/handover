@@ -378,6 +378,8 @@ internal class RemoteDesktopRtcSession private constructor(
         if (!closed.get()) track?.setEnabled(enabled)
     }
 
+    fun projection(): MediaProjection? = capturer?.mediaProjection
+
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
         main.removeCallbacks(resize)

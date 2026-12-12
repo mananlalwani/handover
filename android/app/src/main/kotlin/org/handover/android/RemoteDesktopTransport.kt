@@ -315,6 +315,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                 },
                 onInput = { bytes -> RemotePhoneInput.receive(id, bytes) },
                 preview = message.optString("mode") == "desktop",
+                audio = transport.pairedOutput()?.takeIf { it.socket === socket && transport.castAudioSupported && android.os.Build.VERSION.SDK_INT >= 29 && message.optString("mode") == "desktop" }?.let { CastPlayback(transport, it, id) },
             )
             val consent = RemoteDesktopCapture.register(context, request)
             if (consent == null) {

@@ -61,6 +61,8 @@ In **Send to guest** on Android 13 or newer, tap **Start local network**. Allow 
 
 Share an audio or video file from Android to Handover. In the desktop Sharing history, choose **Play on this computer** after the transfer finishes. Playback uses local GTK codecs. The file stays in Downloads. This supports shared files only, without capturing protected streams or other apps’ live audio.
 
+For live full-screen mirroring, set `HANDOVER_CAST_AUDIO=1` for `handoverd` and install `pw-cat`. Reconnect and request phone viewing. On Android 10 or later, grant recording permission, check **Include eligible media and game audio**, then choose **Share entire screen**. Selecting an individual app keeps audio off. This captures eligible playback across apps, never the microphone. Android may supply silence for protected content or apps that opt out. Stop sharing from the notification. Playback and video use separate paths and may drift.
+
 ## Phone webcam (experimental)
 
 Start `handoverd` with `HANDOVER_WEBCAM=1` and GStreamer’s `gst-launch-1.0`, rawvideoparse, videoconvert and PipeWire plugin installed. This allows paired phones to publish video. Reconnect, open **Phone webcam**, grant camera access and tap **Start webcam**. Select **Handover-Webcam** in a PipeWire camera client. Stop or leave the preview to end capture.

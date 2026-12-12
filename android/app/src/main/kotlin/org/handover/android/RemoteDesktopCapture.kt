@@ -34,6 +34,7 @@ internal object RemoteDesktopCapture {
         val onState: (String) -> Unit,
         val onInput: (ByteArray) -> Unit,
         val preview: Boolean = true,
+        val audio: CastPlayback? = null,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -78,8 +79,9 @@ internal object RemoteDesktopCapture {
     fun pending(id: String): Request? = request?.takeIf { it.sessionId == id && !claimed }
 
     @Synchronized
-    fun approve(id: String, grant: Intent, control: Boolean = false): Boolean {
+    fun approve(id: String, grant: Intent, control: Boolean = false, audio: Boolean = false): Boolean {
         if (pending(id) == null || consent != null) return false
+        if (!audio) request = request?.copy(audio = null)
         consent = grant
         controlAllowed = control && RemotePhoneInputService.active != null
         return true
@@ -140,6 +142,7 @@ internal object RemoteDesktopCapture {
     @Synchronized
     fun finish(id: String, state: String) {
         val value = request?.takeIf { it.sessionId == id } ?: return
+        value.audio?.stop()
         request = null
         consent = null
         claimed = false
@@ -179,6 +182,7 @@ internal object RemoteDesktopCapture {
 class RemoteDesktopConsentActivity : Activity() {
     private var sessionId = ""
     private var control: CheckBox? = null
+    private var audio: CheckBox? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,6 +207,18 @@ class RemoteDesktopConsentActivity : Activity() {
             isEnabled = RemotePhoneInputService.active != null
         }
         layout.addView(control)
+        if (request.audio != null) {
+            audio = CheckBox(this).apply {
+                text = "Include eligible media and game audio from all apps when sharing the entire screen. Apps may block audio."
+                setOnCheckedChangeListener { box, enabled ->
+                    if (enabled && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        box.isChecked = false
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
+                    }
+                }
+            }
+            layout.addView(audio)
+        }
         layout.addView(
             Button(this).apply {
                 text = "Enable phone control in Android settings"
@@ -273,7 +289,9 @@ class RemoteDesktopConsentActivity : Activity() {
         if (
             resultCode == RESULT_OK &&
             data != null &&
-            RemoteDesktopCapture.approve(sessionId, data, requestCode == 81 && control?.isChecked == true)
+            RemoteDesktopCapture.approve(sessionId, data,
+                requestCode == 81 && control?.isChecked == true,
+                requestCode == 81 && audio?.isChecked == true)
         ) {
             try {
                 startForegroundService(
@@ -335,7 +353,7 @@ class RemoteDesktopCaptureService : Service() {
             )
             val notification = Notification.Builder(this, "remote_screen")
                 .setSmallIcon(R.drawable.ic_handover)
-                .setContentTitle("Sharing your screen")
+                .setContentTitle(if (request.audio == null) "Sharing your screen" else "Sharing screen with media audio enabled")
                 .setContentText(request.peerName)
                 .setOngoing(true)
                 .addAction(Notification.Action.Builder(null, "Stop sharing", stop).build())
@@ -366,6 +384,18 @@ class RemoteDesktopCaptureService : Service() {
                             shutdown(state)
                         } else if (!stopped) {
                             if (state == "connected") {
+                                if (!mediaConnected && request.audio != null && Build.VERSION.SDK_INT >= 29) {
+                                    request.audio.start(this, rtc?.projection()) {
+                                        main.post {
+                                            if (!stopped) manager.notify(1803, Notification.Builder(this, "remote_screen")
+                                                .setSmallIcon(R.drawable.ic_handover)
+                                                .setContentTitle("Sharing screen. Playback audio unavailable.")
+                                                .setOngoing(true)
+                                                .addAction(Notification.Action.Builder(null, "Stop sharing", stop).build())
+                                                .build())
+                                        }
+                                    }
+                                }
                                 mediaConnected = true
                                 RemoteDesktopCapture.connected(id)
                             }

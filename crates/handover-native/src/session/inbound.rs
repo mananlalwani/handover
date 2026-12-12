@@ -28,6 +28,17 @@ impl SessionLoop<'_> {
                 self.webcam.receive(part, data.as_deref());
                 Ok(true)
             }
+            Message::CastAudio {
+                protocol: WIRE_VERSION,
+                session_id,
+                pcm,
+            } => {
+                if self.backend.phone_view_connected(&self.id, &session_id) {
+                    self.last_received = Instant::now();
+                    self.playback.receive(pcm.as_deref());
+                }
+                Ok(true)
+            }
             Message::Microphone {
                 protocol: WIRE_VERSION,
                 pcm,

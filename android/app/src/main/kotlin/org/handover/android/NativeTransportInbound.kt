@@ -58,6 +58,7 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
                 return true
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
+            castAudioSupported = message.optBoolean("cast_audio", false)
             webcamSupported = message.optBoolean("webcam", false)
             microphoneSupported = message.optBoolean("microphone", false)
             photoImports.supported = message.optBoolean("photo_import", false)

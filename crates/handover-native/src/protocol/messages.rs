@@ -197,6 +197,11 @@ pub(crate) enum Message {
         part: u8,
         data: Option<String>,
     },
+    CastAudio {
+        protocol: u32,
+        session_id: String,
+        pcm: Option<String>,
+    },
     Microphone {
         protocol: u32,
         pcm: Option<String>,
@@ -248,6 +253,8 @@ pub(crate) enum Message {
         photo_import: bool,
         #[serde(default)]
         microphone: bool,
+        #[serde(default)]
+        cast_audio: bool,
         #[serde(default)]
         webcam: bool,
         #[serde(default)]
@@ -758,6 +765,7 @@ impl Message {
             | Self::AudioStreamSet { protocol, .. }
             | Self::AudioPlaybackToggle { protocol, .. }
             | Self::Webcam { protocol, .. }
+            | Self::CastAudio { protocol, .. }
             | Self::Microphone { protocol, .. }
             | Self::AudioReady { protocol, .. }
             | Self::AudioRtcOffer { protocol, .. }
