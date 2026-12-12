@@ -249,6 +249,24 @@ impl Window {
                 title.set_selectable(true);
                 content.append(&title);
             }
+            if let Some(progress) = note.progress {
+                let label = if model.ready(&note.id.device_id) {
+                    progress.label()
+                } else {
+                    format!("Last reported · {}", progress.label())
+                };
+                if let handover_core::NotificationProgress::Measured { current, total } = progress
+                    && total > 0
+                {
+                    let bar = gtk::ProgressBar::new();
+                    bar.set_fraction(f64::from(current) / f64::from(total));
+                    bar.set_show_text(true);
+                    bar.set_text(Some(&label));
+                    content.append(&bar);
+                } else {
+                    content.append(&text(&label, "notification-body"));
+                }
+            }
             if !note.body.is_empty() {
                 let body = text(&note.body, "notification-body");
                 body.set_selectable(true);

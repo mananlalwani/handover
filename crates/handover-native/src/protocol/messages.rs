@@ -25,6 +25,8 @@ pub(crate) struct WireNotification {
     pub(crate) actions: Vec<WireNotificationAction>,
     #[serde(default)]
     pub(crate) reply_supported: bool,
+    #[serde(default)]
+    pub(crate) progress: Option<handover_core::NotificationProgress>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
@@ -291,6 +293,8 @@ pub(crate) enum Message {
         actions: Vec<WireNotificationAction>,
         #[serde(default)]
         reply_supported: bool,
+        #[serde(default)]
+        progress: Option<handover_core::NotificationProgress>,
     },
     NotificationRemoved {
         protocol: u32,

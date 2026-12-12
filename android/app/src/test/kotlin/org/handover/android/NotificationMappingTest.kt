@@ -25,6 +25,18 @@ class NotificationMappingTest {
         )
     }
 
+    @Test fun progressIsConsistentForPostAndResync() {
+        val progress = HandoverNotificationService.progress(37, 100, false)
+        assertEquals(mapOf("kind" to "measured", "current" to 37, "total" to 100), progress)
+        val note = WireNotification("k", "a", "t", "b", true, emptyList(), false, progress)
+        assertEquals(progress, HandoverNotificationService.postMap(note)["progress"])
+        val entries = HandoverNotificationService.syncMap(true, listOf(note))["notifications"] as List<*>
+        assertEquals(progress, (entries.single() as Map<*, *>)["progress"])
+        assertEquals(null, HandoverNotificationService.progress(5, 4, false))
+        assertEquals(null, HandoverNotificationService.progress(0, 0, false))
+        assertEquals(mapOf("kind" to "indeterminate"), HandoverNotificationService.progress(0, 0, true))
+    }
+
     @Test fun postMapUsesVersionedType() {
         val notification = WireNotification(
             key = "key-1",

@@ -147,6 +147,10 @@ fn note(online: bool) -> Notification {
             vec![]
         },
         reply_supported: online,
+        progress: online.then_some(handover_core::NotificationProgress::Measured {
+            current: 37,
+            total: 100,
+        }),
     }
 }
 fn baseline() -> ServerPayload {
@@ -1016,6 +1020,14 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     ui.model.borrow_mut().notice.clear();
     ui.navigate(Page::Notifications);
     spin(|| !ui.scheduled.get());
+    let progress = || {
+        descendants(&ui.body)
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::ProgressBar>().ok())
+            .unwrap()
+    };
+    assert_eq!(progress().fraction(), 0.37);
+    assert_eq!(progress().text().as_deref(), Some("37 / 100"));
     // Reply drafts live independently of rebuilt notification rows and never send on open.
     button(&ui.body, "Reply…").emit_clicked();
     let editor = ui.reply_editor.borrow().clone().unwrap();
@@ -1028,6 +1040,10 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     })));
     spin(|| !ui.scheduled.get());
     assert!(!editor.send.is_sensitive());
+    assert_eq!(
+        progress().text().as_deref(),
+        Some("Last reported · 37 / 100")
+    );
     assert_eq!(
         ui.reply_drafts.borrow()[&note(true).id].text,
         "Reply with a\nsecond line"

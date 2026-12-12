@@ -16,6 +16,7 @@ fn notification(device_id: &str, local_id: &str) -> Notification {
             label: "Open".into(),
         }],
         reply_supported: false,
+        progress: None,
     }
 }
 

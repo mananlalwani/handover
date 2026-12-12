@@ -749,6 +749,7 @@ mod native_state_tests {
             clearable: true,
             actions: vec![],
             reply_supported: false,
+            progress: None,
         }
     }
 

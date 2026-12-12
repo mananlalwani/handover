@@ -321,7 +321,15 @@ async fn post(
     let mut hints = HashMap::<&str, Value<'_>>::new();
     hints.insert("desktop-entry", "handover".into());
     hints.insert("resident", true.into());
-    hints.insert("suppress-sound", quiet.into());
+    let progress_update = previous.is_some() && notification.progress.is_some();
+    hints.insert("suppress-sound", (quiet || progress_update).into());
+    if let Some(handover_core::NotificationProgress::Measured { current, total }) =
+        notification.progress
+        && total > 0
+    {
+        let percent = (100 * u64::from(current) / u64::from(total)).min(100) as i32;
+        hints.insert("value", percent.into());
+    }
     let desktop_id: u32 = timeout(
         CALL_TIMEOUT,
         proxy.call(

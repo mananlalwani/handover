@@ -662,6 +662,7 @@ mod tests {
             clearable: true,
             actions: vec![],
             reply_supported: true,
+            progress: None,
         }
     }
 

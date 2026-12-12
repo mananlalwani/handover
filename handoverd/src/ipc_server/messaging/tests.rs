@@ -126,6 +126,7 @@ fn notification() -> Notification {
         clearable: true,
         actions: Vec::new(),
         reply_supported: true,
+        progress: None,
     }
 }
 
@@ -293,6 +294,7 @@ async fn native_notification_commands_fail_when_the_backend_is_absent() {
         clearable: true,
         actions: vec![],
         reply_supported: false,
+        progress: None,
     };
     state
         .write()

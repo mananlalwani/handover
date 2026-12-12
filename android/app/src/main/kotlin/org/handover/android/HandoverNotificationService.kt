@@ -35,6 +35,7 @@ data class WireNotification(
     val clearable: Boolean,
     val actions: List<WireNotificationAction>,
     val replySupported: Boolean,
+    val progress: Map<String, Any>? = null,
 )
 
 class HandoverNotificationService : NotificationListenerService() {
@@ -164,6 +165,12 @@ class HandoverNotificationService : NotificationListenerService() {
         fun postRemote(requestId: String, app: String, title: String, body: String): Boolean =
             instance?.postRemote(requestId, app, title, body) == true
 
+        internal fun progress(current: Int, max: Int, indeterminate: Boolean): Map<String, Any>? = when {
+            indeterminate -> mapOf("kind" to "indeterminate")
+            max > 0 && current in 0..max -> mapOf("kind" to "measured", "current" to current, "total" to max)
+            else -> null
+        }
+
         /** Map one platform notification into the wire model. Null when unusable. */
         fun snapshot(context: Context, sbn: StatusBarNotification): WireNotification? {
             val key = sbn.key ?: return null
@@ -196,6 +203,9 @@ class HandoverNotificationService : NotificationListenerService() {
                 clearable = sbn.isClearable,
                 actions = actions + listOfNotNull(open),
                 replySupported = replySupported,
+                progress = progress(extras.getInt(Notification.EXTRA_PROGRESS, -1),
+                    extras.getInt(Notification.EXTRA_PROGRESS_MAX),
+                    extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)),
             )
         }
 
@@ -297,6 +307,7 @@ class HandoverNotificationService : NotificationListenerService() {
             "clearable" to notification.clearable,
             "actions" to notification.actions.map { mapOf("id" to it.id, "label" to it.label) },
             "reply_supported" to notification.replySupported,
+            "progress" to notification.progress,
         )
 
         fun syncJson(enabled: Boolean, notifications: List<WireNotification>): JSONObject =
@@ -319,6 +330,7 @@ class HandoverNotificationService : NotificationListenerService() {
                             mapOf("id" to action.id, "label" to action.label)
                         },
                         "reply_supported" to it.replySupported,
+                        "progress" to it.progress,
                     )
                 },
             )

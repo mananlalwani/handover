@@ -302,6 +302,7 @@ fn notification() -> Notification {
         clearable: true,
         actions: vec![],
         reply_supported: true,
+        progress: None,
     }
 }
 
@@ -683,6 +684,7 @@ async fn large_library_snapshot_lines_decode() {
             clearable: true,
             actions: vec![],
             reply_supported: true,
+            progress: None,
         }],
     });
     let mut encoded = serde_json::to_vec(&message).expect("serializes");

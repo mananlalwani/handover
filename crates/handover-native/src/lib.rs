@@ -2270,6 +2270,7 @@ mod tests {
                 label: "Reply".into(),
             }],
             reply_supported: true,
+            progress: None,
         }
     }
 
@@ -2289,6 +2290,22 @@ mod tests {
         assert_eq!(notification.body, "World");
         assert!(notification.reply_supported);
         assert!(notification.icon_path.is_none());
+    }
+
+    #[test]
+    fn notification_progress_is_reported_only_with_valid_bounds() {
+        let mut wire = wire_notification("progress");
+        for current in [0, 37, 100, 101] {
+            wire.progress = Some(handover_core::NotificationProgress::Measured {
+                current,
+                total: 100,
+            });
+            let normalized = normalize_native_notification(&test_peer(), &wire).unwrap();
+            assert_eq!(
+                normalized.progress,
+                if current <= 100 { wire.progress } else { None }
+            );
+        }
     }
 
     #[test]

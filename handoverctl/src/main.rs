@@ -1514,8 +1514,14 @@ fn print_notification_table(devices: &[Device], notifications: &[Notification]) 
             .map(|device| device.name.as_str())
             .unwrap_or_else(|| notification.id.device_id.as_str());
         println!(
-            "{}  {}  {}",
-            device_name, notification.app_name, notification.title
+            "{}  {}  {}{}",
+            device_name,
+            notification.app_name,
+            notification.title,
+            notification
+                .progress
+                .map(|p| format!(" · {}", p.label()))
+                .unwrap_or_default()
         );
     }
 }

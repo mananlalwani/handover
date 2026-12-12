@@ -53,6 +53,10 @@ pub(crate) fn normalize_native_notification(
         clearable: wire.clearable,
         actions,
         reply_supported: wire.reply_supported,
+        progress: wire.progress.filter(|p| match p {
+            NotificationProgress::Measured { current, total } => *total > 0 && current <= total,
+            NotificationProgress::Indeterminate => true,
+        }),
     })
 }
 

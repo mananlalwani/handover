@@ -119,6 +119,7 @@ fn notification(id: &str, text: &str) -> Notification {
             label: "Open".into(),
         }],
         reply_supported: true,
+        progress: None,
     }
 }
 

@@ -467,6 +467,22 @@ pub struct NotificationAction {
     pub label: String,
 }
 
+/// Progress explicitly supplied by the originating application.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationProgress {
+    Indeterminate,
+    Measured { current: u32, total: u32 },
+}
+impl NotificationProgress {
+    pub fn label(self) -> String {
+        match self {
+            Self::Indeterminate => "Progress unavailable".into(),
+            Self::Measured { current, total } => format!("{current} / {total}"),
+        }
+    }
+}
+
 /// Current normalized state for a notification originating from a device.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Notification {
@@ -478,6 +494,8 @@ pub struct Notification {
     pub clearable: bool,
     pub actions: Vec<NotificationAction>,
     pub reply_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<NotificationProgress>,
 }
 
 /// A change to the daemon's current set of remote notifications.

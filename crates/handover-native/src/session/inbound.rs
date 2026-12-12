@@ -999,6 +999,7 @@ impl SessionLoop<'_> {
                 clearable,
                 actions,
                 reply_supported,
+                progress,
             } => {
                 self.backend.handle_notification_post(
                     &self.peer,
@@ -1010,6 +1011,7 @@ impl SessionLoop<'_> {
                         clearable,
                         actions,
                         reply_supported,
+                        progress,
                     },
                     self.event,
                 )?;
