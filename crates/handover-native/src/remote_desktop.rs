@@ -255,6 +255,15 @@ pub(crate) struct Broker {
     entries: BTreeMap<String, Entry>,
 }
 impl Broker {
+    pub(crate) fn phone_view_connected(&self, peer: &str, id: &str) -> bool {
+        self.entries.get(peer).is_some_and(|e| {
+            e.session.target == RemoteDesktopTarget::Phone
+                && e.session.screen_allowed
+                && e.session.session_id == id
+                && e.session.phase == RemoteDesktopPhase::Connected
+        })
+    }
+
     pub(crate) fn disconnect(&mut self, peer: &str) {
         if let Some(entry) = self.entries.get_mut(peer) {
             entry.close(Some(RemoteDesktopFailure::Disconnected));
@@ -418,14 +427,7 @@ impl NativeBackend {
         }
     }
     pub(crate) fn phone_view_connected(&self, peer: &str, id: &str) -> bool {
-        self.lock_remote_desktop()
-            .entries
-            .get(peer)
-            .is_some_and(|e| {
-                e.session.target == RemoteDesktopTarget::Phone
-                    && e.session.session_id == id
-                    && e.session.phase == RemoteDesktopPhase::Connected
-            })
+        self.lock_remote_desktop().phone_view_connected(peer, id)
     }
 
     pub fn remote_desktop_input_allowed(&self, peer: &str, id: &str) -> bool {

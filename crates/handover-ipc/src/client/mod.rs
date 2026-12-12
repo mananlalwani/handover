@@ -721,6 +721,23 @@ impl Client {
         .await
     }
 
+    pub async fn send_viewer_file(
+        &mut self,
+        device_id: DeviceId,
+        session_id: String,
+        file_url: String,
+    ) -> Result<Option<String>, IpcError> {
+        self.request_share_accepted(
+            Method::ShareViewerFile {
+                device_id: device_id.clone(),
+                session_id,
+                file_url,
+            },
+            device_id,
+        )
+        .await
+    }
+
     /// Cancel a queued native share. Returns true when the daemon removed a
     /// queued command; the daemon then broadcasts a rejected share result.
     pub async fn cancel_share(

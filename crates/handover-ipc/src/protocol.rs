@@ -262,6 +262,12 @@ pub enum Method {
         device_id: DeviceId,
         file_url: String,
     },
+    #[serde(rename = "share.viewer_file")]
+    ShareViewerFile {
+        device_id: DeviceId,
+        session_id: String,
+        file_url: String,
+    },
     #[serde(rename = "share.cancel")]
     ShareCancel {
         device_id: DeviceId,

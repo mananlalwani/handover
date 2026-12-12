@@ -1085,11 +1085,21 @@ impl NativeBackend {
                 url,
             },
             transfer_id,
+            None,
         )
         .map_err(|error| error.0)
     }
 
     pub fn share_file(&self, peer_id: &str, path: PathBuf) -> Result<String, NativeCommandError> {
+        self.share_file_for_session(peer_id, path, None)
+    }
+
+    pub fn share_file_for_session(
+        &self,
+        peer_id: &str,
+        path: PathBuf,
+        viewer: Option<&str>,
+    ) -> Result<String, NativeCommandError> {
         let file = File::open(&path).map_err(|_| NativeCommandError::QueueFull)?;
         let metadata = file.metadata().map_err(|_| NativeCommandError::QueueFull)?;
         if !metadata.is_file() {
@@ -1119,6 +1129,7 @@ impl NativeBackend {
                 path,
             },
             transfer_id,
+            viewer,
         )
         .map_err(|error| error.0)
     }
@@ -1167,6 +1178,7 @@ impl NativeBackend {
                 path,
             },
             transfer_id,
+            None,
         )
         .map_err(|error| {
             delete_clipboard_temp(&error.1);
@@ -1219,10 +1231,19 @@ impl NativeBackend {
         peer_id: &str,
         message: Message,
         transfer_id: String,
+        viewer: Option<&str>,
     ) -> Result<String, Box<(NativeCommandError, Message)>> {
         let mut inner = self.lock_inner();
         if !inner.active.contains_key(peer_id) {
             return Err(Box::new((NativeCommandError::Offline, message)));
+        }
+        // Same lock order as begin_remote_desktop. Hold both through insertion so
+        // a closed or replaced view cannot authorize a newly staged file.
+        let broker = viewer.map(|_| self.lock_remote_desktop());
+        if let (Some(id), Some(broker)) = (viewer, &broker)
+            && !broker.phone_view_connected(peer_id, id)
+        {
+            return Err(Box::new((NativeCommandError::InvalidResource, message)));
         }
         let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
         if queue.len() >= MAX_OUTBOX_PER_PEER {

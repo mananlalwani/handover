@@ -2553,8 +2553,12 @@ fn authenticated_control_survives_a_read_timeout_inside_a_frame() {
     }
 }
 
-#[test]
-fn remote_desktop_signaling_is_scoped_to_pairing_session_and_local_media_evidence() {
+fn connected_phone_view() -> (
+    Harness,
+    ClientIdentity,
+    TlsPeer,
+    handover_native::RemoteDesktopEndpoint,
+) {
     use handover_core::{RemoteDesktopMode, RemoteDesktopPhase, RemoteDesktopTarget};
     use handover_native::RemoteDesktopSignal;
     let harness = harness();
@@ -2647,6 +2651,76 @@ fn remote_desktop_signaling_is_scoped_to_pairing_session_and_local_media_evidenc
         harness.backend.remote_desktop_sessions()[0].phase,
         RemoteDesktopPhase::Connected
     );
+    (harness, client, peer, endpoint)
+}
+
+#[test]
+fn viewer_file_requires_the_same_live_session_even_when_phone_stays_online() {
+    use handover_native::RemoteDesktopSignal;
+    let (harness, client, mut peer, endpoint) = connected_phone_view();
+    let id = endpoint.session.session_id.clone();
+    // Wake the control reader immediately after enqueueing to avoid waiting for its idle timeout.
+    let next_command = |peer: &mut TlsPeer| {
+        send(peer, serde_json::json!({"type":"pong","protocol":1}));
+        let message = recv(peer);
+        assert_ne!(message["type"], "ping");
+        message
+    };
+    let file = harness.directory.join("viewer.txt");
+    std::fs::write(&file, b"viewer").unwrap();
+    let enqueue = |session: &str| {
+        harness
+            .backend
+            .share_file_for_session(&client.fingerprint, file.clone(), Some(session))
+    };
+    assert!(matches!(
+        enqueue("stale-session"),
+        Err(handover_native::NativeCommandError::InvalidResource)
+    ));
+    let transfer = enqueue(&id).unwrap();
+    let header = next_command(&mut peer);
+    assert_eq!(header["type"], "share_file");
+    assert_eq!(header["transfer_id"], transfer);
+    let mut payload = [0; 6];
+    peer.tls.read_exact(&mut payload).unwrap();
+    assert_eq!(&payload, b"viewer");
+    send(
+        &mut peer,
+        serde_json::json!({"type":"share_result","protocol":1,
+        "transfer_id":transfer,"status":"completed"}),
+    );
+    assert_eq!(
+        wait_share_result(&harness, &transfer).status,
+        ShareStatus::Completed
+    );
+    harness
+        .backend
+        .send_remote_desktop_signal(
+            &client.fingerprint,
+            &id,
+            RemoteDesktopSignal::Stop { failure: None },
+        )
+        .unwrap();
+    assert_eq!(next_command(&mut peer)["signal"]["kind"], "stop");
+    assert!(matches!(
+        enqueue(&id),
+        Err(handover_native::NativeCommandError::InvalidResource)
+    ));
+    let ordinary = harness
+        .backend
+        .share_file(&client.fingerprint, file)
+        .unwrap();
+    assert_eq!(next_command(&mut peer)["transfer_id"], ordinary);
+    peer.tls.read_exact(&mut payload).unwrap();
+}
+
+#[test]
+fn remote_desktop_signaling_is_scoped_to_pairing_session_and_local_media_evidence() {
+    use handover_core::RemoteDesktopPhase;
+    use handover_native::RemoteDesktopSignal;
+    let (harness, client, peer, mut endpoint) = connected_phone_view();
+    let id = endpoint.session.session_id.clone();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
     drop(peer);
     runtime.block_on(async {
         tokio::time::timeout(

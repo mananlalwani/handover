@@ -23,7 +23,7 @@ async fn reply(socket: &mut BufReader<UnixStream>, payload: ServerPayload) {
         .unwrap();
 }
 
-async fn receiver(listener: UnixListener, uri: String) {
+async fn receiver(listener: &UnixListener, uri: String, reject: bool) {
     let mut events = BufReader::new(listener.accept().await.unwrap().0);
     assert!(matches!(
         request(&mut events).await,
@@ -66,9 +66,21 @@ async fn receiver(listener: UnixListener, uri: String) {
         },
     )
     .await;
-    assert!(
-        matches!(request(&mut commands).await,Method::ShareFile{device_id,file_url} if device_id==phone && file_url==uri)
-    );
+    assert!(matches!(request(&mut commands).await,
+            Method::ShareViewerFile { device_id, session_id, file_url }
+            if device_id == phone && session_id == "active" && file_url == uri));
+    if reject {
+        write_json_line(
+            commands.get_mut(),
+            &ServerMessage::protocol_error(
+                handover_ipc::ErrorCode::InvalidResource,
+                "session ended",
+            ),
+        )
+        .await
+        .unwrap();
+        return;
+    }
     reply(
         &mut commands,
         ServerPayload::ShareAccepted {
@@ -122,7 +134,7 @@ fn drag_file_to_phone() {
         .build()
         .unwrap();
     let listener = runtime.block_on(async { UnixListener::bind(socket).unwrap() });
-    let daemon = runtime.spawn(receiver(listener, file.uri().to_string()));
+    let listener = std::sync::Arc::new(listener);
 
     let window = gtk::Window::builder()
         .title("DropFixture")
@@ -155,61 +167,43 @@ fn drag_file_to_phone() {
     window.set_child(Some(&content));
     window.present();
     pump_until(|| picture.height() > 100);
-    // Move between two top-level windows so X11 negotiates the URI list.
-    let mut pointer = std::process::Command::new("xdotool")
-        .args([
-            "search",
-            "--onlyvisible",
-            "--name",
-            "FileSource",
-            "windowmove",
-            "0",
-            "0",
-            "search",
-            "--onlyvisible",
-            "--name",
-            "DropFixture",
-            "windowmove",
-            "0",
-            "100",
-            "sleep",
-            "0.3",
-            "mousemove",
-            "150",
-            "40",
-            "mousedown",
-            "1",
-            "sleep",
-            "0.1",
-            "mousemove",
-            "150",
-            "65",
-            "sleep",
-            "0.2",
-            "mousemove",
-            "150",
-            "140",
-            "sleep",
-            "0.2",
-            "mousemove",
-            "160",
-            "190",
-            "sleep",
-            "0.2",
-            "mousemove",
-            "170",
-            "220",
-            "sleep",
-            "0.2",
-            "mouseup",
-            "1",
-        ])
-        .spawn()
-        .unwrap();
-    pump_until(|| daemon.is_finished());
-    assert!(pointer.wait().unwrap().success());
-    runtime.block_on(daemon).unwrap();
-    pump_until(|| status.text().starts_with("Saved on phone."));
+    for (reject, expected) in [(true, "File declined."), (false, "Saved on phone.")] {
+        let listener = listener.clone();
+        let uri = file.uri().to_string();
+        let daemon = runtime.spawn(async move { receiver(&listener, uri, reject).await });
+        // Move between two top-level windows so X11 negotiates the URI list.
+        let mut pointer = std::process::Command::new("xdotool")
+            .args([
+                "search",
+                "--onlyvisible",
+                "--name",
+                "FileSource",
+                "windowmove",
+                "0",
+                "0",
+            ])
+            .args([
+                "search",
+                "--onlyvisible",
+                "--name",
+                "DropFixture",
+                "windowmove",
+                "0",
+                "100",
+            ])
+            .args(["sleep", "0.3", "mousemove", "150", "40", "mousedown", "1"])
+            .args(["sleep", "0.1", "mousemove", "150", "65"])
+            .args(["sleep", "0.2", "mousemove", "150", "140"])
+            .args(["sleep", "0.2", "mousemove", "160", "190"])
+            .args(["sleep", "0.2", "mousemove", "170", "220"])
+            .args(["sleep", "0.2", "mouseup", "1"])
+            .spawn()
+            .unwrap();
+        pump_until(|| daemon.is_finished());
+        assert!(pointer.wait().unwrap().success());
+        runtime.block_on(daemon).unwrap();
+        pump_until(|| status.text().starts_with(expected));
+    }
     origin.close();
     window.close();
 }

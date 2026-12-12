@@ -96,6 +96,12 @@ These protocol 1 methods operate on normalized IDs and work even while offline (
 - **Search, media & previews:** read saved history only (never fetch from the provider). Search caps queries at 256 chars / 16 prefix terms and returns up to 25 hits per page; media returns up to 16 attachment messages per page; context returns up to 22 messages around the anchor with an optional `cursor_next`.
 - **Drafts & attachment queues:** text and attachment drafts carry independent revisions (conflicts return `draft_conflict`). Up to 10 queued attachments per conversation; all uploads finish before submitting one message. Binding a draft to a `pending_operation` prevents concurrent edits until resolved (`Sent`/`Delivered`/`Displayed` clears the draft; `Failed`/`Rejected`/`Unknown` releases the binding and keeps the draft for manual review).
 
+## Phone viewer drops
+
+`share.viewer_file` takes `device_id`, `session_id` and a local `file_url`. After staging the file, the daemon checks that the same phone session is connected and has screen permission when it queues the transfer. If the session ended, the daemon discards the staged copy. A viewer must never retry a refused drop as `share.file`.
+
+Subscribe to shares before sending. Match `share_result` by both device and transfer ID. `share_accepted` confirms queueing only. Closing the viewer does not recall an accepted transfer.
+
 ## Camera requests
 
 `capture.request` takes `device_id`, an existing local `directory` and a boolean `scan` (true for PDF, false for JPEG). The directory stays on Linux. Acceptance only queues a prompt. A completed save publishes a file through `share_received`. Closing the prompt, declining or expiring creates no completed file. One request per paired device is valid for 15 minutes in the current daemon session.

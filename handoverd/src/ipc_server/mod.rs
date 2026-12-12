@@ -361,7 +361,16 @@ where
             device_id,
             url,
             title,
-        } => return handle_share_command(device_id, url, false, Some(title), writer, state).await,
+        } => {
+            return handle_share_command(
+                device_id,
+                url,
+                ShareKind::Url(Some(title)),
+                writer,
+                state,
+            )
+            .await;
+        }
         Method::PageAction { id, open } => {
             if crate::transfer_activity::page_action(state, events, &id, open) {
                 ServerPayload::NativeAccepted
@@ -374,13 +383,28 @@ where
             }
         }
         Method::ShareUrl { device_id, url } => {
-            return handle_share_command(device_id, url, false, None, writer, state).await;
+            return handle_share_command(device_id, url, ShareKind::Url(None), writer, state).await;
+        }
+        Method::ShareViewerFile {
+            device_id,
+            session_id,
+            file_url,
+        } => {
+            return handle_share_command(
+                device_id,
+                file_url,
+                ShareKind::File(Some(session_id)),
+                writer,
+                state,
+            )
+            .await;
         }
         Method::ShareFile {
             device_id,
             file_url,
         } => {
-            return handle_share_command(device_id, file_url, true, None, writer, state).await;
+            return handle_share_command(device_id, file_url, ShareKind::File(None), writer, state)
+                .await;
         }
         Method::ShareCancel {
             device_id,

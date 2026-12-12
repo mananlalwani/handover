@@ -60,11 +60,15 @@ where
     Ok(true)
 }
 
+pub(crate) enum ShareKind {
+    Url(Option<String>),
+    File(Option<String>), // Optional phone viewer session required at enqueue time.
+}
+
 pub(crate) async fn handle_share_command<W>(
     device_id: DeviceId,
     value: String,
-    is_file: bool,
-    title: Option<String>,
+    kind: ShareKind,
     writer: &mut W,
     state: &Arc<RwLock<StateStore>>,
 ) -> Result<bool, IpcError>
@@ -95,10 +99,9 @@ where
         return Ok(true);
     }
 
-    let resource = if is_file {
-        validate_file_url(&value).await
-    } else {
-        validate_outgoing_url(&value).and_then(|url| {
+    let resource = match &kind {
+        ShareKind::File(_) => validate_file_url(&value).await,
+        ShareKind::Url(title) => validate_outgoing_url(&value).and_then(|url| {
             if title
                 .as_ref()
                 .is_some_and(|title| handover_native::page_origin(&url, title).is_none())
@@ -107,7 +110,7 @@ where
             } else {
                 Ok(url)
             }
-        })
+        }),
     };
     let url = match resource {
         Ok(url) => url,
@@ -132,38 +135,45 @@ where
     let result = match native_backend() {
         None => Err(handover_native::NativeCommandError::Offline),
         Some(native) => {
-            if is_file {
-                let staged = match Url::parse(&url)
-                    .ok()
-                    .and_then(|url| url.to_file_path().ok())
-                {
-                    Some(path) => tokio::task::spawn_blocking(move || {
-                        // Copy into private staging before queueing: the
-                        // backend opens the path later, and the source may
-                        // live in a directory writable by another local user.
-                        crate::send_staging::stage_send_file(&path)
-                    })
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .ok_or(handover_native::NativeCommandError::QueueFull),
-                    None => Err(handover_native::NativeCommandError::QueueFull),
-                };
-                staged.and_then(|staged| match native.share_file(peer_id, staged.clone()) {
-                    Ok(transfer_id) => {
-                        crate::send_staging::note_accepted(&transfer_id, &staged);
-                        Ok(transfer_id)
-                    }
-                    Err(error) => {
-                        // Never queued: remove the staged copy now.
-                        if let Some(directory) = staged.parent() {
-                            let _ = std::fs::remove_dir_all(directory);
+            match kind {
+                ShareKind::File(session) => {
+                    let staged = match Url::parse(&url)
+                        .ok()
+                        .and_then(|url| url.to_file_path().ok())
+                    {
+                        Some(path) => tokio::task::spawn_blocking(move || {
+                            // Copy into private staging before queueing: the
+                            // backend opens the path later, and the source may
+                            // live in a directory writable by another local user.
+                            crate::send_staging::stage_send_file(&path)
+                        })
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .ok_or(handover_native::NativeCommandError::QueueFull),
+                        None => Err(handover_native::NativeCommandError::QueueFull),
+                    };
+                    staged.and_then(|staged| {
+                        match native.share_file_for_session(
+                            peer_id,
+                            staged.clone(),
+                            session.as_deref(),
+                        ) {
+                            Ok(transfer_id) => {
+                                crate::send_staging::note_accepted(&transfer_id, &staged);
+                                Ok(transfer_id)
+                            }
+                            Err(error) => {
+                                // Never queued: remove the staged copy now.
+                                if let Some(directory) = staged.parent() {
+                                    let _ = std::fs::remove_dir_all(directory);
+                                }
+                                Err(error)
+                            }
                         }
-                        Err(error)
-                    }
-                })
-            } else {
-                native.share_page(peer_id, url, title)
+                    })
+                }
+                ShareKind::Url(title) => native.share_page(peer_id, url, title),
             }
         }
     };

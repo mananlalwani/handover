@@ -104,8 +104,16 @@ async fn send_drop(
     let Some(device) = drop_recipient(&client.remote_desktop_sessions().await?, session) else {
         return Ok("Phone session ended. Nothing sent.");
     };
-    let Some(id) = client.send_file_url_tracked(device.clone(), uri).await? else {
-        return Ok("File queued. Delivery unconfirmed.");
+    let id = match client
+        .send_viewer_file(device.clone(), session.into(), uri)
+        .await
+    {
+        Ok(Some(id)) => id,
+        Ok(None) => return Ok("File queued. Delivery unconfirmed."),
+        Err(handover_ipc::IpcError::Server { .. }) => {
+            return Ok("File declined. Check the phone session and file.");
+        }
+        Err(error) => return Err(error),
     };
     let _ = updates.send("File queued. Waiting for the phone…").await;
     loop {
