@@ -550,6 +550,74 @@ impl Window {
                     },
             } = &item.event
             {
+                let file = std::path::Path::new(path);
+                if file
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "mp4"
+                                | "m4v"
+                                | "webm"
+                                | "mkv"
+                                | "mov"
+                                | "mp3"
+                                | "m4a"
+                                | "ogg"
+                                | "opus"
+                                | "flac"
+                                | "wav"
+                        )
+                    })
+                {
+                    let play = gtk::Button::with_label("Play on this computer");
+                    let parent = self.window.downgrade();
+                    let file = gio::File::for_path(file);
+                    play.connect_clicked(move |_| {
+                        let Some(parent) = parent.upgrade() else {
+                            return;
+                        };
+                        let window = gtk::Window::builder()
+                            .title("Shared media")
+                            .transient_for(&parent)
+                            .destroy_with_parent(true)
+                            .default_width(720)
+                            .default_height(440)
+                            .build();
+                        if !file.path().is_some_and(|path| {
+                            path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+                        }) {
+                            window.set_child(Some(&gtk::Label::new(Some(
+                                "This file is no longer available.",
+                            ))));
+                            window.present();
+                            return;
+                        }
+                        let stream = gtk::MediaFile::for_file(&file);
+                        let video = gtk::Video::for_media_stream(Some(&stream));
+                        video.set_vexpand(true);
+                        let error = gtk::Label::new(Some(
+                            "Playback unavailable. Check the file and installed codecs.",
+                        ));
+                        error.set_visible(false);
+                        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                        content.append(&video);
+                        content.append(&error);
+                        stream.connect_error_notify(move |media| {
+                            error.set_visible(media.error().is_some())
+                        });
+                        window.set_child(Some(&content));
+                        window.present();
+                        stream.play();
+                        window.connect_close_request(move |_| {
+                            stream.pause();
+                            stream.clear();
+                            glib::Propagation::Proceed
+                        });
+                    });
+                    card.append(&play);
+                }
                 let path = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
                 if let Some(path) = path {
                     let open = gtk::Button::with_label("Open containing folder");

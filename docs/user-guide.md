@@ -43,6 +43,10 @@ If you opened Google Messages in a web browser, close that tab and choose **Reco
 - **Contacts and recent activity** — After a chunked sync, the phone observes contact changes for that connection. Search a selected phone by name, email or number, or run “handoverctl contacts find DEVICE QUERY”. The Calls page shows up to 20 observed phase changes per connection. These contain no call log, caller numbers or inferred outcomes.
 - **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 
+## Play shared media on Linux
+
+Share an audio or video file from Android to Handover. In the desktop Sharing history, choose **Play on this computer** after the transfer finishes. Playback uses local GTK codecs. The file stays in Downloads. This supports shared files only, without capturing protected streams or other apps’ live audio.
+
 ## Phone webcam (experimental)
 
 Start `handoverd` with `HANDOVER_WEBCAM=1` and GStreamer’s `gst-launch-1.0`, rawvideoparse, videoconvert and PipeWire plugin installed. This allows paired phones to publish video. Reconnect, open **Phone webcam**, grant camera access and tap **Start webcam**. Select **Handover-Webcam** in a PipeWire camera client. Stop or leave the preview to end capture.

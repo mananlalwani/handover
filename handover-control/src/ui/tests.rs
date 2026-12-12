@@ -1430,6 +1430,37 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     ui.model.borrow_mut().transfers.insert(
         0,
         TransferActivity {
+            sequence: 99,
+            observed_at_ms: 1_800_000_000_000,
+            event: TransferActivityEvent::Received {
+                share: handover_core::ReceivedShare {
+                    device_id: device(true).id,
+                    resource: SharedResource::File {
+                        path: "/tmp/clip.MP4".into(),
+                    },
+                },
+            },
+        },
+    );
+    ui.render();
+    button(&ui.body, "Play on this computer").emit_clicked();
+    spin(|| {
+        gtk::Window::list_toplevels().iter().any(|w| {
+            w.downcast_ref::<gtk::Window>()
+                .is_some_and(|w| w.title().as_deref() == Some("Shared media"))
+        })
+    });
+    for window in gtk::Window::list_toplevels() {
+        if let Some(window) = window.downcast_ref::<gtk::Window>()
+            && window.title().as_deref() == Some("Shared media")
+        {
+            window.close();
+        }
+    }
+    ui.model.borrow_mut().transfers.remove(0);
+    ui.model.borrow_mut().transfers.insert(
+        0,
+        TransferActivity {
             sequence: 100,
             observed_at_ms: 1_800_000_000_001,
             event: TransferActivityEvent::Received {
