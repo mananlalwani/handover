@@ -129,6 +129,18 @@ jobs:
       - name: Verify signed APK identity and version
         working-directory: ${{ github.workspace }}
         run: python3 scripts/verify-production-apk.py android/app/build/outputs/apk/release/app-release.apk
+      - name: Verify release dex keeps JNI-loaded classes
+        working-directory: ${{ github.workspace }}
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          mkdir -p "$RUNNER_TEMP/dex"
+          unzip -o "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
+          for cls in org/jni_zero/JniZero org/webrtc/WebRtcClassLoader; do
+            if ! strings "$RUNNER_TEMP"/dex/classes*.dex | grep -q "$cls"; then
+              echo "Release dex is missing $cls; a JNI keep rule is missing" >&2
+              exit 1
+            fi
+          done
       - name: Name the signed APK
         working-directory: ${{ github.workspace }}
         run: |
