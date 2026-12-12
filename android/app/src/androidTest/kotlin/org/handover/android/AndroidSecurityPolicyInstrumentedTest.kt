@@ -1,7 +1,6 @@
 package org.handover.android
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -31,24 +30,32 @@ class AndroidSecurityPolicyInstrumentedTest {
         val services = packageInfo.services.orEmpty().associateBy { it.name }
         val receivers = packageInfo.receivers.orEmpty().associateBy { it.name }
 
-        assertFalse(activities.getValue("${context.packageName}.ClipboardReadActivity").exported)
-        assertFalse(services.getValue("${context.packageName}.HandoverForegroundService").exported)
+        // Dev adds an application ID suffix but shares the same Kotlin namespace.
+        for (activity in listOf(
+            ClipboardReadActivity::class.java, LocationReviewActivity::class.java,
+            CaptureActivity::class.java, ContinuePageActivity::class.java,
+            MicrophoneActivity::class.java, WebcamActivity::class.java, GuestActivity::class.java,
+            RemoteDesktopConsentActivity::class.java,
+        )) {
+            assertFalse(activity.name, activities.getValue(activity.name).exported)
+        }
+        assertFalse(services.getValue(HandoverForegroundService::class.java.name).exported)
         assertEquals(
             Manifest.permission.BIND_QUICK_SETTINGS_TILE,
-            services.getValue("${context.packageName}.ClipboardTileService").permission,
+            services.getValue(ClipboardTileService::class.java.name).permission,
         )
         assertEquals(
             Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE,
-            services.getValue("${context.packageName}.HandoverNotificationService").permission,
+            services.getValue(HandoverNotificationService::class.java.name).permission,
         )
-        assertFalse(receivers.getValue("${context.packageName}.UpdateInstalledReceiver").exported)
+        assertFalse(receivers.getValue(UpdateInstalledReceiver::class.java.name).exported)
         assertEquals(
             "${context.packageName}.permission.TEST_CONTROL",
-            receivers.getValue("${context.packageName}.TestNotificationReceiver").permission,
+            receivers.getValue(TestNotificationReceiver::class.java.name).permission,
         )
         assertEquals(
             Manifest.permission.BIND_DEVICE_ADMIN,
-            receivers.getValue("${context.packageName}.HandoverDeviceAdminReceiver").permission,
+            receivers.getValue(HandoverDeviceAdminReceiver::class.java.name).permission,
         )
     }
 

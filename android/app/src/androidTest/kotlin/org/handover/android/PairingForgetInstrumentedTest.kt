@@ -36,7 +36,8 @@ class PairingForgetInstrumentedTest {
             transport.serverFingerprint = "ab".repeat(32)
             transport.connectToSavedEndpoint()
             assertTrue(transport.connectTo("laptop.tail123.ts.net"))
-            assertEquals(setOf("192.0.2.1:24837", "100.64.0.1:24837", "laptop.tail123.ts.net:24837"),
+            val port = if (BuildConfig.BUILD_TYPE == "dev") 24838 else 24837
+            assertEquals(setOf("192.0.2.1:24837", "100.64.0.1:24837", "laptop.tail123.ts.net:$port"),
                 transport.preferences.getStringSet("saved_endpoints", emptySet()))
             transport.qrFingerprint = transport.serverFingerprint
             transport.endpoint = InetAddress.getByName("192.0.2.1") to 24837

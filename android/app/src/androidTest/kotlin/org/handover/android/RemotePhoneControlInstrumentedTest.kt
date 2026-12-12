@@ -23,11 +23,12 @@ class RemotePhoneControlInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val enabled = android.provider.Settings.Secure.getString(context.contentResolver, "enabled_accessibility_services").orEmpty()
-        assumeTrue(enabled == "org.handover.android/org.handover.android.RemotePhoneInputService")
+        val service = android.content.ComponentName(context, RemotePhoneInputService::class.java).flattenToString()
+        assumeTrue(enabled == service)
         val automation = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         // Instrumentation restarts the target process. Rebind the already-enabled test service.
         android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("settings delete secure enabled_accessibility_services")).use { it.readBytes() }
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("settings put secure enabled_accessibility_services org.handover.android/org.handover.android.RemotePhoneInputService")).use { it.readBytes() }
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("settings put secure enabled_accessibility_services $service")).use { it.readBytes() }
         val serviceDeadline = android.os.SystemClock.uptimeMillis() + 5000
         while (RemotePhoneInputService.active == null && android.os.SystemClock.uptimeMillis() < serviceDeadline) android.os.SystemClock.sleep(50)
         assertNotNull("Enabled accessibility service did not bind", RemotePhoneInputService.active)
