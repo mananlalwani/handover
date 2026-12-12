@@ -82,12 +82,40 @@ pub(crate) fn text_type<'a>(offered: &'a [String], base: &str) -> Option<&'a str
     plain
 }
 
+fn uri_entries(list: &str) -> impl Iterator<Item = &str> {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+/// A file share has one destination payload. Never pick a file out of a mixed selection.
+pub(crate) fn file_uri(list: &str) -> Result<Option<std::path::PathBuf>, ()> {
+    let mut entries = uri_entries(list);
+    let Some(first) = entries.next() else {
+        return Ok(None);
+    };
+    let is_file = |entry: &str| {
+        entry
+            .split_once(':')
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
+    };
+    if !is_file(first) {
+        return if entries.any(is_file) {
+            Err(())
+        } else {
+            Ok(None)
+        };
+    }
+    let url = url::Url::parse(first).map_err(|_| ())?;
+    if entries.next().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err(());
+    }
+    url.to_file_path().map(Some)
+}
+
 /// Android accepts one web URI, while Wayland offers a CRLF-delimited list.
 pub(crate) fn web_uri(list: &str) -> Option<String> {
-    let mut entries = list
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let mut entries = uri_entries(list);
     let value = entries.next()?;
     if entries.next().is_some()
         || value.len() > 8192
@@ -194,6 +222,24 @@ mod tests {
             Some("text/plain; charset=UTF-8")
         );
         assert_eq!(text_type(&types, "text/html"), None);
+    }
+
+    #[test]
+    fn file_clipboard_requires_one_unambiguous_local_uri() {
+        assert_eq!(
+            file_uri("# comment\r\nfile:///tmp/a%20b\r\n"),
+            Ok(Some("/tmp/a b".into()))
+        );
+        assert_eq!(file_uri("https://example.org/"), Ok(None));
+        for value in [
+            "file:///tmp/a\nfile:///tmp/b",
+            "https://example.org/\nFILE:///tmp/b",
+            "file:///tmp/a\nhttps://example.org/",
+            "file://remote/tmp/a",
+            "file:///tmp/a#fragment",
+        ] {
+            assert!(file_uri(value).is_err());
+        }
     }
 
     #[test]

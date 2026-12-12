@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise clipboard formats on an isolated virtual KWin display."""
 
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -15,6 +16,9 @@ DISPLAY = "handover-clipboard-test"
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gtk", action="store_true", help="also verify GTK 4 paste with PyGObject")
+    args = parser.parse_args()
     binary = test_executable(
         "handoverd",
         ["cargo", "test", "--locked", "-p", "handoverd", "--bin", "handoverd",
@@ -26,6 +30,8 @@ def main():
         runtime.mkdir(mode=0o700)
         env = dict(os.environ, HOME=temporary, XDG_RUNTIME_DIR=str(runtime),
                    LIBGL_ALWAYS_SOFTWARE="1")
+        if args.gtk:
+            env.update(HANDOVER_TEST_GTK_PASTE="1", GDK_BACKEND="wayland", GSK_RENDERER="cairo", GTK_A11Y="none")
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_STARTER_ADDRESS",
                     "DBUS_STARTER_BUS_TYPE", "HYPRLAND_INSTANCE_SIGNATURE"):
             env.pop(key, None)

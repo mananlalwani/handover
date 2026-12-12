@@ -211,13 +211,7 @@ pub(crate) async fn read_wayland_clipboard() -> Result<WaylandClipboard, ()> {
     } else {
         None
     };
-    if let Some(uri) = &uri
-        && let Some(path) = uri.lines().map(str::trim).find_map(|line| {
-            Url::parse(line)
-                .ok()
-                .and_then(|url| url.to_file_path().ok())
-        })
-    {
+    if let Some(path) = crate::clipboard::file_uri(uri.as_deref().unwrap_or_default())? {
         let staged =
             tokio::task::spawn_blocking(move || -> Result<Option<(PathBuf, String)>, ()> {
                 use std::io::Read;
@@ -316,6 +310,18 @@ async fn private_wayland_clipboard_round_trip() {
         std::env::var("WAYLAND_DISPLAY").as_deref(),
         Ok("handover-clipboard-test")
     );
+    let check_gtk = |image: Option<&Path>| {
+        if std::env::var_os("HANDOVER_TEST_GTK_PASTE").is_some() {
+            let mut reader = std::process::Command::new("python3");
+            reader
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../scripts/gtk_clipboard_reader.py"
+                ))
+                .args(image);
+            assert!(reader.status().unwrap().success());
+        }
+    };
     let clip = handover_core::ClipboardText {
         device_id: DeviceId::new("phone"),
         text: "Example ✓".into(),
@@ -323,6 +329,7 @@ async fn private_wayland_clipboard_round_trip() {
         uri: Some("https://example.org/page#section".into()),
     };
     crate::clipboard::apply(&clip);
+    check_gtk(None);
     let WaylandClipboard::Text { text, html, uri } = read_wayland_clipboard().await.unwrap() else {
         panic!("expected rich text")
     };
@@ -336,8 +343,23 @@ async fn private_wayland_clipboard_round_trip() {
     let bytes = include_bytes!("../../../handover-control/tests/fixtures/images/sample.png");
     fs::write(&image, bytes).unwrap();
     crate::clipboard::apply_file(image.to_str().unwrap(), "image/png");
+    check_gtk(Some(&image));
     let WaylandClipboard::File { path, mime } = read_wayland_clipboard().await.unwrap() else {
         panic!("expected PNG")
+    };
+    assert_eq!(mime, "image/png");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_file(path).unwrap();
+
+    let url = Url::from_file_path(&image).unwrap();
+    let list = dir.path().join("selection");
+    fs::write(&list, format!("{url}\r\n{url}\r\n")).unwrap();
+    crate::clipboard::apply_file(list.to_str().unwrap(), "text/uri-list");
+    assert!(read_wayland_clipboard().await.is_err());
+    fs::write(&list, format!("# one file\r\n{url}\r\n")).unwrap();
+    crate::clipboard::apply_file(list.to_str().unwrap(), "text/uri-list");
+    let WaylandClipboard::File { path, mime } = read_wayland_clipboard().await.unwrap() else {
+        panic!("expected one copied file")
     };
     assert_eq!(mime, "image/png");
     assert_eq!(fs::read(&path).unwrap(), bytes);
