@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Receive one approved file without creating a Handover pairing."""
+import argparse
+import getpass
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import tempfile
+
+LIMIT = 256 * 1024 * 1024
+
+
+def address(value):
+    ip = ipaddress.IPv4Address(value)
+    if not (ip.is_private or ip.is_link_local) or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        raise ValueError("Expected a local IPv4 address")
+    return str(ip)
+
+
+def copy(source, destination, count):
+    while count:
+        data = source.read(min(count, 65536))
+        if not data:
+            raise ValueError("Incomplete file")
+        destination.write(data)
+        count -= len(data)
+
+
+def receive(host, directory):
+    host = address(host)
+    if not directory.is_dir():
+        raise ValueError("Choose an existing destination directory")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.TemporaryDirectory() as tmp:
+        cert, key = Path(tmp) / "cert", Path(tmp) / "key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                        "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj",
+                        "/CN=Guest", "-keyout", key, "-out", cert], check=True,
+                       stderr=subprocess.DEVNULL)
+        context.load_cert_chain(cert, key)
+        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+    token = secrets.token_hex(16)
+    with socket.socket() as listener:
+        listener.bind((host, 0))
+        listener.listen(1)
+        invite = f"handover-guest-v1:{host}:{listener.getsockname()[1]}:{pin}:{token}"
+        signal.alarm(120)
+        if shutil.which("qrencode") and os.isatty(1):
+            subprocess.run(["qrencode", "-t", "ANSIUTF8"], input=invite.encode(), check=True)
+        print(invite, flush=True)
+        client, peer = listener.accept()
+    with client:
+        client.settimeout(10)
+        with context.wrap_socket(client, server_side=True) as tls, tls.makefile("rb") as stream:
+            offer = json.loads(stream.readline(2048))
+            if not isinstance(offer, dict) or not secrets.compare_digest(offer.get("token", ""), token):
+                raise ValueError("Invalid invitation")
+            name, size = offer["name"], offer["size"]
+            if (not isinstance(name, str) or not name.isprintable() or not name.strip()
+                    or name.startswith(".") or Path(name).name != name or len(name.encode()) > 240):
+                raise ValueError("Invalid filename")
+            if type(size) is not int or not 0 <= size <= LIMIT or shutil.disk_usage(directory).free < size:
+                raise ValueError("Unsupported size or insufficient space")
+            if input(f"Accept {ascii(name)} ({size} bytes) from {peer[0]}? [y/N] ").lower() != "y":
+                raise ValueError("Declined")
+            signal.alarm(300)
+            with tempfile.NamedTemporaryFile(dir=directory) as staged:
+                tls.sendall(b"READY\n")
+                copy(stream, staged, size)
+                staged.flush()
+                os.fsync(staged.fileno())
+                os.link(staged.name, directory / name)
+            print("Saved one file.", flush=True)
+            tls.sendall(b"SAVED\n")
+
+
+def send(path):
+    if not path.is_file() or path.stat().st_size > LIMIT:
+        raise ValueError("Select a regular file up to 256 MiB")
+    version, host, port, pin, token = getpass.getpass("Private invitation: ").split(":")
+    if version != "handover-guest-v1" or len(pin) != 64 or len(token) != 32:
+        raise ValueError("Invalid invitation")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # The invitation pins the exact ephemeral certificate instead of a public CA.
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((address(host), int(port)), timeout=10) as sock:
+        with context.wrap_socket(sock) as tls, tls.makefile("rwb", buffering=0) as stream:
+            if not secrets.compare_digest(hashlib.sha256(tls.getpeercert(True)).hexdigest(), pin):
+                raise ValueError("Wrong receiver")
+            tls.settimeout(120)
+            with path.open("rb") as source:
+                size = os.fstat(source.fileno()).st_size
+                tls.sendall((json.dumps(dict(name=path.name, size=size, token=token)) + "\n").encode())
+                if stream.readline(16) != b"READY\n":
+                    raise ValueError("Transfer not approved")
+                with tls.makefile("wb") as output:
+                    copy(source, output, size)
+                if stream.readline(16) != b"SAVED\n":
+                    raise ValueError("Receipt unconfirmed")
+                print("Receiver confirmed saving the file.")
+
+
+def expired(*_):
+    raise TimeoutError("Invitation or transfer expired")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(required=True, dest="mode")
+    receiver = modes.add_parser("receive")
+    receiver.add_argument("local_ipv4")
+    receiver.add_argument("directory", type=Path)
+    modes.add_parser("send").add_argument("file", type=Path)
+    args = parser.parse_args()
+    signal.signal(signal.SIGALRM, expired)
+    try:
+        if args.mode == "receive":
+            receive(args.local_ipv4, args.directory)
+        else:
+            send(args.file)
+    except (OSError, ValueError, EOFError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
+        raise SystemExit("Guest transfer ended without confirmation. Check the destination before retrying.")

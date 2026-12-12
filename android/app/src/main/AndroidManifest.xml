@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
@@ -61,6 +60,7 @@
                 android:resource="@xml/update_paths" />
         </provider>
         <activity android:name=".LocationReviewActivity" android:exported="false" android:excludeFromRecents="true" />
+        <activity android:name=".GuestActivity" android:exported="false" />
         <activity android:name=".WebcamActivity" android:screenOrientation="landscape" android:exported="false" />
         <activity android:name=".MicrophoneActivity" android:exported="false" />
         <activity android:name=".CaptureActivity" android:exported="false" />

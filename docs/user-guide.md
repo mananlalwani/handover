@@ -43,6 +43,12 @@ If you opened Google Messages in a web browser, close that tab and choose **Reco
 - **Contacts and recent activity** — After a chunked sync, the phone observes contact changes for that connection. Search a selected phone by name, email or number, or run “handoverctl contacts find DEVICE QUERY”. The Calls page shows up to 20 observed phase changes per connection. These contain no call log, caller numbers or inferred outcomes.
 - **Desktop call audio:** pair your phone over Linux Bluetooth, then select its Bluetooth endpoint, a microphone, and speakers in **Calls** and enable **Use laptop for calls** (requires PipeWire, `pactl`, `pw-loopback`, `pw-dump`, and BlueZ).
 
+## Guest transfers
+
+Run `handover-guest receive LOCAL_IPV4 DIRECTORY` on Linux with an existing folder and a private LAN address. Requires Python 3 and OpenSSL. Install `qrencode` for Android. Keep the displayed invitation private. It pins a temporary TLS certificate and expires in two minutes.
+
+On Android choose **Send to guest**, scan the QR, select one file up to 256 MiB and confirm. On another Linux computer use `handover-guest send FILE` and paste the invitation privately at the prompt. Verify the sender address, filename and size before typing **y**. One connection consumes the invitation, including failed attempts. Existing files are never replaced. No pairing or access to other features is granted. The Linux receiver allows five minutes to finish the approved transfer.
+
 ## Play shared media on Linux
 
 Share an audio or video file from Android to Handover. In the desktop Sharing history, choose **Play on this computer** after the transfer finishes. Playback uses local GTK codecs. The file stays in Downloads. This supports shared files only, without capturing protected streams or other apps’ live audio.
