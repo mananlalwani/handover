@@ -55,6 +55,7 @@ impl NativeBackend {
             volume_control,
             pages,
             capture,
+            photo_import: _,
             screen_capture,
         } = hello
         else {
@@ -81,6 +82,7 @@ impl NativeBackend {
                 volume_control: true,
                 pages: true,
                 capture: false,
+                photo_import: self.downloads_directory.is_some(),
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },

@@ -196,6 +196,8 @@ class HandoverForegroundService : Service() {
                 .apply { isDaemon = true }.start()
         }
         internal fun returnCapture(request: PhoneCapture.Request, file: java.io.File) = activeTransport?.returnCapture(request, file) == true
+        internal fun refreshPhotoImports() { activeTransport?.photoImports?.refresh() }
+        internal fun importStatus(): String = activeTransport?.photoImports?.status ?: "Waiting for the desktop"
         fun sendClipboard() { activeTransport?.sendClipboardToLinux() }
         fun sendAutomaticClipboard() { activeTransport?.sendAutomaticClipboardToLinux() }
         fun browseLinux(path: String): Boolean = activeTransport?.requestLinuxDirectory(path) == true

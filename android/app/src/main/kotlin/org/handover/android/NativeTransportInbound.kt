@@ -58,6 +58,7 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
                 return true
             }
             remoteDesktopHostSupported = message.optBoolean("screen_capture", false)
+            photoImports.supported = message.optBoolean("photo_import", false)
             pagesSupported = message.optBoolean("pages", false)
             volumeControlServer = message.optBoolean("volume_control", false)
             serverId = advertisedId.takeIf { it.isNotEmpty() }
@@ -105,6 +106,7 @@ private fun NativeTransport.handlePairingInbound(type: String, message: JSONObje
             val fingerprint = peerFingerprint() ?: return true
             preferences.edit().putString(PIN_KEY, fingerprint).apply()
             serverFingerprint = fingerprint
+            photoImports.refresh()
             holdConnectionWakeLock()
             nearby.stop()
             rememberConnectedEndpoint()
@@ -446,7 +448,7 @@ private fun NativeTransport.handleShareInbound(
             val reason = message.optString("reason").takeIf { it.isNotEmpty() }
             if ((status == "completed" && reason != null) ||
                 (status == "failed" && reason !in TRANSFER_REASONS)) return
-            completeTransfer(transferId, status, reason)
+            if (!photoImports.acknowledge(transferId, status == "completed")) completeTransfer(transferId, status, reason)
         }
         "clipboard_result" -> {
             if (serverFingerprint == null) return

@@ -129,6 +129,8 @@ internal fun NativeTransport.connectionLoop() {
             remoteDesktop.close()
             RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
             fileTransfers.closeSession(socket)
+            photoImports.supported = false
+            photoImports.disconnect()
             pagesSupported = false
             volumeControlServer = false
             stopLaptopAudio()

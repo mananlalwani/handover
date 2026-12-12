@@ -107,9 +107,7 @@ class MainActivity : android.app.Activity() {
         val previous = prefs.getString("shared_folder_tree", null)
         prefs.edit().remove("shared_folder_tree").remove("shared_storage_all").putLong("shared_folder_epoch", prefs.getLong("shared_folder_epoch", 0L) + 1).apply()
         refreshSharedFolderStatus()
-        previous?.let { raw ->
-            runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        }
+        previous?.let(::releaseUnusedFolder)
     }
 
     private fun acceptSharedFolderResult(resultCode: Int, data: Intent?) {
@@ -124,9 +122,7 @@ class MainActivity : android.app.Activity() {
             val previous = prefs.getString("shared_folder_tree", null)
             prefs.edit().putString("shared_folder_tree", uri.toString()).remove("shared_storage_all").putLong("shared_folder_epoch", prefs.getLong("shared_folder_epoch", 0L) + 1).apply()
             refreshSharedFolderStatus()
-            previous?.takeIf { it != uri.toString() }?.let {
-                runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            }
+            previous?.let(::releaseUnusedFolder)
             android.widget.Toast.makeText(this, "Shared folder selected", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
@@ -738,6 +734,7 @@ class MainActivity : android.app.Activity() {
         addView(navigationGroup("Phone sharing",
             menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
             menuButton("Contacts", "Share contacts with your desktop") { showPage(contactsPage) },
+            menuButton("Photo import", "Automatically copy a folder to Linux") { photoImportDialog() },
             menuButton("Activity", "Transfers and service status") { showPage(activityPage) },
         ))
         addView(navigationGroup("Control your laptop",
@@ -833,6 +830,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_PHOTOS_FOLDER) { acceptPhotoFolder(resultCode, data); return }
         if (requestCode == pickSharedFolderRequest) { acceptSharedFolderResult(resultCode, data); return }
         if (requestCode != pickFileRequest || resultCode != RESULT_OK) return
         val share = DesktopShare.fromPickerResult(data)

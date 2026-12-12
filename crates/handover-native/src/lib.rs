@@ -17,6 +17,7 @@ mod limits;
 mod pairing;
 mod pairing_info;
 mod phone_volume;
+mod photo_import;
 mod remote_capture;
 mod remote_desktop;
 mod remote_host;

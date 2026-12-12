@@ -43,7 +43,8 @@ impl SessionLoop<'_> {
                 self.backend.unpair(&self.id)?;
                 Ok(false)
             }
-            msg @ (Message::CaptureReturn { .. }
+            msg @ (Message::PhotoImport { .. }
+            | Message::CaptureReturn { .. }
             | Message::ShareUrl { .. }
             | Message::ShareFile { .. }
             | Message::ShareResult { .. }
@@ -232,8 +233,66 @@ impl SessionLoop<'_> {
         write_frame(self.tls, &response)
     }
 
+    fn finish_incoming(
+        &mut self,
+        transfer_id: String,
+        result: Result<Option<std::path::PathBuf>, NativeError>,
+    ) -> Result<(), NativeError> {
+        let path = match result {
+            Ok(path) => path,
+            Err(error) => {
+                let reason = match error {
+                    NativeError::InvalidFrame => ShareFailure::InvalidResource,
+                    NativeError::Io(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        ShareFailure::Interrupted
+                    }
+                    _ => ShareFailure::Storage,
+                };
+                let _ = write_frame(
+                    self.tls,
+                    &Message::ShareResult {
+                        protocol: WIRE_VERSION,
+                        transfer_id,
+                        status: ShareStatus::Failed,
+                        reason: Some(reason),
+                    },
+                );
+                return Err(error);
+            }
+        };
+        if let Some(path) = path {
+            (self.event)(StateEvent::ShareReceived(ReceivedShare {
+                device_id: DeviceId::new(format!("native:{}", self.id)),
+                resource: SharedResource::File {
+                    path: path.to_string_lossy().into_owned(),
+                },
+            }));
+        }
+        write_frame(
+            self.tls,
+            &Message::ShareResult {
+                protocol: WIRE_VERSION,
+                transfer_id,
+                status: ShareStatus::Completed,
+                reason: None,
+            },
+        )
+    }
+
     fn handle_share_or_file(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
+            Message::PhotoImport {
+                protocol: WIRE_VERSION,
+                transfer_id,
+                size,
+                mime,
+            } => {
+                if !valid_transfer_id(&transfer_id) {
+                    return Err(NativeError::InvalidFrame);
+                }
+                let result = self.backend.receive_photo(self.tls, &mime, size);
+                self.finish_incoming(transfer_id, result)?;
+            }
             Message::CaptureReturn {
                 protocol: WIRE_VERSION,
                 transfer_id,
@@ -242,40 +301,7 @@ impl SessionLoop<'_> {
                 let result = self
                     .backend
                     .receive_capture(&self.id, &transfer_id, size, self.tls);
-                let (status, reason) = match result {
-                    Ok(path) => {
-                        if let Some(path) = path {
-                            (self.event)(StateEvent::ShareReceived(ReceivedShare {
-                                device_id: DeviceId::new(format!("native:{}", self.id)),
-                                resource: SharedResource::File {
-                                    path: path.to_string_lossy().into_owned(),
-                                },
-                            }));
-                        }
-                        (ShareStatus::Completed, None)
-                    }
-                    Err(error) => {
-                        let _ = write_frame(
-                            self.tls,
-                            &Message::ShareResult {
-                                protocol: WIRE_VERSION,
-                                transfer_id,
-                                status: ShareStatus::Failed,
-                                reason: Some(ShareFailure::Storage),
-                            },
-                        );
-                        return Err(error);
-                    }
-                };
-                write_frame(
-                    self.tls,
-                    &Message::ShareResult {
-                        protocol: WIRE_VERSION,
-                        transfer_id,
-                        status,
-                        reason,
-                    },
-                )?;
+                self.finish_incoming(transfer_id, result)?;
             }
             Message::ShareUrl {
                 protocol: WIRE_VERSION,

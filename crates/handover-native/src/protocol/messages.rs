@@ -233,6 +233,8 @@ pub(crate) enum Message {
         pages: bool,
         #[serde(default)]
         capture: bool,
+        #[serde(default)]
+        photo_import: bool,
         id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -634,6 +636,12 @@ pub(crate) enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure: Option<DeviceCommandFailure>,
     },
+    PhotoImport {
+        protocol: u32,
+        transfer_id: String,
+        size: u64,
+        mime: String,
+    },
     CaptureRequest {
         protocol: u32,
         request_id: String,
@@ -774,6 +782,7 @@ impl Message {
             | Self::CustomCommandRequest { protocol, .. }
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
+            | Self::PhotoImport { protocol, .. }
             | Self::CaptureRequest { protocol, .. }
             | Self::CaptureReturn { protocol, .. }
             | Self::ShareUrl { protocol, .. }
