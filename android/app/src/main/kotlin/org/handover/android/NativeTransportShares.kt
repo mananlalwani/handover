@@ -440,6 +440,7 @@ internal fun NativeTransport.announceAccepted(id: String) {
 
 internal fun NativeTransport.completeTransfer(id: String, status: String, reason: String?) {
     val transfer = pendingTransfers.remove(id) ?: return
+    PhoneCapture.result(context, id, status)
     val result = transfer.result(id, status)
     reason?.let { result.put("reason", it) }
     publishTransferResult(result)

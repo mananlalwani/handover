@@ -89,6 +89,13 @@ pub enum Command {
     /// each event until interrupted with Ctrl-C. Reconnects with a short
     /// delay when the daemon is unavailable.
     Monitor,
+    /// Request a photo or, with --scan, a multipage PDF in an existing folder.
+    Capture {
+        device: String,
+        directory: PathBuf,
+        #[arg(long)]
+        scan: bool,
+    },
     /// Offer a web page on a paired device.
     ContinuePage {
         device: String,

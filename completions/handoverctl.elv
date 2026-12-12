@@ -32,6 +32,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand contacts 'List or request an on-demand native contacts snapshot'
             cand media 'List media sessions, or send one playback command'
             cand monitor 'Print live normalized device and notification changes'
+            cand capture 'Request a photo or, with --scan, a multipage PDF in an existing folder'
             cand continue-page 'Offer a web page on a paired device'
             cand send-url 'Send a URL to one paired device'
             cand notify 'Send a notification to one native phone'
@@ -327,6 +328,11 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;monitor'= {
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
+        }
+        &'handoverctl;capture'= {
+            cand --scan 'scan'
+            cand -h 'Print help'
+            cand --help 'Print help'
         }
         &'handoverctl;continue-page'= {
             cand --title 'title'
@@ -628,6 +634,7 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand contacts 'List or request an on-demand native contacts snapshot'
             cand media 'List media sessions, or send one playback command'
             cand monitor 'Print live normalized device and notification changes'
+            cand capture 'Request a photo or, with --scan, a multipage PDF in an existing folder'
             cand continue-page 'Offer a web page on a paired device'
             cand send-url 'Send a URL to one paired device'
             cand notify 'Send a notification to one native phone'
@@ -739,6 +746,8 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         &'handoverctl;help;media;previous'= {
         }
         &'handoverctl;help;monitor'= {
+        }
+        &'handoverctl;help;capture'= {
         }
         &'handoverctl;help;continue-page'= {
         }

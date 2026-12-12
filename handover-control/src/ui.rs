@@ -950,6 +950,11 @@ impl Window {
                         ) {
                             self.transient_notice("Clipboard request queued for the phone.");
                         }
+                        if matches!(request, Some(Request::Capture(..))) {
+                            self.transient_notice(
+                                "Capture request queued. Confirm on the phone within 15 minutes.",
+                            );
+                        }
                         if matches!(request, Some(Request::Screensaver(..))) {
                             self.transient_notice("Desktop sleep policy request accepted.");
                         }

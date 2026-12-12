@@ -132,6 +132,12 @@ pub enum Method {
     DeviceLock { device_id: DeviceId },
     #[serde(rename = "device.keep_awake")]
     DeviceKeepAwake { device_id: DeviceId, inhibit: bool },
+    #[serde(rename = "capture.request")]
+    CaptureRequest {
+        device_id: DeviceId,
+        directory: String,
+        scan: bool,
+    },
     #[serde(rename = "device.tethering")]
     DeviceTethering { device_id: DeviceId },
     #[serde(rename = "native.peers")]

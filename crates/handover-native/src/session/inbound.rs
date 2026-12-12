@@ -43,7 +43,8 @@ impl SessionLoop<'_> {
                 self.backend.unpair(&self.id)?;
                 Ok(false)
             }
-            msg @ (Message::ShareUrl { .. }
+            msg @ (Message::CaptureReturn { .. }
+            | Message::ShareUrl { .. }
             | Message::ShareFile { .. }
             | Message::ShareResult { .. }
             | Message::FilePreparingV2 { .. }
@@ -233,6 +234,49 @@ impl SessionLoop<'_> {
 
     fn handle_share_or_file(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
+            Message::CaptureReturn {
+                protocol: WIRE_VERSION,
+                transfer_id,
+                size,
+            } => {
+                let result = self
+                    .backend
+                    .receive_capture(&self.id, &transfer_id, size, self.tls);
+                let (status, reason) = match result {
+                    Ok(path) => {
+                        if let Some(path) = path {
+                            (self.event)(StateEvent::ShareReceived(ReceivedShare {
+                                device_id: DeviceId::new(format!("native:{}", self.id)),
+                                resource: SharedResource::File {
+                                    path: path.to_string_lossy().into_owned(),
+                                },
+                            }));
+                        }
+                        (ShareStatus::Completed, None)
+                    }
+                    Err(error) => {
+                        let _ = write_frame(
+                            self.tls,
+                            &Message::ShareResult {
+                                protocol: WIRE_VERSION,
+                                transfer_id,
+                                status: ShareStatus::Failed,
+                                reason: Some(ShareFailure::Storage),
+                            },
+                        );
+                        return Err(error);
+                    }
+                };
+                write_frame(
+                    self.tls,
+                    &Message::ShareResult {
+                        protocol: WIRE_VERSION,
+                        transfer_id,
+                        status,
+                        reason,
+                    },
+                )?;
+            }
             Message::ShareUrl {
                 protocol: WIRE_VERSION,
                 transfer_id,

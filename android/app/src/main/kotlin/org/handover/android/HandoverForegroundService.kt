@@ -195,6 +195,7 @@ class HandoverForegroundService : Service() {
             Thread({ transport.requestContactsSync() }, "handover-contacts-sync")
                 .apply { isDaemon = true }.start()
         }
+        internal fun returnCapture(request: PhoneCapture.Request, file: java.io.File) = activeTransport?.returnCapture(request, file) == true
         fun sendClipboard() { activeTransport?.sendClipboardToLinux() }
         fun sendAutomaticClipboard() { activeTransport?.sendAutomaticClipboardToLinux() }
         fun browseLinux(path: String): Boolean = activeTransport?.requestLinuxDirectory(path) == true

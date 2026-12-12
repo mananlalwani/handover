@@ -429,6 +429,14 @@ private fun NativeTransport.handleShareInbound(
     input: BufferedInputStream,
 ) {
     when (type) {
+        "capture_request" -> {
+            val peer = serverFingerprint ?: return
+            val id = message.optString("request_id")
+            if (isTransferId(id) && message.opt("scan") is Boolean) {
+                PhoneCapture.request(context, peer, id, message.getBoolean("scan"))
+                broadcast(ACTION_SHARE_RECEIVED, JSONObject().put("kind", "capture"))
+            }
+        }
         "share_result" -> {
             if (serverFingerprint == null) return
             val transferId = message.optString("transfer_id")

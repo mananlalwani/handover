@@ -231,6 +231,8 @@ pub(crate) enum Message {
         screen_capture: bool,
         #[serde(default)]
         pages: bool,
+        #[serde(default)]
+        capture: bool,
         id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -632,6 +634,16 @@ pub(crate) enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure: Option<DeviceCommandFailure>,
     },
+    CaptureRequest {
+        protocol: u32,
+        request_id: String,
+        scan: bool,
+    },
+    CaptureReturn {
+        protocol: u32,
+        transfer_id: String,
+        size: u64,
+    },
     ShareUrl {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_title: Option<String>,
@@ -762,6 +774,8 @@ impl Message {
             | Self::CustomCommandRequest { protocol, .. }
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
+            | Self::CaptureRequest { protocol, .. }
+            | Self::CaptureReturn { protocol, .. }
             | Self::ShareUrl { protocol, .. }
             | Self::ShareFile { protocol, .. }
             | Self::ShareResult { protocol, .. }

@@ -4,6 +4,7 @@ mod audio;
 mod audio_controls;
 mod audio_output;
 mod audio_rtc;
+mod capture;
 mod contacts;
 mod custom_commands;
 pub use custom_commands::parse_custom_commands;
@@ -121,6 +122,8 @@ pub(crate) struct Runtime {
     pub(crate) outbox: BTreeMap<String, Vec<Message>>,
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
+    pub(crate) capture_peers: BTreeSet<String>,
+    pub(crate) captures: BTreeMap<String, capture::PendingCapture>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
     // Latest call-state generation reported by each peer. A queued call
     // command stamped with an older generation is stale: a new call may have
@@ -266,6 +269,7 @@ impl Session<'_> {
             }
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
+            inner.capture_peers.remove(&self.peer.id);
             self.backend
                 .remote_desktop
                 .lock()
@@ -467,6 +471,8 @@ impl NativeBackend {
                 outbox: BTreeMap::new(),
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
+                capture_peers: BTreeSet::new(),
+                captures: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
                 call_generations: BTreeMap::new(),
                 pending_call_results: BTreeMap::new(),
@@ -599,6 +605,8 @@ impl NativeBackend {
             inner.batteries.remove(id);
             inner.connectivity.remove(id);
         }
+        inner.captures.remove(id);
+        inner.capture_peers.remove(id);
         inner.notif_enabled.remove(id);
         inner.notif_keys.remove(id);
         inner.media_enabled.remove(id);

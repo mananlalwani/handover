@@ -54,6 +54,7 @@ impl NativeBackend {
             files_v2,
             volume_control,
             pages,
+            capture,
             screen_capture,
         } = hello
         else {
@@ -79,6 +80,7 @@ impl NativeBackend {
                 files_v2: true,
                 volume_control: true,
                 pages: true,
+                capture: false,
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },
@@ -119,7 +121,7 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
             },
         )?;
-        let added = self.publish_connected(&tls, &mut peer, &mut session)?;
+        let added = self.publish_connected(&tls, &mut peer, &mut session, capture)?;
         event(StateEvent::Device(DeviceEvent::Added(added)));
         send_initial_syncs(&mut tls, peer.volume_control)?;
         let now = Instant::now();
@@ -146,6 +148,7 @@ impl NativeBackend {
         tls: &SslStream<ConnectionStream>,
         peer: &mut Peer,
         session: &mut Session<'_>,
+        capture: bool,
     ) -> Result<handover_core::Device, NativeError> {
         let mut inner = self.lock_inner();
         if !inner.peers.peers.contains_key(&peer.id) {
@@ -160,6 +163,11 @@ impl NativeBackend {
             .active
             .insert(peer.id.clone(), tls.get_ref().socket().try_clone()?);
         inner.peers.peers.insert(peer.id.clone(), peer.clone());
+        if capture {
+            inner.capture_peers.insert(peer.id.clone());
+        } else {
+            inner.capture_peers.remove(&peer.id);
+        }
         session.published = true;
         Ok(device(
             peer,

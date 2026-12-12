@@ -28,6 +28,9 @@ _handoverctl() {
             handoverctl,cancel-share)
                 cmd="handoverctl__subcmd__cancel__subcmd__share"
                 ;;
+            handoverctl,capture)
+                cmd="handoverctl__subcmd__capture"
+                ;;
             handoverctl,clipboard)
                 cmd="handoverctl__subcmd__clipboard"
                 ;;
@@ -210,6 +213,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help,cancel-share)
                 cmd="handoverctl__subcmd__help__subcmd__cancel__subcmd__share"
+                ;;
+            handoverctl__subcmd__help,capture)
+                cmd="handoverctl__subcmd__help__subcmd__capture"
                 ;;
             handoverctl__subcmd__help,clipboard)
                 cmd="handoverctl__subcmd__help__subcmd__clipboard"
@@ -686,7 +692,7 @@ _handoverctl() {
 
     case "${cmd}" in
         handoverctl)
-            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="-h -V --help --version browser-host status remote audio devices native notifications contacts media monitor capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -911,6 +917,20 @@ _handoverctl() {
             ;;
         handoverctl__subcmd__cancel__subcmd__share)
             opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__capture)
+            opts="-h --scan --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1390,7 +1410,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help)
-            opts="browser-host status remote audio devices native notifications contacts media monitor continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
+            opts="browser-host status remote audio devices native notifications contacts media monitor capture continue-page send-url notify clipboard send-file screensaver clipboard-mirror clipboard-history cancel-share custom calls messages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1516,6 +1536,20 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__cancel__subcmd__share)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__capture)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3834,7 +3868,7 @@ _handoverctl_generated_device_completion() {
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${prev}" in
-        continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

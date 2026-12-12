@@ -163,11 +163,18 @@ class MainActivity : android.app.Activity() {
         getSystemService(android.app.admin.DevicePolicyManager::class.java)
             .isAdminActive(deviceAdminComponent())
 
+    private lateinit var captureButton: Button
     private lateinit var continueCard: LinearLayout
     private val expirePage = Runnable { refreshPage() }
 
     private fun refreshPage() {
         if (!::continueCard.isInitialized) return
+        val capture = PhoneCapture.current(this)
+        captureButton.visibility = if (capture == null) View.GONE else View.VISIBLE
+        if (capture != null) {
+            captureButton.text = capture.label
+            captureButton.setOnClickListener { startActivity(PhoneCapture.intent(this, capture)) }
+        }
         val page = ContinuePage.current(this)
         if (continueCard.tag == page?.id) return
         continueCard.tag = page?.id
@@ -717,6 +724,8 @@ class MainActivity : android.app.Activity() {
         })
         continueCard = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(continueCard)
+        captureButton = actionButton("Capture") {}
+        addView(captureButton)
         addView(panel(sectionTitle("Status"), status, homeConnect), LinearLayout.LayoutParams(-1, -2))
         addView(panel(
             sectionTitle("Send to desktop"),

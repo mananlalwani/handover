@@ -732,6 +732,21 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::CaptureRequest {
+            device_id,
+            directory,
+            scan,
+        } => {
+            let Ok(dir) = tokio::fs::canonicalize(&directory).await else {
+                return err(ErrorCode::InvalidResource, "Destination folder unavailable");
+            };
+            if !tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
+                return err(ErrorCode::InvalidResource, "Choose a destination folder");
+            }
+            native_device_cmd(&device_id, "capture", |n, id| {
+                n.request_capture(id, dir, scan)
+            })
+        }
         Method::DeviceTethering { device_id } => {
             native_device_cmd(&device_id, "device tethering", |n, id| {
                 n.tethering_settings(id)

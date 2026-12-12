@@ -62,6 +62,30 @@ async fn main() -> ExitCode {
             }
             .await
         }
+        Some(Command::Capture {
+            device,
+            directory,
+            scan,
+        }) => {
+            async {
+                let directory = directory.canonicalize()?;
+                let mut client = connected_client().await?;
+                let id = select_device(&client.devices().await?, &device)?;
+                client
+                    .request_capture(
+                        id,
+                        directory
+                            .to_str()
+                            .ok_or_else(|| CliError::DeviceSelection("Invalid destination".into()))?
+                            .into(),
+                        scan,
+                    )
+                    .await?;
+                println!("Capture request queued. Confirm on the phone within 15 minutes.");
+                Ok(())
+            }
+            .await
+        }
         Some(Command::SendUrl { device, url }) => send_url(&device, url).await,
         Some(Command::Notify {
             device,

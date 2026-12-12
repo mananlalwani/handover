@@ -272,6 +272,19 @@ impl Client {
             .await
     }
 
+    pub async fn request_capture(
+        &mut self,
+        device_id: DeviceId,
+        directory: String,
+        scan: bool,
+    ) -> Result<(), IpcError> {
+        self.request_accepted(Method::CaptureRequest {
+            device_id,
+            directory,
+            scan,
+        })
+        .await
+    }
     pub async fn device_tethering(&mut self, device_id: DeviceId) -> Result<(), IpcError> {
         self.request_accepted(Method::DeviceTethering { device_id })
             .await

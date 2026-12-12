@@ -30,6 +30,7 @@ pub enum Request {
     SendLink(DeviceId, String),
     Clipboard(DeviceId, String),
     SendCurrentClipboard(DeviceId),
+    Capture(DeviceId, String, bool),
     SyncContacts(DeviceId),
     Media(MediaCommand),
     Phone(DeviceId, DeviceCommandAction, Option<bool>),
@@ -288,6 +289,10 @@ async fn execute(
             Ok(Reply::Share(client.send_file_url_tracked(id, url).await?))
         }
         Request::SendLink(id, url) => Ok(Reply::Share(client.send_url_tracked(id, url).await?)),
+        Request::Capture(id, folder, scan) => {
+            client.request_capture(id, folder, scan).await?;
+            Ok(Reply::Accepted)
+        }
         Request::SendCurrentClipboard(id) => {
             client.send_current_clipboard(id).await?;
             Ok(Reply::Accepted)

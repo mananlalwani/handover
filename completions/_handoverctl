@@ -538,6 +538,15 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(capture)
+_arguments "${_arguments_options[@]}" : \
+'--scan[]' \
+'-h[Print help]' \
+'--help[Print help]' \
+':device:_default' \
+':directory:_files' \
+&& ret=0
+;;
 (continue-page)
 _arguments "${_arguments_options[@]}" : \
 '--title=[]:TITLE:_default' \
@@ -1244,6 +1253,10 @@ esac
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(capture)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (continue-page)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1462,6 +1475,7 @@ _handoverctl_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
@@ -1571,6 +1585,11 @@ _handoverctl__subcmd__calls_commands() {
 _handoverctl__subcmd__cancel-share_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl cancel-share commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__capture_commands] )) ||
+_handoverctl__subcmd__capture_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl capture commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__clipboard_commands] )) ||
 _handoverctl__subcmd__clipboard_commands() {
@@ -1782,6 +1801,7 @@ _handoverctl__subcmd__help_commands() {
 'contacts:List or request an on-demand native contacts snapshot' \
 'media:List media sessions, or send one playback command' \
 'monitor:Print live normalized device and notification changes' \
+'capture:Request a photo or, with --scan, a multipage PDF in an existing folder' \
 'continue-page:Offer a web page on a paired device' \
 'send-url:Send a URL to one paired device' \
 'notify:Send a notification to one native phone' \
@@ -1848,6 +1868,11 @@ _handoverctl__subcmd__help__subcmd__calls_commands() {
 _handoverctl__subcmd__help__subcmd__cancel-share_commands() {
     local commands; commands=()
     _describe -t commands 'handoverctl help cancel-share commands' commands "$@"
+}
+(( $+functions[_handoverctl__subcmd__help__subcmd__capture_commands] )) ||
+_handoverctl__subcmd__help__subcmd__capture_commands() {
+    local commands; commands=()
+    _describe -t commands 'handoverctl help capture commands' commands "$@"
 }
 (( $+functions[_handoverctl__subcmd__help__subcmd__clipboard_commands] )) ||
 _handoverctl__subcmd__help__subcmd__clipboard_commands() {
@@ -2822,7 +2847,7 @@ _handoverctl_live_devices() {
 }
 _handoverctl_generated_device_completion() {
     case "${words[CURRENT-1]}" in
-        continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
+        capture|continue-page|send-url|send-file|notify|clipboard|calls|cancel-share|ping|ring|lock|keep-awake|tethering|filesystem-list|call|sync)
             _handoverctl_live_devices
             return 0
             ;;

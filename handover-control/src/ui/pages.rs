@@ -305,6 +305,39 @@ impl Window {
         let model = self.model.borrow();
         if let Some(id) = self.selected.borrow().as_ref() {
             self.body.append(&self.share_actions(id));
+            let capture = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            for (label, scan) in [("Take photo…", false), ("Scan document…", true)] {
+                let button = gtk::Button::with_label(label);
+                button.set_sensitive(model.ready(id) && !self.busy());
+                let weak = Rc::downgrade(self);
+                let device = id.clone();
+                button.connect_clicked(move |_| {
+                    let Some(this) = weak.upgrade() else { return };
+                    let dialog = gtk::FileDialog::builder()
+                        .title("Save phone capture in…")
+                        .build();
+                    let device = device.clone();
+                    let weak = weak.clone();
+                    dialog.select_folder(
+                        Some(&this.window),
+                        None::<&gio::Cancellable>,
+                        move |result| {
+                            if let (Some(this), Ok(folder)) = (weak.upgrade(), result) {
+                                if let Some(path) = folder
+                                    .path()
+                                    .and_then(|p| p.into_os_string().into_string().ok())
+                                {
+                                    this.request(Request::Capture(device, path, scan));
+                                } else {
+                                    this.transient_notice("Choose a local folder.");
+                                }
+                            }
+                        },
+                    );
+                });
+                capture.append(&button);
+            }
+            self.body.append(&capture);
         }
         self.body.append(&self.file_composer());
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);

@@ -798,6 +798,8 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         }
     );
     ui.navigate(Page::Sharing);
+    assert!(button(&ui.body, "Take photo…").is_sensitive());
+    assert!(button(&ui.body, "Scan document…").is_sensitive());
     button(&ui.body, "On phone").emit_clicked();
     assert_eq!(ui.page.get(), Page::PhoneFiles);
     assert!(
