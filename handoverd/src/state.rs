@@ -685,6 +685,7 @@ mod tests {
     fn call_state_upserts_and_deduplicates_current_state() {
         let mut store = StateStore::default();
         let mut call = CallState {
+            recent: Vec::new(),
             device_id: DeviceId::new("phone-a"),
             phase: CallPhase::Unknown,
             controls: BTreeSet::new(),
@@ -736,12 +737,14 @@ mod tests {
     fn call_removal_is_scoped_to_device_and_ignores_unknown_calls() {
         let mut store = StateStore::default();
         let first = CallState {
+            recent: Vec::new(),
             device_id: DeviceId::new("phone-a"),
             phase: CallPhase::Ringing,
             controls: BTreeSet::from([CallAction::Answer, CallAction::Decline]),
             generation: 1,
         };
         let second = CallState {
+            recent: Vec::new(),
             device_id: DeviceId::new("phone-b"),
             phase: CallPhase::Idle,
             controls: BTreeSet::from([CallAction::Place]),

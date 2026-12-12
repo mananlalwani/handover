@@ -146,6 +146,31 @@ impl Window {
         }
         panel.append(&actions);
         self.body.append(&panel);
+        if let Some(call) = call
+            && !call.recent.is_empty()
+        {
+            let activity = card(
+                "Recent call activity",
+                "Observed during this connection · newest first",
+            );
+            for item in call.recent.iter().rev() {
+                let Ok(date) = gtk::glib::DateTime::from_unix_local(item.observed_at_secs as i64)
+                else {
+                    continue;
+                };
+                let Ok(time) = date.format("%b %d · %H:%M:%S") else {
+                    continue;
+                };
+                let phase = match item.phase {
+                    CallPhase::Ringing => "Ringing",
+                    CallPhase::OffHook => "Dialing or in call",
+                    CallPhase::Idle => "Idle",
+                    CallPhase::Unknown => continue,
+                };
+                activity.append(&text(&format!("{time}   {phase}"), "card-subtitle"));
+            }
+            self.body.append(&activity);
+        }
         self.body.append(&self.call_routing_panel());
         self.body.append(&self.phone_volume_panel(&id));
         self.body.append(&self.call_audio_panel());

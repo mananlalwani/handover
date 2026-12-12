@@ -680,17 +680,7 @@ impl Window {
         let contacts = model
             .contacts
             .iter()
-            .filter(|c| {
-                self.matches_device(&c.device_id)
-                    && format!(
-                        "{} {} {}",
-                        c.display_name,
-                        c.phones.join(" "),
-                        c.emails.join(" ")
-                    )
-                    .to_lowercase()
-                    .contains(&query)
-            })
+            .filter(|c| self.matches_device(&c.device_id) && c.matches_query(&query))
             .collect::<Vec<_>>();
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let count = text(

@@ -208,6 +208,7 @@ mod tests {
 
     fn call(device: &str, phase: CallPhase) -> CallState {
         CallState {
+            recent: Vec::new(),
             device_id: DeviceId::new(device),
             phase,
             controls: BTreeSet::new(),

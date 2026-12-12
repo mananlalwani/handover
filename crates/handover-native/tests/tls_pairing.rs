@@ -1775,6 +1775,17 @@ fn native_call_state_updates_and_disconnect_removes_state() {
                 assert_eq!(state.device_id.as_str(), device_id);
                 assert_eq!(state.phase, phase);
                 assert_eq!(state.controls, controls.into_iter().collect());
+                let observed = state
+                    .recent
+                    .iter()
+                    .map(|item| item.phase)
+                    .collect::<Vec<_>>();
+                let expected = match phase {
+                    CallPhase::Idle => vec![],
+                    CallPhase::Ringing => vec![CallPhase::Ringing],
+                    _ => vec![CallPhase::Ringing, CallPhase::OffHook],
+                };
+                assert_eq!(observed, expected);
             }
             event => panic!("expected call state update, got {event:?}"),
         }

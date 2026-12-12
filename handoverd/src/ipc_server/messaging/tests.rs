@@ -84,6 +84,7 @@ async fn calls_snapshot_and_rejections_use_isolated_ipc() {
     let (_directory, path, state, _events, task) = server_with_device().await;
     // No native backend or real phone exists in this fixture.
     let call = CallState {
+        recent: Vec::new(),
         device_id: DeviceId::new("phone"),
         phase: CallPhase::Idle,
         controls: BTreeSet::from([CallAction::Place]),

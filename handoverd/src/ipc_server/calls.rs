@@ -74,6 +74,7 @@ mod tests {
             capabilities: BTreeSet::new(),
         })));
         store.apply(StateEvent::Call(CallEvent::Updated(CallState {
+            recent: Vec::new(),
             device_id: id.clone(),
             phase: CallPhase::Ringing,
             controls: BTreeSet::from([CallAction::Answer]),

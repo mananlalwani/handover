@@ -7,7 +7,7 @@ Handover connects your Android phone directly to your Linux desktop over your lo
 - **Files & links:** Send files and web links in either direction, including directly from Android's Share menu (**Send to PC**).
 - **Clipboard:** Share clipboard text between your phone and desktop on demand, or opt in to background clipboard sync.
 - **Notifications & media:** See phone notifications on your Linux desktop and control your phone's media playback from your PC.
-- **Calls, contacts & messages:** Browse contacts and recent calls, and read or reply to SMS/RCS conversations with optional Google Messages integration.
+- **Calls, contacts & messages:** Browse contacts and recent call activity observed while connected, and read or reply to SMS/RCS conversations with optional Google Messages integration.
 - **Laptop audio:** Stream your laptop's audio to your phone with low latency, including an opt-in mode during phone calls.
 - **Remote desktop & controls:** View and control your Linux screen from your phone (or view your phone screen on Linux), use your phone as a touchpad, keyboard, or presentation remote, and trigger confirmed sleep or power-off actions.
 

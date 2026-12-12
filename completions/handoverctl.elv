@@ -257,10 +257,15 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
             cand -h 'Print help'
             cand --help 'Print help'
             cand list 'List the latest contacts snapshot held by handoverd'
+            cand find 'Search one phone by name, email or formatted phone number'
             cand sync 'Ask one native phone to send a fresh contacts snapshot'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'handoverctl;contacts;list'= {
+            cand -h 'Print help'
+            cand --help 'Print help'
+        }
+        &'handoverctl;contacts;find'= {
             cand -h 'Print help'
             cand --help 'Print help'
         }
@@ -270,10 +275,13 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         }
         &'handoverctl;contacts;help'= {
             cand list 'List the latest contacts snapshot held by handoverd'
+            cand find 'Search one phone by name, email or formatted phone number'
             cand sync 'Ask one native phone to send a fresh contacts snapshot'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'handoverctl;contacts;help;list'= {
+        }
+        &'handoverctl;contacts;help;find'= {
         }
         &'handoverctl;contacts;help;sync'= {
         }
@@ -748,9 +756,12 @@ set edit:completion:arg-completer[handoverctl] = {|@words|
         }
         &'handoverctl;help;contacts'= {
             cand list 'List the latest contacts snapshot held by handoverd'
+            cand find 'Search one phone by name, email or formatted phone number'
             cand sync 'Ask one native phone to send a fresh contacts snapshot'
         }
         &'handoverctl;help;contacts;list'= {
+        }
+        &'handoverctl;help;contacts;find'= {
         }
         &'handoverctl;help;contacts;sync'= {
         }

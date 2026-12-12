@@ -472,6 +472,16 @@ async fn send_clipboard(selector: &str, text: Option<String>) -> Result<(), CliE
 async fn contacts(command: ContactsCommand) -> Result<(), CliError> {
     let mut client = connected_client().await?;
     match command {
+        ContactsCommand::Find { device, query } => {
+            let id = select_device(&client.devices().await?, &device)?;
+            let matches = client
+                .contacts()
+                .await?
+                .into_iter()
+                .filter(|c| c.device_id == id && c.matches_query(&query))
+                .collect::<Vec<_>>();
+            print_contacts(&matches);
+        }
         ContactsCommand::List => print_contacts(&client.contacts().await?),
         ContactsCommand::Sync { device } => {
             let devices = client.devices().await?;
@@ -742,6 +752,12 @@ async fn calls(device: String) -> Result<(), CliError> {
                 .iter()
                 .map(|action| action.as_str())
                 .collect::<Vec<_>>();
+            for item in &call.recent {
+                println!(
+                    "Observed at Unix {} · {:?}",
+                    item.observed_at_secs, item.phase
+                );
+            }
             actions.sort_unstable();
             println!(
                 "{}\t{:?}\tavailable: {}",
@@ -1887,6 +1903,21 @@ fn describe_device(device: &Device) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn contact_query_handles_number_formatting_without_combining_addresses() {
+        let contact = super::Contact {
+            device_id: super::DeviceId::new("a"),
+            local_id: "one".into(),
+            display_name: "Example Person".into(),
+            phones: vec!["+1 (212) 555-0123".into(), "999".into()],
+            emails: vec!["demo@example.org".into()],
+            photo: None,
+        };
+        assert!(contact.matches_query("212555"));
+        assert!(contact.matches_query("DEMO@"));
+        assert!(contact.matches_query("person"));
+        assert!(!contact.matches_query("0123999"));
+    }
     #[test]
     fn continuation_links_preserve_state_and_encode_places() {
         let page = std::num::NonZeroU32::new(7).unwrap();

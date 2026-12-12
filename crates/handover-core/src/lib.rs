@@ -232,6 +232,30 @@ pub struct Contact {
     pub photo: Option<String>,
 }
 
+impl Contact {
+    pub fn matches_query(&self, query: &str) -> bool {
+        let term = query.trim().to_lowercase();
+        if self.display_name.to_lowercase().contains(&term)
+            || self
+                .emails
+                .iter()
+                .chain(&self.phones)
+                .any(|s| s.to_lowercase().contains(&term))
+        {
+            return true;
+        }
+        if !term
+            .chars()
+            .all(|c| c.is_ascii_digit() || "+() .-".contains(c))
+        {
+            return false;
+        }
+        let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+        let needle = digits(&term);
+        !needle.is_empty() && self.phones.iter().any(|p| digits(p).contains(&needle))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ContactsEvent {
     /// The daemon has stored a new snapshot. Clients fetch it instead of
@@ -308,7 +332,16 @@ pub struct CallAudioStatus {
 
 /// Current phone-call state attested by a device.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CallObservation {
+    pub phase: CallPhase,
+    pub observed_at_secs: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CallState {
+    /// Most recent distinct phases observed in this connection, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<CallObservation>,
     pub device_id: DeviceId,
     pub phase: CallPhase,
     #[serde(default)]

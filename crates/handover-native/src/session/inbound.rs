@@ -708,7 +708,23 @@ impl SessionLoop<'_> {
                     .lock_inner()
                     .call_generations
                     .insert(self.id.clone(), generation);
+                use handover_core::{CallObservation, CallPhase};
+                if phase != CallPhase::Unknown
+                    && self.recent.last().is_none_or(|last| last.phase != phase)
+                    && (phase != CallPhase::Idle || !self.recent.is_empty())
+                    && let Ok(now) =
+                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                {
+                    if self.recent.len() >= 20 {
+                        self.recent.remove(0);
+                    }
+                    self.recent.push(CallObservation {
+                        phase,
+                        observed_at_secs: now.as_secs(),
+                    });
+                }
                 (self.event)(StateEvent::Call(CallEvent::Updated(CallState {
+                    recent: self.recent.clone(),
                     device_id: DeviceId::new(format!("native:{}", self.id)),
                     phase,
                     controls,

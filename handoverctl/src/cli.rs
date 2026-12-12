@@ -295,6 +295,8 @@ pub enum ClipboardHistoryCommand {
 pub enum ContactsCommand {
     /// List the latest contacts snapshot held by handoverd.
     List,
+    /// Search one phone by name, email or formatted phone number.
+    Find { device: String, query: String },
     /// Ask one native phone to send a fresh contacts snapshot.
     ///
     /// Requests a snapshot; arrival is not confirmed by this command.

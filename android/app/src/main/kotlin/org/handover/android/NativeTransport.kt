@@ -101,6 +101,7 @@ class NativeTransport(internal val context: Context) {
     internal val executor: ExecutorService = Executors.newSingleThreadExecutor()
     internal val writerExecutor = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
+    internal val contactRefresh = ContactRefresh(this)
     internal val photoImports = PhotoImports(this)
     internal val fileTransfers by lazy { PhoneFileTransfers(this) }
     internal val receivedDownloadQuota = ReceivedDownloadQuota(context)
@@ -195,6 +196,7 @@ class NativeTransport(internal val context: Context) {
     fun refreshCalls() = callObserver.refresh()
 
     fun stop() {
+        contactRefresh.close()
         photoImports.close()
         remoteDesktop.close()
         RemoteDesktopCapture.currentId()?.let(RemoteDesktopCapture::cancel)
@@ -416,6 +418,7 @@ class NativeTransport(internal val context: Context) {
             serverFingerprint = null
             ContinuePage.clear(context)
             PhoneCapture.clear(context)
+            contactRefresh.disconnect()
             photoImports.disconnect()
             context.stopPhotoImport()
             qrFingerprint = null

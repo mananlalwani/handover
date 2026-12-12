@@ -312,11 +312,17 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'List the latest contacts snapshot held by handoverd')
+            [CompletionResult]::new('find', 'find', [CompletionResultType]::ParameterValue, 'Search one phone by name, email or formatted phone number')
             [CompletionResult]::new('sync', 'sync', [CompletionResultType]::ParameterValue, 'Ask one native phone to send a fresh contacts snapshot')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
         'handoverctl;contacts;list' {
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'handoverctl;contacts;find' {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
@@ -328,11 +334,15 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         }
         'handoverctl;contacts;help' {
             [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'List the latest contacts snapshot held by handoverd')
+            [CompletionResult]::new('find', 'find', [CompletionResultType]::ParameterValue, 'Search one phone by name, email or formatted phone number')
             [CompletionResult]::new('sync', 'sync', [CompletionResultType]::ParameterValue, 'Ask one native phone to send a fresh contacts snapshot')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
         'handoverctl;contacts;help;list' {
+            break
+        }
+        'handoverctl;contacts;help;find' {
             break
         }
         'handoverctl;contacts;help;sync' {
@@ -928,10 +938,14 @@ Register-ArgumentCompleter -Native -CommandName 'handoverctl' -ScriptBlock {
         }
         'handoverctl;help;contacts' {
             [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'List the latest contacts snapshot held by handoverd')
+            [CompletionResult]::new('find', 'find', [CompletionResultType]::ParameterValue, 'Search one phone by name, email or formatted phone number')
             [CompletionResult]::new('sync', 'sync', [CompletionResultType]::ParameterValue, 'Ask one native phone to send a fresh contacts snapshot')
             break
         }
         'handoverctl;help;contacts;list' {
+            break
+        }
+        'handoverctl;help;contacts;find' {
             break
         }
         'handoverctl;help;contacts;sync' {

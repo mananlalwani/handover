@@ -14,11 +14,57 @@ import org.handover.android.NativeTransport.Companion.MAX_CHUNKED_CONTACTS
 import org.handover.android.NativeTransport.Companion.MAX_CHUNKED_CONTACT_BYTES
 import org.handover.android.NativeTransport.Companion.MAX_CHUNKED_CONTACT_CHUNKS
 
+internal class ContactRefresh(private val transport: NativeTransport) {
+    private val worker = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    private var pending: java.util.concurrent.ScheduledFuture<*>? = null
+    private var observer: android.database.ContentObserver? = null
+    val syncLock = Any()
+
+    @Synchronized fun watch(session: NativeTransport.OutputSession) {
+        if (observer != null || worker.isShutdown || !transport.ownsOutput(session)) return
+        val changes = object : android.database.ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) = schedule(session)
+        }
+        runCatching {
+            transport.context.contentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, changes)
+            observer = changes
+        }
+    }
+
+    @Synchronized private fun schedule(session: NativeTransport.OutputSession) {
+        if (observer == null || worker.isShutdown || !transport.ownsOutput(session)) return
+        pending?.cancel(false)
+        pending = worker.schedule({
+            synchronized(syncLock) {
+                if (transport.ownsOutput(session)) transport.syncSnapshot(true, session)
+            }
+        }, 1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized fun disconnect() {
+        pending?.cancel(false)
+        observer?.let { runCatching { transport.context.contentResolver.unregisterContentObserver(it) } }
+        observer = null
+    }
+
+    @Synchronized fun close() {
+        disconnect()
+        worker.shutdownNow()
+    }
+}
+
 fun NativeTransport.requestContactsSync(chunked: Boolean = contactsChunkedSupported): Boolean {
+    val session = pairedOutput() ?: return false
+    return synchronized(contactRefresh.syncLock) {
+        ownsOutput(session) && syncSnapshot(chunked, session)
+    }
+}
+
+private fun NativeTransport.syncSnapshot(chunked: Boolean, session: NativeTransport.OutputSession): Boolean {
     if (serverFingerprint == null) return false
     val generation = if (chunked) java.util.UUID.randomUUID().toString() else null
-    val requestSocket = if (chunked) socket else null
-    val requestOutput = if (chunked) output else null
+    val requestSocket = if (chunked) session.socket else null
+    val requestOutput = if (chunked) session.stream else null
     if (chunked && (requestSocket == null || requestOutput == null)) return false
     fun fail(failure: String) {
         if (generation != null && requestSocket != null && requestOutput != null) {
@@ -32,6 +78,7 @@ fun NativeTransport.requestContactsSync(chunked: Boolean = contactsChunkedSuppor
         return false
     }
 
+    if (chunked) contactRefresh.watch(session)
     val snapshot = try {
         readContacts(chunked)
     } catch (_: ContactSnapshotTooLarge) {
@@ -48,6 +95,7 @@ fun NativeTransport.requestContactsSync(chunked: Boolean = contactsChunkedSuppor
         return false
     }
 
+    if (!ownsOutput(session)) return false
     if (!chunked) {
         send(JSONObject().put("type", "contacts_sync").put("protocol", 1)
             .put("complete", !snapshot.truncated)

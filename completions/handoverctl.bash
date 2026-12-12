@@ -178,6 +178,9 @@ _handoverctl() {
             handoverctl__subcmd__clipboard__subcmd__history__subcmd__help,unpin)
                 cmd="handoverctl__subcmd__clipboard__subcmd__history__subcmd__help__subcmd__unpin"
                 ;;
+            handoverctl__subcmd__contacts,find)
+                cmd="handoverctl__subcmd__contacts__subcmd__find"
+                ;;
             handoverctl__subcmd__contacts,help)
                 cmd="handoverctl__subcmd__contacts__subcmd__help"
                 ;;
@@ -186,6 +189,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__contacts,sync)
                 cmd="handoverctl__subcmd__contacts__subcmd__sync"
+                ;;
+            handoverctl__subcmd__contacts__subcmd__help,find)
+                cmd="handoverctl__subcmd__contacts__subcmd__help__subcmd__find"
                 ;;
             handoverctl__subcmd__contacts__subcmd__help,help)
                 cmd="handoverctl__subcmd__contacts__subcmd__help__subcmd__help"
@@ -330,6 +336,9 @@ _handoverctl() {
                 ;;
             handoverctl__subcmd__help__subcmd__clipboard__subcmd__history,unpin)
                 cmd="handoverctl__subcmd__help__subcmd__clipboard__subcmd__history__subcmd__unpin"
+                ;;
+            handoverctl__subcmd__help__subcmd__contacts,find)
+                cmd="handoverctl__subcmd__help__subcmd__contacts__subcmd__find"
                 ;;
             handoverctl__subcmd__help__subcmd__contacts,list)
                 cmd="handoverctl__subcmd__help__subcmd__contacts__subcmd__list"
@@ -1224,7 +1233,7 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__contacts)
-            opts="-h --help list sync help"
+            opts="-h --help list find sync help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1237,9 +1246,37 @@ _handoverctl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        handoverctl__subcmd__contacts__subcmd__help)
-            opts="list sync help"
+        handoverctl__subcmd__contacts__subcmd__find)
+            opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__contacts__subcmd__help)
+            opts="list find sync help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__contacts__subcmd__help__subcmd__find)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -1764,8 +1801,22 @@ _handoverctl() {
             return 0
             ;;
         handoverctl__subcmd__help__subcmd__contacts)
-            opts="list sync"
+            opts="list find sync"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        handoverctl__subcmd__help__subcmd__contacts__subcmd__find)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi

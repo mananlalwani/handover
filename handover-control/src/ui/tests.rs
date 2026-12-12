@@ -176,6 +176,7 @@ fn baseline() -> ServerPayload {
             ]),
         }],
         calls: vec![CallState {
+            recent: Vec::new(),
             device_id: device(true).id,
             phase: CallPhase::Ringing,
             controls: BTreeSet::from([CallAction::Answer, CallAction::Decline]),
@@ -775,6 +776,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     );
     ui.event(Event::State(Box::new(ServerPayload::CallUpdated {
         call: CallState {
+            recent: Vec::new(),
             device_id: device(true).id,
             phase: CallPhase::Idle,
             controls: BTreeSet::from([CallAction::Place]),
