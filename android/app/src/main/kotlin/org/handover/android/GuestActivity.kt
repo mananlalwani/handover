@@ -38,6 +38,7 @@ internal class GuestReceiver(val host: InetAddress, val port: Int, val pin: Stri
 class GuestActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var scan: Button
+    private var hotspot: GuestHotspot? = null
     private var receiver: GuestReceiver? = null
     @Volatile private var socket: SSLSocket? = null
 
@@ -61,10 +62,14 @@ class GuestActivity : Activity() {
             gravity = android.view.Gravity.CENTER
             addView(status)
             addView(scan)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                hotspot = GuestHotspot(this@GuestActivity, this)
+            }
         })
     }
 
     override fun onDestroy() {
+        hotspot?.close()
         socket?.let { Thread { runCatching { it.close() } }.start() }
         super.onDestroy()
     }

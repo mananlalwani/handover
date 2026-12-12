@@ -49,6 +49,10 @@ Run `handover-guest receive LOCAL_IPV4 DIRECTORY` on Linux with an existing fold
 
 On Android choose **Send to guest**, scan the QR, select one file up to 256 MiB and confirm. On another Linux computer use `handover-guest send FILE` and paste the invitation privately at the prompt. Verify the sender address, filename and size before typing **y**. One connection consumes the invitation, including failed attempts. Existing files are never replaced. No pairing or access to other features is granted. The Linux receiver allows five minutes to finish the approved transfer.
 
+### Without a router
+
+In **Send to guest** on Android 13 or newer, tap **Start local network**. Allow Nearby devices and tap again. Join the displayed network using Linux Wi-Fi settings. This network supplies no internet and can disconnect your current Wi-Fi. Use `ip -4 address` to find the new Linux address, then follow the guest steps above. The network expires after ten minutes. Tap **Stop local network** when finished and reconnect to your previous Wi-Fi if needed. Android or the Wi-Fi hardware may refuse to start a hotspot.
+
 ## Play shared media on Linux
 
 Share an audio or video file from Android to Handover. In the desktop Sharing history, choose **Play on this computer** after the transfer finishes. Playback uses local GTK codecs. The file stays in Downloads. This supports shared files only, without capturing protected streams or other apps’ live audio.
