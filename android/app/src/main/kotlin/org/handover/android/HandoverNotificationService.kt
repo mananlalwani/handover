@@ -45,7 +45,10 @@ class HandoverNotificationService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            NotificationOpens.clear()
+        }
         Log.i(TAG, "Notification listener disconnected")
         // Keep daemon state on transient disconnects; a reconnect resyncs.
         // When the permission itself was revoked, report disabled so the
@@ -54,11 +57,13 @@ class HandoverNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        NotificationOpens.remove(sbn.key)
         snapshot(this, sbn)?.let { transport?.publishNotification(it) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         val key = sbn.key ?: return
+        NotificationOpens.remove(key)
         if (isValidKey(key) && NotificationForwarding(this).isAllowed(sbn.packageName)) {
             transport?.retractNotification(key)
         }
@@ -163,6 +168,7 @@ class HandoverNotificationService : NotificationListenerService() {
         fun snapshot(context: Context, sbn: StatusBarNotification): WireNotification? {
             val key = sbn.key ?: return null
             if (!isValidKey(key)) return null
+            if (sbn.packageName == context.packageName && sbn.tag == NotificationOpens.TAG) return null
             val settings = NotificationForwarding(context)
             settings.remember(sbn.packageName)
             if (!settings.isAllowed(sbn.packageName)) return null
@@ -180,6 +186,7 @@ class HandoverNotificationService : NotificationListenerService() {
             val actions = platformActions.map { (index, action) ->
                 WireNotificationAction(index.toString(), action.title.toString().take(MAX_ACTION_LABEL))
             }
+            val open = if (actions.size < MAX_ACTIONS) NotificationOpens.action(sbn) else null
             val replySupported = platformActions.any { (_, action) -> hasFreeFormReply(action) }
             return WireNotification(
                 key = key,
@@ -187,7 +194,7 @@ class HandoverNotificationService : NotificationListenerService() {
                 title = title,
                 body = body,
                 clearable = sbn.isClearable,
-                actions = actions,
+                actions = actions + listOfNotNull(open),
                 replySupported = replySupported,
             )
         }
@@ -233,14 +240,23 @@ class HandoverNotificationService : NotificationListenerService() {
             // SystemUI normally applies this gate; direct PendingIntent sends
             // must not bypass it, even when an app omitted the action flag.
             if (svc.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return false
-            val index = actionId.toIntOrNull() ?: return false
             val sbn = activeForwarded(svc, key) ?: return false
+            if (actionId.startsWith("open-")) return NotificationOpens.offer(svc, sbn, actionId)
+            val index = actionId.toIntOrNull() ?: return false
             val action = remoteActions(sbn.notification).firstOrNull { it.index == index }?.value
                 ?: return false
             return runCatching {
                 action.actionIntent.send()
                 true
             }.getOrDefault(false)
+        }
+
+        internal fun openConfirmed(id: String) {
+            val svc = instance ?: return
+            if (svc.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return
+            val key = NotificationOpens.consume(svc, id) ?: return
+            val current = activeForwarded(svc, key) ?: return
+            NotificationOpens.resolve(current, id)?.let { runCatching { it.send() } }
         }
 
         fun reply(key: String, text: String): Boolean {

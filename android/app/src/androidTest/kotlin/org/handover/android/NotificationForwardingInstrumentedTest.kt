@@ -58,7 +58,7 @@ class NotificationForwardingInstrumentedTest {
         val channel = "forwarding_fixture"
         val tag = "forwarding_fixture"
         shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
-        shell("cmd notification allow_listener ${context.packageName}/.HandoverNotificationService")
+        shell("cmd notification allow_listener ${context.packageName}/org.handover.android.HandoverNotificationService")
         manager.createNotificationChannel(NotificationChannel(channel, "Forwarding test", NotificationManager.IMPORTANCE_LOW))
         try {
             settings.setAllowed(context.packageName, true)
@@ -110,7 +110,7 @@ class NotificationForwardingInstrumentedTest {
             settings.setAllowed(context.packageName, previous)
             manager.cancel(tag, 173)
             manager.deleteNotificationChannel(channel)
-            if (!listenerEnabled) shell("cmd notification disallow_listener ${context.packageName}/.HandoverNotificationService")
+            if (!listenerEnabled) shell("cmd notification disallow_listener ${context.packageName}/org.handover.android.HandoverNotificationService")
         }
     }
 
@@ -152,7 +152,7 @@ class NotificationForwardingInstrumentedTest {
                         .first { it.tag == context.packageName }
                     val row = toggle.parent as View
                     assertNotNull(views(row).filterIsInstance<ImageView>().single().drawable)
-                    val label = views(row).filterIsInstance<TextView>().first { it.text.toString() == "Handover" }
+                    val label = views(row).filterIsInstance<TextView>().first { it.text.toString() == context.applicationInfo.loadLabel(context.packageManager).toString() }
                     val packageLabel = views(row).filterIsInstance<TextView>()
                         .first { it.text.toString() == context.packageName }
                     assertTrue(label.textSize > packageLabel.textSize)
@@ -215,6 +215,35 @@ class NotificationForwardingInstrumentedTest {
 
     @Test
     @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    fun reviewRequiresCurrentActivityIntent() {
+        val pkg = context.packageName
+        val target = android.app.PendingIntent.getActivity(context, 148,
+            android.content.Intent(context, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        fun fixture(time: Long, intent: android.app.PendingIntent?, visibility: Int = Notification.VISIBILITY_PRIVATE) =
+            StatusBarNotification(pkg, pkg, 145, "open", Process.myUid(), Process.myPid(), 0,
+                Notification.Builder(context, "fixture").setContentIntent(intent).setVisibility(visibility).build(),
+                UserHandle.getUserHandleForUid(Process.myUid()), time)
+        val first = fixture(1, target)
+        val id = requireNotNull(NotificationOpens.action(first)).id
+        try {
+            assertEquals(target, NotificationOpens.resolve(first, id))
+            assertNull(NotificationOpens.resolve(fixture(2, target), id))
+            assertNull(NotificationOpens.action(fixture(3, null)))
+            assertNull(NotificationOpens.action(fixture(4, target, Notification.VISIBILITY_SECRET)))
+            val broadcast = android.app.PendingIntent.getBroadcast(context, 148,
+                android.content.Intent("test").setPackage(pkg), android.app.PendingIntent.FLAG_IMMUTABLE)
+            assertNull(NotificationOpens.action(fixture(5, broadcast)))
+            broadcast.cancel()
+            NotificationOpens.remove(first.key)
+            assertNull(NotificationOpens.resolve(first, id))
+        } finally {
+            NotificationOpens.remove(first.key)
+            target.cancel()
+        }
+    }
+
+    @Test
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
     fun onlyRemotelyUsableActionsAreAdvertisedWithTheirOriginalIndices() {
         val intent = android.app.PendingIntent.getActivity(context, 0,
             android.content.Intent(context, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
@@ -269,7 +298,7 @@ class NotificationForwardingInstrumentedTest {
         try {
             shell("locksettings set-disabled false")
             shell("pm grant $pkg android.permission.POST_NOTIFICATIONS")
-            shell("cmd notification allow_listener $pkg/.HandoverNotificationService")
+            shell("cmd notification allow_listener $pkg/org.handover.android.HandoverNotificationService")
             settings.setAllowed(pkg, true)
             manager.createNotificationChannel(NotificationChannel(channel, "Keyguard test", NotificationManager.IMPORTANCE_LOW))
             manager.notify(channel, 172, Notification.Builder(context, channel)
@@ -302,7 +331,7 @@ class NotificationForwardingInstrumentedTest {
             manager.deleteNotificationChannel(channel)
             intent.cancel()
             settings.setAllowed(pkg, previous)
-            if (!listenerEnabled) shell("cmd notification disallow_listener $pkg/.HandoverNotificationService")
+            if (!listenerEnabled) shell("cmd notification disallow_listener $pkg/org.handover.android.HandoverNotificationService")
         }
     }
 }
