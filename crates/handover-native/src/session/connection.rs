@@ -32,6 +32,7 @@ pub(super) struct SessionLoop<'a> {
     pub(super) last_received: Instant,
     pub(super) last_dev_update: Option<Instant>,
     pub(super) microphone: crate::microphone::Microphone,
+    pub(super) webcam: crate::webcam::Webcam,
     last_ping: Instant,
     session_started: Instant,
     snapshot_retry_sent: bool,
@@ -59,6 +60,7 @@ impl NativeBackend {
             capture,
             photo_import: _,
             microphone: _,
+            webcam: _,
             compose_mail,
             location_review,
             launch_app,
@@ -95,6 +97,7 @@ impl NativeBackend {
                 launch_app: false,
                 photo_import: self.downloads_directory.is_some(),
                 microphone: crate::microphone::available(),
+                webcam: crate::webcam::available(),
                 screen_capture: crate::remote_host::available(),
                 pair_commit: Some(hex::encode(Sha256::digest(nonce))),
             },
@@ -163,6 +166,7 @@ impl NativeBackend {
             last_dev_update: None,
             last_ping: now,
             microphone: Default::default(),
+            webcam: Default::default(),
             session_started: now,
             pages,
             snapshot_retry_sent: false,
@@ -238,6 +242,7 @@ impl SessionLoop<'_> {
     fn run(&mut self) -> Result<(), NativeError> {
         loop {
             self.microphone.expire();
+            self.webcam.expire();
             if !self.tick_housekeeping() {
                 break;
             }

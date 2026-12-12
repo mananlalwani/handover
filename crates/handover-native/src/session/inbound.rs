@@ -19,6 +19,15 @@ use crate::{
 impl SessionLoop<'_> {
     pub(super) fn handle_inbound(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
+            Message::Webcam {
+                protocol: WIRE_VERSION,
+                part,
+                data,
+            } => {
+                self.last_received = Instant::now();
+                self.webcam.receive(part, data.as_deref());
+                Ok(true)
+            }
             Message::Microphone {
                 protocol: WIRE_VERSION,
                 pcm,

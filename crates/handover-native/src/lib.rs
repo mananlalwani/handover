@@ -5,6 +5,7 @@ mod audio_controls;
 mod audio_output;
 mod audio_rtc;
 mod microphone;
+mod webcam;
 pub(crate) struct PhoneFeatures {
     capture: bool,
     markup: bool,
