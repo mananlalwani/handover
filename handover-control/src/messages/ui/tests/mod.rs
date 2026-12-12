@@ -436,6 +436,18 @@ fn native_window_round_trips_real_frontend_actions() {
         "notification Reply focuses the existing composer without sending"
     );
     assert!(sent.lock().unwrap().is_empty());
+    {
+        let model = ui.model.borrow();
+        let alex = model
+            .contacts
+            .iter()
+            .find(|contact| contact.display_name == "Alex Example")
+            .unwrap();
+        let mut other = alex.clone();
+        other.device_id = handover_core::DeviceId::new("second-phone");
+        let matches = ui.matching_contacts(&[alex.clone(), other], "3125550100");
+        assert_eq!(matches.len(), 2, "overlapping address books stay separate");
+    }
     ui.search.set_text("3125550100");
     pump_until(
         || {

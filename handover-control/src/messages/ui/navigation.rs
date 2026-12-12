@@ -837,7 +837,7 @@ impl Window {
                 if trimmed.is_empty() {
                     continue;
                 }
-                if seen.insert(new_conversation_address_key(trimmed)) {
+                if seen.insert((&contact.device_id, new_conversation_address_key(trimmed))) {
                     entries.push((contact.display_name.clone(), trimmed.to_owned()));
                 }
             }

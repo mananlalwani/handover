@@ -470,13 +470,33 @@ impl Window {
                     return;
                 }
             }
-            Reply::Contacts(contacts) => {
+            Reply::Contacts(contacts, devices) => {
+                let sources = contacts
+                    .iter()
+                    .map(|c| &c.device_id)
+                    .collect::<std::collections::BTreeSet<_>>();
+                let labels = sources
+                    .iter()
+                    .enumerate()
+                    .map(|(index, id)| {
+                        let name = devices
+                            .iter()
+                            .find(|d| &d.id == *id)
+                            .map(|d| d.name.as_str())
+                            .unwrap_or("Phone");
+                        ((*id).clone(), format!("{name} ({})", index + 1))
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>();
                 self.model.borrow_mut().contacts = contacts
                     .iter()
                     .map(|contact| Contact {
                         device_id: contact.device_id.clone(),
                         local_id: contact.local_id.clone(),
-                        display_name: contact.display_name.clone(),
+                        display_name: if labels.len() > 1 {
+                            format!("{} · {}", contact.display_name, labels[&contact.device_id])
+                        } else {
+                            contact.display_name.clone()
+                        },
                         phones: contact.phones.clone(),
                         emails: contact.emails.clone(),
                         photo: None,

@@ -49,7 +49,7 @@ pub enum Reply {
     Settings(Vec<ConversationSettings>),
     Setting(ConversationSettings),
     Workspace(MessagingWorkspace),
-    Contacts(Vec<Contact>),
+    Contacts(Vec<Contact>, Vec<Device>),
     Draft(MessageDraft),
     AttachmentDraft(MessageAttachmentDraft),
     Search(Vec<MessageSearchHit>, bool),
@@ -268,7 +268,18 @@ async fn execute(path: PathBuf, request: Request) -> Result<Reply, Failure> {
                 Reply::Setting(client.save_conversation_settings(settings).await?)
             }
             Request::Workspace => Reply::Workspace(client.messaging_workspace().await?),
-            Request::Contacts => Reply::Contacts(client.contacts().await?),
+            Request::Contacts => {
+                let contacts = client.contacts().await?;
+                let multiple = contacts
+                    .first()
+                    .is_some_and(|first| contacts.iter().any(|c| c.device_id != first.device_id));
+                let devices = if multiple {
+                    client.devices().await?
+                } else {
+                    Vec::new()
+                };
+                Reply::Contacts(contacts, devices)
+            }
             Request::Sync(account) => {
                 client.messaging_sync(account).await?;
                 Reply::Accepted

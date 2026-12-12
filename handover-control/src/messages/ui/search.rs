@@ -41,11 +41,11 @@ impl Window {
                 let mut fields = vec![contact.display_name.clone()];
                 fields.extend(contact.phones.iter().chain(&contact.emails).cloned());
                 let identity = (
+                    &contact.device_id,
                     if contact.phones.is_empty() && contact.emails.is_empty() {
                         format!(
-                            "{}:{}:{}",
+                            "{}:{}",
                             contact.display_name.to_lowercase(),
-                            contact.device_id,
                             contact.local_id
                         )
                     } else {

@@ -11,16 +11,30 @@ pub struct ContactPhotos {
 impl ContactPhotos {
     pub fn replace(&mut self, contacts: Vec<Contact>) -> bool {
         let mut next = Self::default();
-        for contact in contacts {
-            if !contact.display_name.trim().is_empty() {
-                for address in contact
-                    .phones
-                    .iter()
-                    .chain(&contact.emails)
-                    .filter_map(|address| key(address))
-                {
+        // Messages has no authoritative association between an account and
+        // a phone. Never combine a name from one address book with another's photo.
+        let mut owners = BTreeMap::new();
+        for contact in &contacts {
+            let photo = contact
+                .photo
+                .as_deref()
+                .filter(|photo| !photo.is_empty() && photo.len() <= 48 * 1024)
+                .map(Arc::<str>::from);
+            for address in contact
+                .phones
+                .iter()
+                .chain(&contact.emails)
+                .filter_map(|v| key(v))
+            {
+                let owner = owners.entry(address.clone()).or_insert(&contact.device_id);
+                if *owner != &contact.device_id {
+                    next.names.insert(address.clone(), None);
+                    next.photos.insert(address, None);
+                    continue;
+                }
+                if !contact.display_name.trim().is_empty() {
                     next.names
-                        .entry(address)
+                        .entry(address.clone())
                         .and_modify(|name| {
                             if name.as_deref() != Some(contact.display_name.as_str()) {
                                 *name = None;
@@ -28,26 +42,16 @@ impl ContactPhotos {
                         })
                         .or_insert_with(|| Some(contact.display_name.clone()));
                 }
-            }
-            let Some(photo) = contact
-                .photo
-                .filter(|photo| !photo.is_empty() && photo.len() <= 48 * 1024)
-                .map(Arc::<str>::from)
-            else {
-                continue;
-            };
-            for address in contact.phones.iter().chain(&contact.emails) {
-                let Some(address) = key(address) else {
-                    continue;
-                };
-                next.photos
-                    .entry(address)
-                    .and_modify(|existing| {
-                        if existing.as_ref() != Some(&photo) {
-                            *existing = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(photo.clone()));
+                if let Some(photo) = &photo {
+                    next.photos
+                        .entry(address)
+                        .and_modify(|existing| {
+                            if existing.as_ref() != Some(photo) {
+                                *existing = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(photo.clone()));
+                }
             }
         }
         if *self == next {
@@ -194,6 +198,28 @@ mod tests {
             is_self,
         }
     }
+    #[test]
+    fn shared_numbers_do_not_join_address_books() {
+        let mut contacts = ContactPhotos::default();
+        let first = Contact {
+            display_name: "First phone".into(),
+            ..contact("+13125550100", "portrait")
+        };
+        let second = Contact {
+            device_id: DeviceId::new("second"),
+            display_name: String::new(),
+            photo: None,
+            ..contact("312-555-0100", "other")
+        };
+        let sender = participant("3125550100");
+        contacts.replace(vec![first.clone(), second.clone(), first.clone()]);
+        assert_eq!(contacts.label(&sender), "Same name");
+        assert!(contacts.participant(&sender).is_none());
+        contacts.replace(vec![first]);
+        assert_eq!(contacts.label(&sender), "First phone");
+        assert_eq!(contacts.participant(&sender).as_deref(), Some("portrait"));
+    }
+
     #[test]
     fn matching_accepts_formatting_and_nanp_country_code_without_using_names() {
         let mut photos = ContactPhotos::default();

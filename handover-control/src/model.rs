@@ -100,8 +100,17 @@ impl Model {
             ServerPayload::ContactsRemoved { device_id } => {
                 self.contacts.retain(|c| c.device_id != device_id)
             }
-            ServerPayload::ContactsSyncFailed { .. } => {
-                self.notice = "Contact sync failed. The previous address book is kept.".into()
+            ServerPayload::ContactsSyncFailed { device_id, failure } => {
+                let reason = match failure {
+                    ContactsSyncFailure::PermissionDenied => "Contacts access was denied",
+                    ContactsSyncFailure::TooLarge => "Address book exceeds the sync limit",
+                    ContactsSyncFailure::Interrupted => "Contact sync was interrupted",
+                    ContactsSyncFailure::Rejected => "Contact sync was rejected",
+                };
+                self.notice = format!(
+                    "{} · {reason}. Previously synced contacts may be outdated.",
+                    self.name(&device_id)
+                );
             }
             ServerPayload::DeviceCommandResult { result } => {
                 self.notice = format!(
