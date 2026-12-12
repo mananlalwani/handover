@@ -5,6 +5,11 @@
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
 
+# WebRTC's JNI_OnLoad resolves org.jni_zero.JniZero by name from native code,
+# so R8 must not strip or rename it even though no Java code references it.
+-keep class org.jni_zero.** { *; }
+-dontwarn org.jni_zero.**
+
 # ZXing barcode scanner and embedded camera capture views use reflection.
 -keep class com.google.zxing.** { *; }
 -keep class com.journeyapps.barcodescanner.** { *; }
