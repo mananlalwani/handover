@@ -360,7 +360,11 @@ fn native_window_round_trips_real_frontend_actions() {
         reported_unread,
         "local reminder never changes provider read state"
     );
-    assert!(ui.model.borrow().unread_marker(&id()));
+    {
+        let model = ui.model.borrow();
+        let chat = model.conversations.iter().find(|c| c.id == id()).unwrap();
+        assert!(model.unread_marker(chat));
+    }
     ui.open(read_thread.clone(), None);
     pump_until(
         || {
@@ -612,6 +616,17 @@ fn native_window_round_trips_real_frontend_actions() {
         .conversations
         .extend(background_conversations.clone());
     ui.render_sidebar();
+    let unchanged = background_conversations[150].id.clone();
+    let unchanged_row = || {
+        ui.sidebar_previews
+            .borrow()
+            .iter()
+            .find(|p| p.conversation == unchanged)
+            .unwrap()
+            .row
+            .clone()
+    };
+    let original_row = unchanged_row();
     let row_before_burst = ui.list.selected_row();
     let thread_revision = ui.render_revision.get();
     for index in 0..100 {
@@ -636,6 +651,11 @@ fn native_window_round_trips_real_frontend_actions() {
         || ui.sidebar_timer.borrow().is_none(),
         "coalesced sidebar update",
     );
+    assert_eq!(
+        unchanged_row(),
+        original_row,
+        "unrelated updates must preserve chat widgets"
+    );
     assert!(
         find_widget(ui.list.upcast_ref(), &|widget| {
             widget
@@ -646,8 +666,39 @@ fn native_window_round_trips_real_frontend_actions() {
         "coalescing must retain the last inventory update"
     );
     assert_eq!(ui.model.borrow().selected.as_ref(), Some(&id()));
+    // A newly active chat moves ahead of the others without rebuilding its neighbors.
+    let mut promoted = background_conversations[200].clone();
+    promoted.last_activity_at = Some(i64::MAX / 1000);
+    let promoted_id = promoted.id.clone();
+    assert!(
+        original_row.index()
+            < ui.sidebar_previews
+                .borrow()
+                .iter()
+                .find(|p| p.conversation == promoted_id)
+                .unwrap()
+                .row
+                .index()
+    );
+    ui.event(Event::State(Box::new(ServerPayload::ConversationUpdated {
+        conversation: promoted,
+    })));
+    ui.render_sidebar();
+    assert_eq!(unchanged_row(), original_row);
+    let previews = ui.sidebar_previews.borrow();
+    let promoted = previews
+        .iter()
+        .find(|p| p.conversation == promoted_id)
+        .unwrap();
+    assert!(promoted.row.index() < original_row.index());
+    assert!(
+        ui.rows.borrow().get(promoted.row.index() as usize)
+            == Some(&SidebarItem::Chat((promoted_id, None)))
+    );
+    drop(previews);
     ui.model.borrow_mut().conversations = original_conversations;
     ui.render_sidebar();
+    assert!(original_row.parent().is_none());
     let image_button = find_widget(ui.thread.upcast_ref(), &|widget| {
         widget.has_css_class("image-attachment")
     })

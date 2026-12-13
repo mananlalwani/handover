@@ -83,12 +83,15 @@ impl Model {
             }
         }
     }
-    pub fn unread_marker(&self, id: &ConversationId) -> bool {
-        self.unread(id) == Some(true)
-            || self
-                .settings
-                .get(id)
-                .is_some_and(|settings| settings.unread_reminder)
+    pub fn unread_marker(&self, conversation: &Conversation) -> bool {
+        let id = &conversation.id;
+        self.read_states.get(id).map_or_else(
+            || conversation.unread_count.is_some_and(|count| count > 0),
+            |state| state.unread,
+        ) || self
+            .settings
+            .get(id)
+            .is_some_and(|settings| settings.unread_reminder)
     }
     pub fn reset_read(&mut self, states: Vec<ReadState>) {
         self.read_states.clear();
@@ -322,33 +325,6 @@ impl Model {
                 self.new_messages_overflow = true;
             }
         }
-    }
-    pub fn label(&self, id: &ConversationId) -> String {
-        self.conversations
-            .iter()
-            .find(|conversation| &conversation.id == id)
-            .map(|conversation| {
-                if let Some(title) = conversation
-                    .title
-                    .as_ref()
-                    .filter(|title| !title.trim().is_empty())
-                {
-                    return title.clone();
-                }
-                let names = conversation
-                    .participants
-                    .iter()
-                    .filter(|p| !p.is_self)
-                    .filter_map(|p| p.display_name.clone().or(p.address.clone()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if names.is_empty() {
-                    "Conversation".into()
-                } else {
-                    names
-                }
-            })
-            .unwrap_or_else(|| "Saved conversation".into())
     }
     pub fn selected_draft(&self) -> Option<&Draft> {
         self.selected.as_ref().and_then(|id| self.drafts.get(id))

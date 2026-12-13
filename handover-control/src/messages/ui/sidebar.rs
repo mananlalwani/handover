@@ -38,27 +38,40 @@ impl Window {
     }
 
     pub(super) fn conversation_label(&self, model: &Model, id: &ConversationId) -> String {
-        if let Some(conversation) = model
+        model
             .conversations
             .iter()
-            .find(|conversation| &conversation.id == id)
-            && conversation
-                .title
-                .as_deref()
-                .is_none_or(|title| title.trim().is_empty())
+            .find(|c| &c.id == id)
+            .map(|conversation| self.chat_title(conversation))
+            .unwrap_or_else(|| "Saved conversation".into())
+    }
+
+    fn chat_title(&self, conversation: &Conversation) -> String {
+        if let Some(title) = conversation
+            .title
+            .as_ref()
+            .filter(|title| !title.trim().is_empty())
         {
-            let names = conversation
-                .participants
-                .iter()
-                .filter(|participant| !participant.is_self)
-                .map(|participant| self.photos.borrow().label(participant))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if !names.is_empty() {
-                return names;
-            }
+            return title.clone();
         }
-        model.label(id)
+        let photos = self.photos.borrow();
+        let peers = || conversation.participants.iter().filter(|p| !p.is_self);
+        let names = peers()
+            .map(|p| photos.label(p))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !names.is_empty() {
+            return names;
+        }
+        let fallback = peers()
+            .filter_map(|p| p.display_name.as_deref().or(p.address.as_deref()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if fallback.is_empty() {
+            "Conversation".into()
+        } else {
+            fallback
+        }
     }
 
     pub(super) fn send_draft_preview(&self, model: &Model, id: &ConversationId) -> Option<String> {
@@ -239,9 +252,20 @@ impl Window {
             .and_then(|row| self.rows.borrow().get(row.index() as usize).cloned());
         let model = self.model.borrow();
         self.sync_account_dropdown(&model);
-        self.sidebar_previews.borrow_mut().clear();
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
+        let previous = self.sidebar_previews.take();
+        let mut reusable = BTreeMap::new();
+        // Search results also contain headings, contacts and individual message hits.
+        if model.query.is_empty()
+            && model.hits.is_empty()
+            && previous.len() == self.rows.borrow().len()
+        {
+            for preview in previous {
+                reusable.insert(preview.conversation.clone(), preview);
+            }
+        } else {
+            while let Some(child) = self.list.first_child() {
+                self.list.remove(&child);
+            }
         }
         let mut rows = Vec::new();
         let query = model.query.to_lowercase();
@@ -264,7 +288,7 @@ impl Window {
             let archived = settings.is_some_and(|setting| setting.archived);
             match self.chat_filter.selected() {
                 0 => !archived,
-                1 => model.unread_marker(&conversation.id),
+                1 => model.unread_marker(conversation),
                 2 => archived,
                 _ => true,
             }
@@ -280,6 +304,17 @@ impl Window {
                 std::cmp::Reverse(c.last_activity_at),
             )
         });
+        if !reusable.is_empty() {
+            let visible: BTreeSet<_> = conversations.iter().map(|c| &c.id).collect();
+            reusable.retain(|id, preview| {
+                if visible.contains(id) {
+                    true
+                } else {
+                    self.list.remove(&preview.row);
+                    false
+                }
+            });
+        }
         let mut conversation_heading = false;
         let mut conversation_matches = 0;
         for conversation in conversations {
@@ -291,7 +326,7 @@ impl Window {
                     continue;
                 }
             }
-            let title = self.conversation_label(&model, &conversation.id);
+            let title = self.chat_title(conversation);
             if !query.is_empty() && !conversation_heading {
                 self.sidebar_heading("Conversations");
                 rows.push(SidebarItem::Heading);
@@ -299,15 +334,40 @@ impl Window {
             }
             conversation_matches += 1;
             let preview = self.conversation_preview_text(&model, conversation);
-            let label = self.add_row(
-                &title,
+            let settings = model.settings.get(&conversation.id);
+            let appearance = ChatAppearance {
+                title,
+                date: sidebar_time(conversation.last_activity_at),
+                unread: model.unread_marker(conversation),
+                group: conversation.kind == ConversationKind::Group,
+                photos: self.photos.borrow().conversation_photos(conversation),
+                pinned: settings.is_some_and(|s| s.pinned),
+                muted: settings.is_some_and(|s| s.muted),
+            };
+            let index = rows.len() as i32;
+            rows.push(SidebarItem::Chat((conversation.id.clone(), None)));
+            if let Some(mut existing) = reusable.remove(&conversation.id) {
+                if existing.appearance == appearance {
+                    if existing.row.index() != index {
+                        self.list.remove(&existing.row);
+                        self.list.insert(&existing.row, index);
+                    }
+                    existing.text = preview.replace(['\n', '\t'], " ");
+                    self.sidebar_previews.borrow_mut().push(existing);
+                    continue;
+                }
+                self.list.remove(&existing.row);
+            }
+            let (row, label) = self.build_sidebar_row(
+                &appearance.title,
                 &preview,
-                model.unread_marker(&conversation.id),
-                conversation.last_activity_at,
-                conversation.kind == ConversationKind::Group,
-                self.photos.borrow().conversation_photos(conversation),
+                appearance.unread,
+                &appearance.date,
+                appearance.group,
+                appearance.photos.clone(),
             );
-            if let Some(settings) = model.settings.get(&conversation.id)
+            self.list.insert(&row, index);
+            if let Some(settings) = settings
                 && let Some(text) = label.parent().and_downcast::<gtk::Box>()
                 && let Some(top) = text.first_child().and_downcast::<gtk::Box>()
             {
@@ -332,11 +392,12 @@ impl Window {
                 }
             }
             self.sidebar_previews.borrow_mut().push(SidebarPreview {
+                row,
+                appearance,
                 conversation: conversation.id.clone(),
                 label: label.downgrade(),
                 text: preview.replace(['\n', '\t'], " "),
             });
-            rows.push(SidebarItem::Chat((conversation.id.clone(), None)));
         }
         if !query.is_empty() {
             let contacts = self.matching_contacts(&model.contacts, &terms);
@@ -356,11 +417,11 @@ impl Window {
                     address: address.clone(),
                     is_self: false,
                 };
-                self.add_row(
+                let (row, _) = self.build_sidebar_row(
                     &contact.display_name,
                     address.as_deref().unwrap_or("Contact details"),
                     false,
-                    None,
+                    "",
                     false,
                     self.photos
                         .borrow()
@@ -368,6 +429,7 @@ impl Window {
                         .into_iter()
                         .collect(),
                 );
+                self.list.append(&row);
                 rows.push(SidebarItem::Contact(contact));
             }
             if !model.hits.is_empty() {
@@ -376,11 +438,11 @@ impl Window {
             }
         }
         for hit in &model.hits {
-            self.add_row(
+            let (row, _) = self.build_sidebar_row(
                 &self.conversation_label(&model, &hit.message_id.conversation_id),
                 &hit.snippet,
                 false,
-                hit.sent_at,
+                &sidebar_time(hit.sent_at),
                 false,
                 self.photos
                     .borrow()
@@ -388,6 +450,7 @@ impl Window {
                     .into_iter()
                     .collect(),
             );
+            self.list.append(&row);
             rows.push(SidebarItem::Chat((
                 hit.message_id.conversation_id.clone(),
                 Some(hit.message_id.clone()),
@@ -419,15 +482,15 @@ impl Window {
         self.media.schedule(&self.window);
         self.render_typing();
     }
-    pub(super) fn add_row(
+    fn build_sidebar_row(
         &self,
         title: &str,
         subtitle: &str,
         unread: bool,
-        time: Option<i64>,
+        time: &str,
         group: bool,
         photos: Vec<std::sync::Arc<str>>,
-    ) -> gtk::Label {
+    ) -> (gtk::ListBoxRow, gtk::Label) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let avatar = adw::Avatar::new(40, Some(title), true);
         style_avatar(&avatar, title, group);
@@ -442,7 +505,7 @@ impl Window {
         heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
         heading.add_css_class("conversation-name");
         top.append(&heading);
-        let date = gtk::Label::new(Some(&sidebar_time(time)));
+        let date = gtk::Label::new(Some(time));
         date.add_css_class("conversation-time");
         top.append(&date);
         text.append(&top);
@@ -462,8 +525,9 @@ impl Window {
             dot.set_valign(gtk::Align::Center);
             row.append(&dot);
         }
-        self.list.append(&row);
-        detail
+        let wrapper = gtk::ListBoxRow::new();
+        wrapper.set_child(Some(&row));
+        (wrapper, detail)
     }
     pub(super) fn render_editor(&self) {
         self.updating.set(true);
@@ -803,7 +867,7 @@ impl Window {
         let unread = model
             .conversations
             .iter()
-            .filter(|conversation| model.unread_marker(&conversation.id))
+            .filter(|conversation| model.unread_marker(conversation))
             .count();
         self.window.set_title(Some(&if unread == 0 {
             "Handover Messages".into()

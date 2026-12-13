@@ -65,7 +65,20 @@ struct RecentThread {
     cursor: Option<String>,
 }
 
+#[derive(PartialEq)]
+struct ChatAppearance {
+    title: String,
+    date: String,
+    unread: bool,
+    group: bool,
+    photos: Vec<std::sync::Arc<str>>,
+    pinned: bool,
+    muted: bool,
+}
+
 struct SidebarPreview {
+    appearance: ChatAppearance,
+    row: gtk::ListBoxRow,
     conversation: ConversationId,
     label: glib::WeakRef<gtk::Label>,
     text: String,
