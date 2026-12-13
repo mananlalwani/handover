@@ -391,11 +391,15 @@ impl Route {
         if inputs.len() > 4096 {
             return Err(io::Error::other("too many audio streams"));
         }
+        let saved_count = self.journal.inputs.len();
         self.journal.inputs.retain(|index, saved| {
             inputs
                 .iter()
                 .any(|input| input.index == *index && input.matches(saved))
         });
+        if self.journal.inputs.len() != saved_count {
+            self.save()?;
+        }
         for input in inputs {
             if input.is_mirror(self.journal.mirror.as_ref()) {
                 continue;
@@ -414,8 +418,9 @@ impl Route {
                         .ok_or_else(|| io::Error::other("no laptop output available"))?;
                     self.run(&["move-sink-input", &input.index.to_string(), &destination])?;
                 }
-                self.journal.inputs.remove(&input.index);
-                self.save()?;
+                if self.journal.inputs.remove(&input.index).is_some() {
+                    self.save()?;
+                }
                 continue;
             }
             if input.sink == target.index {
@@ -510,11 +515,30 @@ impl Drop for Route {
     }
 }
 
+// A notification invalidates the complete routing snapshot. Keep draining
+// pactl during slow commands, retaining at most one follow-up reconciliation.
+fn read_route_events(reader: impl BufRead, changes: std::sync::mpsc::SyncSender<()>) {
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        if line.len() > 256 {
+            break;
+        }
+        if (line.contains(" on sink-input ") || line.contains(" on sink "))
+            && matches!(
+                changes.try_send(()),
+                Err(std::sync::mpsc::TrySendError::Disconnected(_))
+            )
+        {
+            break;
+        }
+    }
+}
+
 struct Group {
     users: usize,
     route: Arc<Mutex<Route>>,
     watcher: Child,
-    worker: Option<std::thread::JoinHandle<()>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Group {
@@ -526,7 +550,7 @@ impl Drop for Group {
             .store(false, Ordering::Release);
         let _ = self.watcher.kill();
         let _ = self.watcher.wait();
-        if let Some(worker) = self.worker.take() {
+        for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
     }
@@ -672,17 +696,15 @@ impl OutputRouter {
                 let _ = watcher.wait();
                 return Err(error);
             }
+            let (changes, pending) = std::sync::mpsc::sync_channel(1);
+            let reader = std::thread::spawn(move || {
+                read_route_events(io::BufReader::new(stdout), changes);
+            });
             let worker_route = route.clone();
             let worker = std::thread::spawn(move || {
-                let reader = io::BufReader::new(stdout);
-                for line in reader.lines() {
-                    let Ok(line) = line else { break };
-                    if !healthy.load(Ordering::Acquire) || line.len() > 256 {
-                        break;
-                    }
-                    if (line.contains(" on sink-input ") || line.contains(" on sink "))
-                        && worker_route.lock().unwrap().route_apps().is_err()
-                    {
+                for () in pending {
+                    let mut route = worker_route.lock().unwrap();
+                    if !healthy.load(Ordering::Acquire) || route.route_apps().is_err() {
                         break;
                     }
                 }
@@ -692,7 +714,7 @@ impl OutputRouter {
                 users: 0,
                 route,
                 watcher,
-                worker: Some(worker),
+                workers: vec![reader, worker],
             });
         }
         let group = inner.group.as_mut().unwrap();
@@ -1005,6 +1027,53 @@ mod tests {
                 if client.is_null() { None } else { Some(152) }
             );
         }
+    }
+
+    #[test]
+    fn route_notifications_coalesce_while_a_snapshot_is_pending() {
+        let (changes, pending) = std::sync::mpsc::sync_channel(1);
+        read_route_events(&b"Event 'change' on source #1\n"[..], changes.clone());
+        assert!(pending.try_recv().is_err());
+        let burst = "Event 'change' on sink-input #3\n".repeat(500);
+        read_route_events(burst.as_bytes(), changes.clone());
+        assert_eq!(pending.try_iter().count(), 1);
+        // A change during reconciliation must schedule a fresh snapshot.
+        read_route_events(&b"Event 'change' on sink #1\n"[..], changes);
+        assert_eq!(pending.iter().count(), 1);
+    }
+
+    #[test]
+    fn unchanged_routes_preserve_the_journal_and_departed_streams_are_pruned() {
+        use std::os::unix::fs::MetadataExt;
+        let server = Arc::new(FakeAudioServer::seeded(
+            vec![
+                app_input(11, 1, "selected.app"),
+                app_input(12, 1, "local.app"),
+            ],
+            vec![],
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let mut route = test_route(
+            server.clone(),
+            &dir,
+            AudioRoutingSettings {
+                source: selective(&["selected.app"]),
+                output: AudioOutputMode::Phone,
+                ..Default::default()
+            },
+        );
+        route.route_apps().unwrap();
+        let saved = std::fs::File::open(&route.path).unwrap();
+        route.route_apps().unwrap();
+        assert_eq!(
+            saved.metadata().unwrap().ino(),
+            std::fs::metadata(&route.path).unwrap().ino()
+        );
+        server.0.lock().unwrap().inputs.clear();
+        route.route_apps().unwrap();
+        let journal: Journal =
+            serde_json::from_slice(&std::fs::read(&route.path).unwrap()).unwrap();
+        assert!(journal.inputs.is_empty());
     }
 
     #[test]
