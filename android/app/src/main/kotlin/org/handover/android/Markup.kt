@@ -65,6 +65,7 @@ internal class MarkupView(context: Context, private val model: Markup) : View(co
     private val inverse = Matrix()
     private var stroke: Path? = null
     private val start = PointF()
+    private var cropPreview: Rect? = null
     private val border = Paint().apply { style = Paint.Style.STROKE; color = Color.BLUE; strokeWidth = model.pen.strokeWidth }
     var cropping = false
 
@@ -78,7 +79,7 @@ internal class MarkupView(context: Context, private val model: Markup) : View(co
         canvas.clipRect(0, 0, image.width, image.height)
         model.draw(canvas)
         stroke?.let { canvas.drawPath(it, model.pen) }
-        canvas.drawRect(model.crop, border)
+        canvas.drawRect(cropPreview ?: model.crop, border)
         canvas.restore()
     }
 
@@ -90,20 +91,26 @@ internal class MarkupView(context: Context, private val model: Markup) : View(co
         val y = point[1].coerceIn(0f, model.image.height.toFloat())
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cropPreview = null
                 start.set(x, y)
                 if (!cropping && model.strokes.size < 512) stroke = Path().apply { moveTo(x, y) }
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 if (cropping) {
                     val rect = Rect(start.x.toInt(), start.y.toInt(), x.toInt(), y.toInt()).apply { sort() }
-                    if (!rect.isEmpty) model.crop = rect
+                    cropPreview = rect.takeUnless { it.isEmpty }
                 } else stroke?.lineTo(x, y)
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    cropPreview?.let { model.crop = it }
+                    cropPreview = null
                     stroke?.let(model.strokes::add)
                     stroke = null
                 }
             }
-            MotionEvent.ACTION_CANCEL -> stroke = null
+            MotionEvent.ACTION_CANCEL -> {
+                cropPreview = null
+                stroke = null
+            }
         }
         invalidate()
         return true
