@@ -471,6 +471,8 @@ impl Window {
     }
 
     pub(super) fn render_thread(self: &Rc<Self>) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new("render_thread");
         let generation = self.render_revision.get() + 1;
         self.render_revision.set(generation);
         self.restoring.set(true);

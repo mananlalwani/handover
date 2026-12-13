@@ -131,6 +131,9 @@ pub struct Window {
     list: gtk::ListBox,
     rows: RefCell<Vec<SidebarItem>>,
     sidebar_previews: RefCell<Vec<SidebarPreview>>,
+    sidebar_adjustment: gtk::Adjustment,
+    sidebar_view_pending: Cell<bool>,
+    emoji_chooser: RefCell<Option<(gtk::EmojiChooser, glib::SignalHandlerId)>>,
     sidebar_timer: RefCell<Option<glib::SourceId>>,
     filter: RefCell<Option<MessagingAccountId>>,
     title: gtk::Label,
@@ -491,11 +494,9 @@ fn build_composer() -> ComposerWidgets {
     record_voice.add_css_class("flat");
     record_voice.add_css_class("circular");
     record_voice.set_valign(gtk::Align::Center);
-    let emoji_chooser = gtk::EmojiChooser::new();
     let emoji_button = gtk::MenuButton::builder()
         .icon_name("face-smile-symbolic")
         .tooltip_text("Insert emoji")
-        .popover(&emoji_chooser)
         .valign(gtk::Align::Center)
         .build();
     emoji_button.add_css_class("flat");
@@ -513,16 +514,6 @@ fn build_composer() -> ComposerWidgets {
         .left_margin(8)
         .right_margin(8)
         .build();
-    let compose_weak = compose.downgrade();
-    emoji_chooser.connect_emoji_picked(move |_, emoji| {
-        if let Some(compose) = compose_weak.upgrade()
-            && compose.is_sensitive()
-            && compose.is_editable()
-        {
-            compose.buffer().insert_at_cursor(emoji);
-            compose.grab_focus();
-        }
-    });
     compose.set_tooltip_text(Some("Enter to send · Shift+Enter for a new line"));
     let compose_scroll = gtk::ScrolledWindow::builder()
         .min_content_height(18)
@@ -800,6 +791,9 @@ impl Window {
             list: sidebar.list,
             rows: RefCell::new(vec![]),
             sidebar_previews: RefCell::new(vec![]),
+            sidebar_adjustment: sidebar.scroll.vadjustment(),
+            sidebar_view_pending: Cell::default(),
+            emoji_chooser: RefCell::default(),
             sidebar_timer: RefCell::new(None),
             filter: RefCell::new(None),
             title: header.title,
@@ -916,10 +910,17 @@ impl Window {
 
     fn wire_sidebar_signals(self: &Rc<Self>, sidebar_scroll: &gtk::ScrolledWindow) {
         let weak = Rc::downgrade(self);
+        sidebar_scroll.vadjustment().connect_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.queue_sidebar_view();
+            }
+        });
+        let weak = Rc::downgrade(self);
         sidebar_scroll
             .vadjustment()
             .connect_value_changed(move |_| {
                 if let Some(this) = weak.upgrade() {
+                    this.queue_sidebar_view();
                     this.media.refresh();
                 }
             });
@@ -1237,7 +1238,46 @@ impl Window {
         self.wire_composer_signals(cancel_reply);
     }
 
+    // One lazily populated native picker per window. Remove the previous
+    // callback before reparenting so insertion and reactions never overlap.
+    fn bind_emoji(
+        self: &Rc<Self>,
+        button: &gtk::MenuButton,
+        picked: impl Fn(&Rc<Self>, &str) + 'static,
+    ) {
+        let weak = Rc::downgrade(self);
+        let picked = Rc::new(picked);
+        button.set_create_popup_func(move |button| {
+            let Some(this) = weak.upgrade() else { return };
+            let chooser = if let Some((chooser, signal)) = this.emoji_chooser.take() {
+                chooser.disconnect(signal);
+                if let Some(owner) = chooser.parent().and_downcast::<gtk::MenuButton>() {
+                    owner.set_popover(gtk::Popover::NONE);
+                }
+                chooser
+            } else {
+                gtk::EmojiChooser::new()
+            };
+            let weak = weak.clone();
+            let picked = picked.clone();
+            let signal = chooser.connect_emoji_picked(move |chooser, emoji| {
+                chooser.popdown();
+                if let Some(this) = weak.upgrade() {
+                    picked(&this, emoji);
+                }
+            });
+            button.set_popover(Some(&chooser));
+            this.emoji_chooser.replace(Some((chooser, signal)));
+        });
+    }
+
     fn wire_composer_signals(self: &Rc<Self>, cancel_reply: &gtk::Button) {
+        self.bind_emoji(&self.emoji_button, |this, emoji| {
+            if this.compose.is_sensitive() && this.compose.is_editable() {
+                this.compose.buffer().insert_at_cursor(emoji);
+                this.compose.grab_focus();
+            }
+        });
         let weak = Rc::downgrade(self);
         self.compose.buffer().connect_changed(move |_| {
             if let Some(this) = weak.upgrade() {

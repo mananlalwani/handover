@@ -1,5 +1,13 @@
 use super::*;
 
+pub(super) struct NotificationRow {
+    note: Notification,
+    device: Option<String>,
+    ready: bool,
+    busy: bool,
+    row: gtk::Box,
+}
+
 impl Window {
     pub(super) fn button(
         self: &Rc<Self>,
@@ -187,6 +195,7 @@ impl Window {
     }
     pub(super) fn notifications(self: &Rc<Self>) {
         self.notification_drafts();
+        let previous = self.notification_rows.take();
         let model = self.model.borrow();
         let query = self.search.text().to_lowercase();
         let mut notes = model
@@ -194,9 +203,10 @@ impl Window {
             .values()
             .filter(|n| {
                 self.matches_device(&n.id.device_id)
-                    && format!("{} {} {}", n.app_name, n.title, n.body)
-                        .to_lowercase()
-                        .contains(&query)
+                    && (query.is_empty()
+                        || format!("{} {} {}", n.app_name, n.title, n.body)
+                            .to_lowercase()
+                            .contains(&query))
             })
             .collect::<Vec<_>>();
         notes.sort_by(|a, b| (&a.app_name, &a.id).cmp(&(&b.app_name, &b.id)));
@@ -218,7 +228,30 @@ impl Window {
         }
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("notification-list");
-        for note in notes.iter().take(100) {
+        let mut previous = previous;
+        for &note in notes.iter().take(100) {
+            let device = self
+                .selected
+                .borrow()
+                .is_none()
+                .then(|| model.name(&note.id.device_id));
+            let ready = model.ready(&note.id.device_id);
+            let busy = self.busy();
+            if let Some(existing) = previous.remove(&note.id)
+                && existing.note == *note
+                && existing.device == device
+                && existing.ready == ready
+                && existing.busy == busy
+            {
+                if let Some(parent) = existing.row.parent().and_downcast::<gtk::Box>() {
+                    parent.remove(&existing.row);
+                }
+                list.append(&existing.row);
+                self.notification_rows
+                    .borrow_mut()
+                    .insert(note.id.clone(), existing);
+                continue;
+            }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             row.add_css_class("notification-item");
             let initials = note
@@ -327,6 +360,16 @@ impl Window {
             }
             row.append(&content);
             list.append(&row);
+            self.notification_rows.borrow_mut().insert(
+                note.id.clone(),
+                NotificationRow {
+                    note: note.clone(),
+                    device,
+                    ready,
+                    busy,
+                    row,
+                },
+            );
         }
         self.body.append(&list);
         if notes.len() > 100 {
@@ -827,66 +870,72 @@ impl Window {
         if !contacts.is_empty() {
             self.body.append(&list);
         }
-        for contact in contacts.iter().take(100) {
-            let device = if self.selected.borrow().is_none() {
-                model.name(&contact.device_id)
-            } else {
-                String::new()
-            };
-            let card = card(&contact.display_name, &device);
-            card.add_css_class("contact-row");
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            let avatar = contact_images::avatar(&contact.display_name, 42);
-            contact_images::load_photo(
-                &avatar,
-                &format!("{}:{}", contact.device_id, contact.local_id),
-                contact.photo.as_deref(),
-            );
-            row.append(&avatar);
-            card.set_hexpand(true);
-            row.append(&card);
-            for address in contact.phones.iter().chain(&contact.emails) {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                let label = text(address, "body-copy");
-                label.set_hexpand(true);
-                label.set_selectable(true);
-                row.append(&label);
-                let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
-                copy.set_tooltip_text(Some("Copy"));
-                copy.update_property(&[gtk::accessible::Property::Label("Copy address")]);
-                copy.add_css_class("flat");
-                let value = address.clone();
-                let clipboard = self.window.clipboard();
-                copy.connect_clicked(move |_| clipboard.set_text(&value));
-                row.append(&copy);
-                if contact.phones.contains(address)
-                    && let Some(number) = dial_number(address)
-                {
-                    let call = gtk::Button::with_label("Call…");
-                    call.set_sensitive(
-                        model.ready(&contact.device_id)
-                            && model
-                                .calls
-                                .get(&contact.device_id)
-                                .is_some_and(|c| c.controls.contains(&CallAction::Place))
-                            && !self.busy(),
-                    );
-                    let weak = Rc::downgrade(self);
-                    let id = contact.device_id.clone();
-                    call.connect_clicked(move |_| {
-                        if let Some(this) = weak.upgrade() {
-                            this.select_device(Some(id.clone()));
-                            this.dial_address.replace(number.clone());
-                            this.navigate(Page::Calls);
-                        }
-                    });
-                    row.append(&call);
+        self.windowed_rows(
+            &list,
+            contacts.iter().take(100).map(|c| (**c).clone()).collect(),
+            106,
+            |this, contact| {
+                let model = this.model.borrow();
+                let device = if this.selected.borrow().is_none() {
+                    model.name(&contact.device_id)
+                } else {
+                    String::new()
+                };
+                let card = card(&contact.display_name, &device);
+                card.add_css_class("contact-row");
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                let avatar = contact_images::avatar(&contact.display_name, 42);
+                contact_images::load_photo(
+                    &avatar,
+                    &format!("{}:{}", contact.device_id, contact.local_id),
+                    contact.photo.as_deref(),
+                );
+                row.append(&avatar);
+                card.set_hexpand(true);
+                row.append(&card);
+                for address in contact.phones.iter().chain(&contact.emails) {
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    let label = text(address, "body-copy");
+                    label.set_hexpand(true);
+                    label.set_selectable(true);
+                    row.append(&label);
+                    let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+                    copy.set_tooltip_text(Some("Copy"));
+                    copy.update_property(&[gtk::accessible::Property::Label("Copy address")]);
+                    copy.add_css_class("flat");
+                    let value = address.clone();
+                    let clipboard = this.window.clipboard();
+                    copy.connect_clicked(move |_| clipboard.set_text(&value));
+                    row.append(&copy);
+                    if contact.phones.contains(address)
+                        && let Some(number) = dial_number(address)
+                    {
+                        let call = gtk::Button::with_label("Call…");
+                        call.set_sensitive(
+                            model.ready(&contact.device_id)
+                                && model
+                                    .calls
+                                    .get(&contact.device_id)
+                                    .is_some_and(|c| c.controls.contains(&CallAction::Place))
+                                && !this.busy(),
+                        );
+                        let weak = Rc::downgrade(this);
+                        let id = contact.device_id.clone();
+                        call.connect_clicked(move |_| {
+                            if let Some(this) = weak.upgrade() {
+                                this.select_device(Some(id.clone()));
+                                this.dial_address.replace(number.clone());
+                                this.navigate(Page::Calls);
+                            }
+                        });
+                        row.append(&call);
+                    }
+                    card.append(&row);
                 }
-                card.append(&row);
-            }
-            row.add_css_class("contact-with-avatar");
-            list.append(&row);
-        }
+                row.add_css_class("contact-with-avatar");
+                row
+            },
+        );
         if contacts.is_empty() {
             self.body.append(&empty(
                 "avatar-default-symbolic",
@@ -1095,30 +1144,43 @@ impl Window {
                 serde_json::json!({"type":"handover-pairing", "version":1, "channel":info.channel,
                 "fingerprint":info.fingerprint, "endpoints":info.endpoints})
                 .to_string();
-            if let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) {
-                // Render whole pixels at the displayed size so filtering cannot blur modules.
-                let scale = 4;
-                let width = (code.width() + 8) * scale;
-                let mut pixels = vec![255u8; width * width * 3];
-                for y in 0..code.width() {
-                    for x in 0..code.width() {
-                        if code[(x, y)] == qrcode::Color::Dark {
-                            for dy in 0..scale {
-                                let offset = (((y + 4) * scale + dy) * width + (x + 4) * scale) * 3;
-                                pixels[offset..offset + scale * 3].fill(0);
+            if self
+                .pairing_qr
+                .borrow()
+                .as_ref()
+                .is_none_or(|(key, _)| key != &payload)
+            {
+                self.pairing_qr.take();
+                if let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) {
+                    // Render whole pixels at the displayed size so filtering cannot blur modules.
+                    let scale = 4;
+                    let width = (code.width() + 8) * scale;
+                    let mut pixels = vec![255u8; width * width * 3];
+                    for y in 0..code.width() {
+                        for x in 0..code.width() {
+                            if code[(x, y)] == qrcode::Color::Dark {
+                                for dy in 0..scale {
+                                    let offset =
+                                        (((y + 4) * scale + dy) * width + (x + 4) * scale) * 3;
+                                    pixels[offset..offset + scale * 3].fill(0);
+                                }
                             }
                         }
                     }
+                    let texture = gtk::gdk::MemoryTexture::new(
+                        width as i32,
+                        width as i32,
+                        gtk::gdk::MemoryFormat::R8g8b8,
+                        &glib::Bytes::from_owned(pixels),
+                        width * 3,
+                    );
+                    self.pairing_qr.replace(Some((payload, texture)));
                 }
-                let texture = gtk::gdk::MemoryTexture::new(
-                    width as i32,
-                    width as i32,
-                    gtk::gdk::MemoryFormat::R8g8b8,
-                    &glib::Bytes::from_owned(pixels),
-                    width * 3,
-                );
-                let picture = gtk::Picture::for_paintable(&texture);
-                picture.set_size_request(width as i32, width as i32);
+            }
+            if let Some((_, texture)) = self.pairing_qr.borrow().as_ref() {
+                let width = texture.width();
+                let picture = gtk::Picture::for_paintable(texture);
+                picture.set_size_request(width, width);
                 picture.set_content_fit(gtk::ContentFit::Contain);
                 picture.set_can_shrink(false);
                 picture.set_halign(gtk::Align::Start);

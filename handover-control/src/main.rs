@@ -3,6 +3,8 @@ mod messages;
 mod model;
 mod phone_viewer;
 mod remote_consent;
+#[cfg(test)]
+mod trace;
 mod ui;
 use adw::prelude::*;
 fn main() -> gtk::glib::ExitCode {

@@ -190,6 +190,7 @@ fn baseline() -> ServerPayload {
 }
 #[track_caller]
 fn spin(mut condition: impl FnMut() -> bool) {
+    let _span = crate::trace::Span::new(format!("wait {}", std::panic::Location::caller().line()));
     let end = Instant::now() + Duration::from_secs(8);
     while !condition() {
         while glib::MainContext::default().pending() {
@@ -494,6 +495,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         .application_id("org.handover.ControlTest")
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
+    let startup = crate::trace::Span::new("window to connected");
     let ui = Window::new(&app);
     ui.window.set_default_size(
         std::env::var("HANDOVER_CONTROL_TEST_WIDTH")
@@ -510,6 +512,11 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
             && ui.pending.borrow().is_empty()
             && has_text(&ui.phone_pane, "81%")
     });
+    drop(startup);
+    if std::env::var_os("HANDOVER_TRACE_LARGE").is_some() {
+        trace_large_lists(&ui);
+        return;
+    }
     assert!(has_text(&ui.phone_pane, "81%"));
     assert!(received.try_recv().is_err());
     assert_eq!(*ui.selected.borrow(), Some(device(true).id));
@@ -1092,6 +1099,9 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
             .find_map(|w| w.downcast::<gtk::ProgressBar>().ok())
             .unwrap()
     };
+    let original_progress = progress();
+    ui.render();
+    assert_eq!(original_progress, progress());
     assert_eq!(progress().fraction(), 0.37);
     assert_eq!(progress().text().as_deref(), Some("37 / 100"));
     // Reply drafts live independently of rebuilt notification rows and never send on open.
@@ -1437,6 +1447,21 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         .unwrap();
     assert!(!qr.is_expanded(), "The QR code starts hidden");
     qr.set_expanded(true);
+    let texture = || ui.pairing_qr.borrow().as_ref().unwrap().1.clone();
+    let original = texture();
+    ui.render();
+    assert_eq!(original, texture());
+    let info = ui.model.borrow().pairing_info.clone();
+    ui.model
+        .borrow_mut()
+        .pairing_info
+        .as_mut()
+        .unwrap()
+        .endpoints
+        .push("192.0.2.2:1739".into());
+    ui.render();
+    assert_ne!(original, texture());
+    ui.model.borrow_mut().pairing_info = info;
     ui.render();
     let qr = descendants(&ui.body)
         .into_iter()
@@ -2172,4 +2197,81 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     }
     assert!(root.is_dir());
     ui.window.close();
+}
+
+fn trace_large_lists(ui: &Rc<Window>) {
+    let mut model = ui.model.borrow_mut();
+    let seed = model.contacts[0].clone();
+    model.contacts = (0..5000)
+        .map(|i| {
+            let mut c = seed.clone();
+            c.local_id = i.to_string();
+            c.display_name = format!("Person {i:04}");
+            c.photo = None;
+            c
+        })
+        .collect();
+    model.notifications = (0..100)
+        .map(|i| {
+            let mut n = note(true);
+            n.id = NotificationId::new(device(true).id, format!("note-{i}"));
+            (n.id.clone(), n)
+        })
+        .collect();
+    model.clipboard_history = Some(
+        (0..100)
+            .map(|i| handover_ipc::ClipboardHistoryEntry {
+                id: i,
+                text: format!("Synthetic clipboard {i}"),
+                pinned: false,
+                created_at_ms: 1800000000001,
+            })
+            .collect(),
+    );
+    drop(model);
+    for (page, count, query) in [
+        (Page::Overview, 0, ""),
+        (Page::Connection, 0, ""),
+        (Page::Calls, 0, ""),
+        (Page::Sharing, 0, ""),
+        (Page::Media, 0, ""),
+        (Page::Settings, 0, ""),
+        (Page::Clipboard, 100, ""),
+        (Page::Notifications, 100, ""),
+        (Page::Notifications, 100, "missing"),
+        (Page::Contacts, 5000, ""),
+        (Page::Contacts, 5000, "missing"),
+        (Page::Contacts, 5000, "person 01"),
+        (Page::PhoneFiles, 50, ""),
+        (Page::PhoneFiles, 500, ""),
+        (Page::PhoneFiles, 1000, "missing"),
+        (Page::PhoneFiles, 1000, ""),
+    ] {
+        if page == Page::PhoneFiles {
+            ui.folder_entries.replace(
+                (0..count)
+                    .map(|i| FilesystemEntry {
+                        name: format!("file-{i}.jpg"),
+                        directory: false,
+                        size: Some(256),
+                    })
+                    .collect(),
+            );
+        }
+        ui.page.set(page);
+        ui.search.set_text(query);
+        ui.render();
+        for _ in 0..7 {
+            let _span = crate::trace::Span::new(format!("stress {page:?} {count} {query}"));
+            ui.render();
+        }
+    }
+    let scroll = ui.scroll.vadjustment();
+    spin(|| scroll.upper() > 30000.0 && !ui.scheduled.get());
+    assert!(has_text(&ui.body, "file-0.jpg"));
+    assert!(!has_text(&ui.body, "file-999.jpg"));
+    scroll.set_value(scroll.upper());
+    spin(|| has_text(&ui.body, "file-999.jpg"));
+    scroll.set_value(0.0);
+    spin(|| has_text(&ui.body, "file-0.jpg"));
 }

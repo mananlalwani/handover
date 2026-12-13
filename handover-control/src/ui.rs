@@ -25,6 +25,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod viewport;
 
 pub(super) fn download_failure(reason: FileDownloadFailure) -> &'static str {
     match reason {
@@ -138,6 +139,10 @@ pub struct Window {
     notice_generation: Cell<u64>,
     progress_refresh: Cell<bool>,
     download_section: RefCell<Option<phone_files::DownloadSection>>,
+    viewport: RefCell<Option<viewport::Viewport>>,
+    viewport_pending: Cell<bool>,
+    notification_rows: RefCell<BTreeMap<NotificationId, pages::NotificationRow>>,
+    pairing_qr: RefCell<Option<(String, gtk::gdk::MemoryTexture)>>,
     download_refresh: Cell<bool>,
     close_confirmed: Cell<bool>,
     close_prompt: Cell<bool>,
@@ -365,6 +370,10 @@ impl Window {
             notice_generation: Cell::new(0),
             progress_refresh: Cell::new(false),
             download_section: RefCell::default(),
+            viewport: RefCell::default(),
+            viewport_pending: Cell::default(),
+            notification_rows: RefCell::default(),
+            pairing_qr: RefCell::default(),
             download_refresh: Cell::new(false),
             close_confirmed: Cell::new(false),
             close_prompt: Cell::new(false),
@@ -372,6 +381,7 @@ impl Window {
             scheduled: Cell::new(false),
             messages_window: RefCell::new(None),
         });
+        this.watch_viewport();
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
             let mut turn = std::time::Instant::now();
@@ -539,6 +549,8 @@ impl Window {
         self.selected.replace(selected);
     }
     fn navigate(self: &Rc<Self>, page: Page) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new(format!("navigate {page:?}"));
         self.page.set(page);
         self.search.set_text("");
         self.scroll.vadjustment().set_value(0.0);
@@ -649,6 +661,8 @@ impl Window {
         }
     }
     fn event(self: &Rc<Self>, event: Event) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new("event");
         let mut rebuild = true;
         match event {
             Event::Connected(snapshot) => {
@@ -1169,6 +1183,8 @@ impl Window {
         self.render_inner(true);
     }
     fn render_inner(self: &Rc<Self>, rebuild: bool) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new(format!("render {:?} {rebuild}", self.page.get()));
         self.rendering.set(true);
         let model = self.model.borrow();
         if self
@@ -1323,6 +1339,10 @@ impl Window {
         if !rebuild {
             self.rendering.set(false);
             return;
+        }
+        self.viewport.take();
+        if self.page.get() != Page::Notifications {
+            self.notification_rows.borrow_mut().clear();
         }
         self.download_section.take();
         while let Some(child) = self.body.first_child() {

@@ -79,6 +79,7 @@ fn native_window_round_trips_real_frontend_actions() {
         .build();
     app.register(None::<&gtk::gio::Cancellable>)
         .expect("register test application");
+    let startup = crate::trace::Span::new("window to connected");
     let ui = Window::new(&app);
     if let Ok(width) = std::env::var("HANDOVER_MESSAGES_TEST_WIDTH") {
         ui.window
@@ -86,6 +87,7 @@ fn native_window_round_trips_real_frontend_actions() {
     }
     ui.window.present();
     pump_until(|| ui.model.borrow().connected, "fake daemon connection");
+    drop(startup);
     ui.open(id(), None);
     pump_until(
         || ui.model.borrow().selected.as_ref() == Some(&id()),
@@ -615,7 +617,9 @@ fn native_window_round_trips_real_frontend_actions() {
         .borrow_mut()
         .conversations
         .extend(background_conversations.clone());
+    let inventory = crate::trace::Span::new("populate 426 chats");
     ui.render_sidebar();
+    drop(inventory);
     let unchanged = background_conversations[150].id.clone();
     let unchanged_row = || {
         ui.sidebar_previews
@@ -627,6 +631,10 @@ fn native_window_round_trips_real_frontend_actions() {
             .clone()
     };
     let original_row = unchanged_row();
+    assert!(
+        original_row.child().is_none(),
+        "distant avatars are deferred"
+    );
     let row_before_burst = ui.list.selected_row();
     let thread_revision = ui.render_revision.get();
     for index in 0..100 {
@@ -657,13 +665,22 @@ fn native_window_round_trips_real_frontend_actions() {
         "unrelated updates must preserve chat widgets"
     );
     assert!(
-        find_widget(ui.list.upcast_ref(), &|widget| {
-            widget
-                .downcast_ref::<gtk::Label>()
-                .is_some_and(|label| label.text() == "Updated background chat 99")
-        })
-        .is_some(),
-        "coalescing must retain the last inventory update"
+        ui.sidebar_previews
+            .borrow()
+            .iter()
+            .any(|p| p.appearance.title == "Updated background chat 99")
+    );
+    wait_for_layout(&ui.window);
+    ui.sidebar_adjustment
+        .set_value(f64::from(original_row.allocation().y()));
+    pump_until(
+        || original_row.child().is_some(),
+        "scroll materializes distant chat",
+    );
+    ui.sidebar_adjustment.set_value(0.0);
+    pump_until(
+        || original_row.child().is_none(),
+        "scroll releases distant chat",
     );
     assert_eq!(ui.model.borrow().selected.as_ref(), Some(&id()));
     // A newly active chat moves ahead of the others without rebuilding its neighbors.
@@ -2002,16 +2019,43 @@ fn native_window_round_trips_real_frontend_actions() {
     .expect("full emoji reaction picker")
     .downcast::<gtk::MenuButton>()
     .unwrap();
+    let painted = Rc::new(Cell::new(false));
+    let painted_signal = painted.clone();
+    let first_frame = RefCell::new(crate::trace::Span::new("emoji first paint"));
+    let popup_time = crate::trace::Span::new("emoji popup call");
     more_reactions.popup();
+    drop(popup_time);
     let chooser = more_reactions
         .popover()
         .unwrap()
         .downcast::<gtk::EmojiChooser>()
         .expect("native emoji chooser with search and categories");
-    pump_until(|| chooser.is_visible(), "full emoji picker opens");
+    let clock = chooser.frame_clock().unwrap();
+    let frame = clock.connect_after_paint(move |_| {
+        first_frame.take();
+        painted_signal.set(true);
+    });
+    pump_until(
+        || painted.get() && chooser.is_visible(),
+        "full emoji picker opens",
+    );
+    clock.disconnect(frame);
     for emoji in ["🦊", "👩🏽‍💻", "🇺🇸"] {
-        actions.popup();
-        more_reactions.popup();
+        if emoji == "🇺🇸" {
+            ui.emoji_button.popup();
+            assert_eq!(
+                ui.emoji_button.popover().unwrap(),
+                chooser.clone().upcast::<gtk::Popover>()
+            );
+            assert!(more_reactions.popover().is_none());
+            ui.emoji_button.popdown();
+            pump_until(|| !chooser.is_visible(), "composer releases picker");
+        }
+        if !chooser.is_visible() {
+            actions.popup();
+            let _popup_time = crate::trace::Span::new("emoji repeat popup call");
+            more_reactions.popup();
+        }
         chooser.emit_by_name::<()>("emoji-picked", &[&emoji]);
         pump_until(
             || {

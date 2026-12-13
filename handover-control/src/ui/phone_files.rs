@@ -576,103 +576,114 @@ impl Window {
             } else {
                 let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 list.add_css_class("detail-list");
-                for entry in &filtered {
-                    let source = if path_now == "." {
-                        entry.name.clone()
-                    } else {
-                        format!("{path_now}/{}", entry.name)
-                    };
-                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                    row.add_css_class("settings-row");
-                    row.append(&gtk::Image::from_icon_name(if entry.directory {
-                        "folder-symbolic"
-                    } else {
-                        "text-x-generic-symbolic"
-                    }));
-                    if let Some((summary, clear, download)) = selection_controls.clone() {
-                        let check = gtk::CheckButton::new();
-                        check.set_active(self.file_selection.borrow().contains_key(&source));
-                        check.set_sensitive(
-                            self.file_selection.borrow().contains_key(&source)
-                                || self.file_selection.borrow().len() < 32,
-                        );
-                        let weak = Rc::downgrade(self);
-                        let key = source.clone();
-                        let kind = if entry.directory {
-                            FileDownloadKind::Directory
+                let id = id.clone();
+                let actions = actions.clone();
+                let path_now = path_now.clone();
+                self.windowed_rows(
+                    &list,
+                    filtered.into_iter().cloned().collect(),
+                    60,
+                    move |this, entry| {
+                        let source = if path_now == "." {
+                            entry.name.clone()
                         } else {
-                            FileDownloadKind::File
+                            format!("{path_now}/{}", entry.name)
                         };
-                        check.connect_toggled(move |c| {
-                            if let Some(this) = weak.upgrade() {
-                                let mut s = this.file_selection.borrow_mut();
-                                let was_full = s.len() >= 32;
-                                if c.is_active() {
-                                    if s.len() < 32 || s.contains_key(&key) {
-                                        s.insert(key.clone(), kind);
-                                    }
-                                } else {
-                                    s.remove(&key);
-                                }
-                                let count = s.len();
-                                drop(s);
-                                summary.set_text(&format!("{count} selected (up to 32)"));
-                                clear.set_sensitive(count > 0);
-                                download.set_sensitive(ready && count > 0 && can_download);
-                                // Only crossing the limit changes the other checkboxes.
-                                if was_full != (count >= 32) || (was_full && c.is_active()) {
-                                    this.schedule();
-                                }
-                            }
-                        });
-                        row.append(&check);
-                    }
-                    let name = text(&entry.name, "body-copy");
-                    name.set_hexpand(true);
-                    row.append(&name);
-                    if let Some(size) = entry.size {
-                        row.append(&text(&Self::human_bytes(size), "card-subtitle"));
-                    }
-                    if entry.directory
-                        && !entry.name.contains(['/', '\\'])
-                        && entry.name != "."
-                        && entry.name != ".."
-                    {
-                        let button = gtk::Button::with_label("Open");
-                        button.set_sensitive(ready);
-                        let weak = Rc::downgrade(self);
-                        let target = id.clone();
-                        let child = source.clone();
-                        button.connect_clicked(move |_| {
-                            if let Some(this) = weak.upgrade() {
-                                this.browse_folder(target.clone(), child.clone(), None);
-                            }
-                        });
-                        row.append(&button);
-                    }
-                    if !entry.directory
-                        && can_download
-                        && !entry.name.contains(['/', '\\'])
-                        && entry.name != "."
-                        && entry.name != ".."
-                    {
-                        let action = actions.get(&source).copied().unwrap_or(Some("Download"));
-                        if let Some(action) = action {
-                            let download = gtk::Button::with_label(action);
-                            download.set_sensitive(ready);
-                            let weak = Rc::downgrade(self);
-                            let target = id.clone();
-                            let src = source.clone();
-                            download.connect_clicked(move |_| {
+                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                        row.add_css_class("settings-row");
+                        row.append(&gtk::Image::from_icon_name(if entry.directory {
+                            "folder-symbolic"
+                        } else {
+                            "text-x-generic-symbolic"
+                        }));
+                        if let Some((summary, clear, download)) = selection_controls.clone() {
+                            let check = gtk::CheckButton::new();
+                            check.set_active(this.file_selection.borrow().contains_key(&source));
+                            check.set_sensitive(
+                                this.file_selection.borrow().contains_key(&source)
+                                    || this.file_selection.borrow().len() < 32,
+                            );
+                            let weak = Rc::downgrade(this);
+                            let key = source.clone();
+                            let kind = if entry.directory {
+                                FileDownloadKind::Directory
+                            } else {
+                                FileDownloadKind::File
+                            };
+                            check.connect_toggled(move |c| {
                                 if let Some(this) = weak.upgrade() {
-                                    this.request(Request::Download(target.clone(), src.clone()));
+                                    let mut s = this.file_selection.borrow_mut();
+                                    let was_full = s.len() >= 32;
+                                    if c.is_active() {
+                                        if s.len() < 32 || s.contains_key(&key) {
+                                            s.insert(key.clone(), kind);
+                                        }
+                                    } else {
+                                        s.remove(&key);
+                                    }
+                                    let count = s.len();
+                                    drop(s);
+                                    summary.set_text(&format!("{count} selected (up to 32)"));
+                                    clear.set_sensitive(count > 0);
+                                    download.set_sensitive(ready && count > 0 && can_download);
+                                    // Only crossing the limit changes the other checkboxes.
+                                    if was_full != (count >= 32) || (was_full && c.is_active()) {
+                                        this.schedule();
+                                    }
                                 }
                             });
-                            row.append(&download);
+                            row.append(&check);
                         }
-                    }
-                    list.append(&row);
-                }
+                        let name = text(&entry.name, "body-copy");
+                        name.set_hexpand(true);
+                        row.append(&name);
+                        if let Some(size) = entry.size {
+                            row.append(&text(&Self::human_bytes(size), "card-subtitle"));
+                        }
+                        if entry.directory
+                            && !entry.name.contains(['/', '\\'])
+                            && entry.name != "."
+                            && entry.name != ".."
+                        {
+                            let button = gtk::Button::with_label("Open");
+                            button.set_sensitive(ready);
+                            let weak = Rc::downgrade(this);
+                            let target = id.clone();
+                            let child = source.clone();
+                            button.connect_clicked(move |_| {
+                                if let Some(this) = weak.upgrade() {
+                                    this.browse_folder(target.clone(), child.clone(), None);
+                                }
+                            });
+                            row.append(&button);
+                        }
+                        if !entry.directory
+                            && can_download
+                            && !entry.name.contains(['/', '\\'])
+                            && entry.name != "."
+                            && entry.name != ".."
+                        {
+                            let action = actions.get(&source).copied().unwrap_or(Some("Download"));
+                            if let Some(action) = action {
+                                let download = gtk::Button::with_label(action);
+                                download.set_sensitive(ready);
+                                let weak = Rc::downgrade(this);
+                                let target = id.clone();
+                                let src = source.clone();
+                                download.connect_clicked(move |_| {
+                                    if let Some(this) = weak.upgrade() {
+                                        this.request(Request::Download(
+                                            target.clone(),
+                                            src.clone(),
+                                        ));
+                                    }
+                                });
+                                row.append(&download);
+                            }
+                        }
+                        row
+                    },
+                );
                 self.body.append(&list);
             }
             if self.folder_cursor.borrow().is_some() {

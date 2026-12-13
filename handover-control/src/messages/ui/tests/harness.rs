@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn pump_until(mut condition: impl FnMut() -> bool, description: &str) {
+    let _span = crate::trace::Span::new(format!("wait {description}"));
     let context = glib::MainContext::default();
     let deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < deadline {

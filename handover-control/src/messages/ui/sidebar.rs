@@ -242,6 +242,8 @@ impl Window {
     }
 
     pub(super) fn render_sidebar(&self) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new("render_sidebar");
         if let Some(timer) = self.sidebar_timer.borrow_mut().take() {
             timer.remove();
         }
@@ -346,58 +348,32 @@ impl Window {
             };
             let index = rows.len() as i32;
             rows.push(SidebarItem::Chat((conversation.id.clone(), None)));
-            if let Some(mut existing) = reusable.remove(&conversation.id) {
-                if existing.appearance == appearance {
-                    if existing.row.index() != index {
-                        self.list.remove(&existing.row);
-                        self.list.insert(&existing.row, index);
-                    }
-                    existing.text = preview.replace(['\n', '\t'], " ");
-                    self.sidebar_previews.borrow_mut().push(existing);
-                    continue;
+            let mut item = if let Some(mut existing) = reusable.remove(&conversation.id) {
+                if existing.row.index() != index {
+                    self.list.remove(&existing.row);
+                    self.list.insert(&existing.row, index);
                 }
-                self.list.remove(&existing.row);
-            }
-            let (row, label) = self.build_sidebar_row(
-                &appearance.title,
-                &preview,
-                appearance.unread,
-                &appearance.date,
-                appearance.group,
-                appearance.photos.clone(),
-            );
-            self.list.insert(&row, index);
-            if let Some(settings) = settings
-                && let Some(text) = label.parent().and_downcast::<gtk::Box>()
-                && let Some(top) = text.first_child().and_downcast::<gtk::Box>()
-            {
-                for (enabled, icon, description) in [
-                    (
-                        settings.pinned,
-                        "starred-symbolic",
-                        "Pinned on this computer",
-                    ),
-                    (
-                        settings.muted,
-                        "notifications-disabled-symbolic",
-                        "Handover desktop message alerts muted",
-                    ),
-                ] {
-                    if enabled {
-                        let icon = gtk::Image::from_icon_name(icon);
-                        icon.set_tooltip_text(Some(description));
-                        icon.add_css_class("dim-label");
-                        top.append(&icon);
-                    }
+                if existing.appearance != appearance {
+                    existing.row.set_child(gtk::Widget::NONE);
+                    existing.label = glib::WeakRef::new();
+                    existing.appearance = appearance;
                 }
-            }
-            self.sidebar_previews.borrow_mut().push(SidebarPreview {
-                row,
-                appearance,
-                conversation: conversation.id.clone(),
-                label: label.downgrade(),
-                text: preview.replace(['\n', '\t'], " "),
-            });
+                existing
+            } else {
+                let row = gtk::ListBoxRow::new();
+                self.list.insert(&row, index);
+                SidebarPreview {
+                    row,
+                    appearance,
+                    conversation: conversation.id.clone(),
+                    label: glib::WeakRef::new(),
+                    text: String::new(),
+                }
+            };
+            item.text = preview.replace(['\n', '\t'], " ");
+            item.row
+                .update_property(&[gtk::accessible::Property::Label(&item.appearance.title)]);
+            self.sidebar_previews.borrow_mut().push(item);
         }
         if !query.is_empty() {
             let contacts = self.matching_contacts(&model.contacts, &terms);
@@ -478,9 +454,96 @@ impl Window {
             .set_sensitive(model.connected && model.offset > 0);
         self.next_results
             .set_sensitive(model.connected && model.more);
+        self.update_sidebar_view();
         self.updating.set(false);
         self.media.schedule(&self.window);
         self.render_typing();
+    }
+    pub(super) fn queue_sidebar_view(self: &Rc<Self>) {
+        if self.sidebar_view_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.sidebar_view_pending.set(false);
+                if this.update_sidebar_view() {
+                    this.render_typing();
+                    this.media.schedule(&this.window);
+                }
+            }
+        });
+    }
+
+    // Keep ListBox rows for focus, activation and selection, but only populate
+    // their expensive avatars and labels near the viewport.
+    fn update_sidebar_view(&self) -> bool {
+        let mut previews = self.sidebar_previews.borrow_mut();
+        let y = self.sidebar_adjustment.value() as i32;
+        let height = self.sidebar_adjustment.page_size() as i32;
+        let first = self.list.row_at_y(y).map_or(0, |r| r.index());
+        let last = self
+            .list
+            .row_at_y(y + height)
+            .map_or(first + (height / 40).max(16), |r| r.index());
+        let mut changed = false;
+        let previews_small = previews.len() <= 50;
+        for item in previews.iter_mut() {
+            let row = &item.row;
+            let show = previews_small
+                || (first - 10..=last + 10).contains(&row.index())
+                || row.has_focus();
+            if !show {
+                if row.child().is_some() {
+                    row.set_height_request(row.allocated_height().max(48));
+                    row.set_child(gtk::Widget::NONE);
+                    item.label = glib::WeakRef::new();
+                } else if row.height_request() < 0 {
+                    row.set_height_request(62);
+                }
+                continue;
+            }
+            if row.child().is_some() {
+                continue;
+            }
+            changed = true;
+            let appearance = &item.appearance;
+            let (child, label) = self.build_sidebar_row(
+                &appearance.title,
+                &item.text,
+                appearance.unread,
+                &appearance.date,
+                appearance.group,
+                appearance.photos.clone(),
+            );
+            row.set_height_request(-1);
+            row.set_child(Some(&child));
+            item.label = label.downgrade();
+            if let Some(text) = label.parent().and_downcast::<gtk::Box>()
+                && let Some(top) = text.first_child().and_downcast::<gtk::Box>()
+            {
+                for (enabled, icon, description) in [
+                    (
+                        appearance.pinned,
+                        "starred-symbolic",
+                        "Pinned on this computer",
+                    ),
+                    (
+                        appearance.muted,
+                        "notifications-disabled-symbolic",
+                        "Handover desktop message alerts muted",
+                    ),
+                ] {
+                    if enabled {
+                        let icon = gtk::Image::from_icon_name(icon);
+                        icon.set_tooltip_text(Some(description));
+                        icon.add_css_class("dim-label");
+                        top.append(&icon);
+                    }
+                }
+            }
+        }
+        changed
     }
     fn build_sidebar_row(
         &self,
@@ -490,7 +553,7 @@ impl Window {
         time: &str,
         group: bool,
         photos: Vec<std::sync::Arc<str>>,
-    ) -> (gtk::ListBoxRow, gtk::Label) {
+    ) -> (gtk::Box, gtk::Label) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let avatar = adw::Avatar::new(40, Some(title), true);
         style_avatar(&avatar, title, group);
@@ -525,11 +588,11 @@ impl Window {
             dot.set_valign(gtk::Align::Center);
             row.append(&dot);
         }
-        let wrapper = gtk::ListBoxRow::new();
-        wrapper.set_child(Some(&row));
-        (wrapper, detail)
+        (row, detail)
     }
     pub(super) fn render_editor(&self) {
+        #[cfg(test)]
+        let _span = crate::trace::Span::new("render_editor");
         self.updating.set(true);
         let model = self.model.borrow();
         let submitting = self.pending.borrow().values().any(|request| matches!(request, Request::Send(draft) if Some(&draft.conversation_id) == model.selected.as_ref()));
