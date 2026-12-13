@@ -19,7 +19,7 @@ pub(crate) struct StateStore {
     calls: BTreeMap<DeviceId, CallState>,
     pub(crate) call_audio_controls: Option<handover_core::CallAudioControls>,
     pub(crate) volumes: BTreeMap<DeviceId, handover_core::DeviceVolumeState>,
-    contacts: BTreeMap<DeviceId, Vec<Contact>>,
+    contacts: BTreeMap<DeviceId, std::sync::Arc<Vec<Contact>>>,
     messaging: MessagingStore,
     pub(crate) transfer_activity: crate::transfer_activity::ActivityLog,
 }
@@ -404,8 +404,22 @@ impl StateStore {
         self.devices.get(id)
     }
 
+    // Pin one consistent generation without holding the store lock across socket writes.
+    pub(crate) fn contact_books(
+        &self,
+        device: Option<&DeviceId>,
+    ) -> Vec<std::sync::Arc<Vec<Contact>>> {
+        match device {
+            Some(id) => self.contacts.get(id).cloned().into_iter().collect(),
+            None => self.contacts.values().cloned().collect(),
+        }
+    }
+
     pub(crate) fn contacts(&self) -> Vec<Contact> {
-        self.contacts.values().flatten().cloned().collect()
+        self.contacts
+            .values()
+            .flat_map(|book| book.iter().cloned())
+            .collect()
     }
 
     fn apply_contacts(&mut self, event: ContactsEvent) -> ApplyOutcome {
@@ -419,7 +433,8 @@ impl StateStore {
                 device_id,
                 contacts,
             } => {
-                self.contacts.insert(device_id, contacts);
+                self.contacts
+                    .insert(device_id, std::sync::Arc::new(contacts));
                 ApplyOutcome {
                     changed: true,
                     changes: Vec::new(),

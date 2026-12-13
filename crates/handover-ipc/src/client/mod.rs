@@ -541,11 +541,49 @@ impl Client {
     }
 
     pub async fn contacts(&mut self) -> Result<Vec<handover_core::Contact>, IpcError> {
-        self.request_map(Method::ContactsList, |p| match p {
-            ServerPayload::Contacts { contacts } => Some(contacts),
-            _ => None,
+        self.contact_snapshot(None, true).await
+    }
+
+    pub async fn contact_snapshot(
+        &mut self,
+        device_id: Option<DeviceId>,
+        photos: bool,
+    ) -> Result<Vec<handover_core::Contact>, IpcError> {
+        self.send(Method::ContactsList {
+            paged: true,
+            device_id: device_id.clone(),
+            omit_photos: !photos,
         })
-        .await
+        .await?;
+        let mut result = Vec::new();
+        loop {
+            let (mut contacts, done) = match self.receive().await?.payload {
+                ServerPayload::ContactsPage { contacts }
+                    if !contacts.is_empty() && contacts.len() <= crate::CONTACT_PAGE_SIZE =>
+                {
+                    (contacts, false)
+                }
+                ServerPayload::Contacts { contacts } => (contacts, true),
+                _ => {
+                    return Err(IpcError::UnexpectedResponse(
+                        "invalid contact snapshot".into(),
+                    ));
+                }
+            };
+            // Protocol 1 daemons predating paging return the full unfiltered list.
+            if let Some(id) = &device_id {
+                contacts.retain(|c| &c.device_id == id);
+            }
+            if !photos {
+                for c in &mut contacts {
+                    c.photo = None;
+                }
+            }
+            result.append(&mut contacts);
+            if done {
+                return Ok(result);
+            }
+        }
     }
 
     pub async fn sync_contacts(&mut self, device_id: DeviceId) -> Result<(), IpcError> {

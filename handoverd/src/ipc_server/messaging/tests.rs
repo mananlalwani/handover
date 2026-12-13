@@ -231,6 +231,48 @@ async fn server_with_device() -> (
 }
 
 #[tokio::test]
+async fn paged_contacts_keep_one_snapshot_and_finish_before_next_request() {
+    let (_directory, path, state, _events, task) = server_with_device().await;
+    let mut client = Client::connect_to(path).await.unwrap();
+    for name in ["a", "b", "c"] {
+        let device_id = DeviceId::new(name);
+        let contacts = (0..130)
+            .map(|i| handover_core::Contact {
+                device_id: device_id.clone(),
+                local_id: i.to_string(),
+                display_name: "test".into(),
+                phones: vec![],
+                emails: vec![],
+                photo: Some("a".repeat(45 * 1024)),
+            })
+            .collect();
+        state
+            .write()
+            .unwrap()
+            .apply(StateEvent::Contacts(handover_core::ContactsEvent::Synced {
+                device_id,
+                contacts,
+            }));
+    }
+    let all = client.contacts().await.unwrap();
+    assert_eq!(all.len(), 390);
+    assert_eq!(all[130].device_id, DeviceId::new("b"));
+    assert!(all.iter().all(|c| c.photo.is_some()));
+    let scoped = client
+        .contact_snapshot(Some(DeviceId::new("b")), false)
+        .await
+        .unwrap();
+    assert_eq!(scoped.len(), 130);
+    assert!(
+        scoped
+            .iter()
+            .all(|c| c.device_id == DeviceId::new("b") && c.photo.is_none())
+    );
+    assert_eq!(client.devices().await.unwrap().len(), 1);
+    task.abort();
+}
+
+#[tokio::test]
 async fn serves_device_snapshot() {
     let (_directory, path, _state, _events, task) = server_with_device().await;
     let mut client = Client::connect_to(path).await.expect("client connects");

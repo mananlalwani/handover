@@ -106,6 +106,16 @@ Subscribe to shares before sending. Match `share_result` by both device and tran
 
 `capture.request` takes `device_id`, an existing local `directory` and a boolean `scan` (true for PDF, false for JPEG). The directory stays on Linux. Acceptance only queues a prompt. A completed save publishes a file through `share_received`. Closing the prompt, declining or expiring creates no completed file. One request per paired device is valid for 15 minutes in the current daemon session.
 
+## Contacts
+
+A legacy `contacts.list` request returns one `contacts` response. For large address books, request a consistent snapshot in pages.
+
+```json
+{"protocol":1,"method":"contacts.list","paged":true,"omit_photos":true}
+```
+
+With `paged` enabled, an optional `device_id` selects one phone and `omit_photos` defaults to false. The daemon sends zero or more `contacts_page` responses of up to 64 contacts each, followed by a `contacts` response with an empty list. Consume the final response before sending another request. Discard incomplete snapshots on disconnect. Older daemons may return all contacts in one `contacts` response and ignore filters, so clients must also apply requested filters locally.
+
 ## Browser pages
 
 - `pages.continue` takes `device_id`, `url` and `title` (empty if unavailable). Only HTTP(S) addresses without credentials are eligible. A `share_accepted` response confirms queueing. Older phones receive an ordinary URL share.

@@ -14,6 +14,7 @@ use thiserror::Error;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const PROTOCOL_VERSION: u32 = 1;
+pub const CONTACT_PAGE_SIZE: usize = 64;
 /// Hard bound on a single IPC JSON line (16 MiB).
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -228,7 +229,14 @@ pub enum Method {
     #[serde(rename = "clipboard.history_clear")]
     ClipboardHistoryClear { include_pinned: bool },
     #[serde(rename = "contacts.list")]
-    ContactsList,
+    ContactsList {
+        #[serde(default)]
+        paged: bool,
+        #[serde(default)]
+        device_id: Option<DeviceId>,
+        #[serde(default)]
+        omit_photos: bool,
+    },
     #[serde(rename = "contacts.sync")]
     ContactsSync { device_id: DeviceId },
     #[serde(rename = "calls.list")]
@@ -649,6 +657,9 @@ pub enum ServerPayload {
         notifications: Vec<Notification>,
     },
     Contacts {
+        contacts: Vec<handover_core::Contact>,
+    },
+    ContactsPage {
         contacts: Vec<handover_core::Contact>,
     },
     ContactsSynced {

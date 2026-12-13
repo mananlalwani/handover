@@ -477,6 +477,20 @@ fn incoming_share_event_round_trips() {
 }
 
 #[test]
+fn legacy_contacts_request_does_not_opt_in_to_paging() {
+    let request: Request =
+        serde_json::from_str(r#"{"protocol":1,"method":"contacts.list"}"#).unwrap();
+    assert_eq!(
+        request.method,
+        Method::ContactsList {
+            paged: false,
+            device_id: None,
+            omit_photos: false
+        }
+    );
+}
+
+#[test]
 fn contacts_sync_events_and_chunks_round_trip_without_contact_data() {
     let synced = ServerMessage::new(ServerPayload::ContactsSynced {
         device_id: DeviceId::new("native:phone-a"),

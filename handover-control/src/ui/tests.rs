@@ -395,7 +395,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
                             Method::NativePeers=>ServerPayload::NativePeers {peers:vec![handover_ipc::NativePeer{id:"phone-a".into(),name:"Pixel test".into(),fingerprint:"fixture-fingerprint".into()}]},
                             Method::NativePairingInfo=>ServerPayload::NativePairingInfo {info:Some(handover_ipc::NativePairingInfo {fingerprint:"ab".repeat(32),endpoints:vec!["192.168.1.2:24837".into()],channel:"stable".into()})},
                             Method::NativePending=>ServerPayload::NativePending {pending:vec![handover_ipc::NativePendingPeer {id:"pending-test".into(),name:"New phone".into(),code:"12345678".into()}]},
-                            Method::ContactsList=>ServerPayload::Contacts {contacts:vec![Contact {device_id:device(true).id,local_id:"alex".into(),display_name:"Alex Example".into(),phones:vec!["+1 312 555 0100".into()],emails:vec![],photo:Some(PHOTO.into())}]},
+                            Method::ContactsList {..}=>ServerPayload::Contacts {contacts:vec![Contact {device_id:device(true).id,local_id:"alex".into(),display_name:"Alex Example".into(),phones:vec!["+1 312 555 0100".into()],emails:vec![],photo:Some(PHOTO.into())}]},
                             Method::TransfersList=>ServerPayload::TransferActivity {activities:transfer_log.lock().unwrap().clone()},
                             method=>{
                                 mutations.send(method.clone()).unwrap();

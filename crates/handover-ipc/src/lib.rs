@@ -5,9 +5,10 @@ mod protocol;
 
 pub use client::{Client, Subscription, SubscriptionReader, wait_reconnect_rejecting};
 pub use protocol::{
-    ClipboardHistoryEntry, ErrorCode, IpcError, JsonPositionError, MAX_LINE_BYTES, Method,
-    NativePairingInfo, NativePeer, NativePendingPeer, PROTOCOL_VERSION, Request, ServerMessage,
-    ServerPayload, read_json_line, runtime_directory, socket_path, write_json_line,
+    CONTACT_PAGE_SIZE, ClipboardHistoryEntry, ErrorCode, IpcError, JsonPositionError,
+    MAX_LINE_BYTES, Method, NativePairingInfo, NativePeer, NativePendingPeer, PROTOCOL_VERSION,
+    Request, ServerMessage, ServerPayload, read_json_line, runtime_directory, socket_path,
+    write_json_line,
 };
 
 #[cfg(test)]

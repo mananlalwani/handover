@@ -276,6 +276,44 @@ where
     }
 
     let response = match request.method {
+        Method::ContactsList {
+            paged: true,
+            device_id,
+            omit_photos,
+        } => {
+            let books = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contact_books(device_id.as_ref());
+            for book in books {
+                for page in book.chunks(handover_ipc::CONTACT_PAGE_SIZE) {
+                    let contacts = page
+                        .iter()
+                        .map(|contact| {
+                            if !omit_photos {
+                                return contact.clone();
+                            }
+                            handover_core::Contact {
+                                device_id: contact.device_id.clone(),
+                                local_id: contact.local_id.clone(),
+                                display_name: contact.display_name.clone(),
+                                phones: contact.phones.clone(),
+                                emails: contact.emails.clone(),
+                                photo: None,
+                            }
+                        })
+                        .collect();
+                    write_json_line(
+                        writer,
+                        &ServerMessage::new(ServerPayload::ContactsPage { contacts }),
+                    )
+                    .await?;
+                }
+            }
+            ServerPayload::Contacts {
+                contacts: Vec::new(),
+            }
+        }
         method @ (Method::PhoneAudioSubscribe
         | Method::AudioSubscribe
         | Method::AudioList
@@ -885,7 +923,7 @@ async fn handle_device_method(
                 "notification",
             )
         }),
-        Method::ContactsList => ServerPayload::Contacts {
+        Method::ContactsList { .. } => ServerPayload::Contacts {
             contacts: state
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

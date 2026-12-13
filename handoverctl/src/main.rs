@@ -1790,6 +1790,7 @@ fn print_message(payload: ServerPayload) {
         ServerPayload::Hello { .. }
         | ServerPayload::Devices { .. }
         | ServerPayload::Notifications { .. }
+        | ServerPayload::ContactsPage { .. }
         | ServerPayload::Contacts { .. }
         | ServerPayload::Media { .. }
         | ServerPayload::Accounts { .. }
