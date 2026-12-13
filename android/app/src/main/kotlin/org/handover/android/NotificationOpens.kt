@@ -20,12 +20,47 @@ internal object NotificationOpens {
     private data class Entry(val id: String, val posted: Long, val target: PendingIntent)
     private data class Offer(val id: String, val key: String, val peer: String, val expires: Long)
     private val entries = LinkedHashMap<String, Entry>()
+    private data class ActionTarget(val index: Int, val label: String, val intent: PendingIntent)
+    private data class ActionSet(val version: String, val posted: Long, val targets: List<ActionTarget>)
+    private val actionSets = LinkedHashMap<String, ActionSet>()
     private var pending: Offer? = null
 
-    @Synchronized fun clear() { entries.clear(); pending = null }
+    @Synchronized fun clear() { entries.clear(); actionSets.clear(); pending = null }
     @Synchronized fun remove(key: String) {
         entries.remove(key)
+        actionSets.remove(key)
         if (pending?.key == key) pending = null
+    }
+
+    // An app can reuse a key and action slot for a completely different operation.
+    // Keep IDs stable across syncs only while the original targets still match.
+    @Synchronized fun actionIds(
+        sbn: StatusBarNotification,
+        actions: List<IndexedValue<Notification.Action>>,
+    ): List<WireNotificationAction> {
+        val targets = actions.map { (index, action) ->
+            ActionTarget(index, action.title.toString(), action.actionIntent)
+        }
+        if (targets.isEmpty()) {
+            actionSets.remove(sbn.key)
+            return emptyList()
+        }
+        val set = actionSets[sbn.key]?.takeIf { it.posted == sbn.postTime && it.targets == targets }
+            ?: ActionSet(UUID.randomUUID().toString(), sbn.postTime, targets).also {
+                actionSets[sbn.key] = it
+                if (actionSets.size > 512) actionSets.remove(actionSets.keys.first())
+            }
+        return targets.map {
+            WireNotificationAction("${set.version}-${it.index}", it.label.take(HandoverNotificationService.MAX_ACTION_LABEL))
+        }
+    }
+
+    @Synchronized fun resolveAction(sbn: StatusBarNotification, id: String): PendingIntent? {
+        val set = actionSets[sbn.key]?.takeIf { it.posted == sbn.postTime } ?: return null
+        val target = set.targets.firstOrNull { "${set.version}-${it.index}" == id } ?: return null
+        val current = sbn.notification.actions?.getOrNull(target.index) ?: return null
+        if (Build.VERSION.SDK_INT >= 31 && current.isAuthenticationRequired) return null
+        return target.intent.takeIf { it == current.actionIntent && target.label == current.title.toString() }
     }
 
     private fun eligible(sbn: StatusBarNotification): PendingIntent? {

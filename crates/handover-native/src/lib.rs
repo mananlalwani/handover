@@ -692,6 +692,15 @@ impl NativeBackend {
         if !inner.active.contains_key(peer_id) {
             return Err(NativeCommandError::Offline);
         }
+        let id = command.notification_id();
+        if id.device_id.as_str().strip_prefix("native:") != Some(peer_id)
+            || !inner
+                .notif_keys
+                .get(peer_id)
+                .is_some_and(|keys| keys.contains(&id.local_id))
+        {
+            return Err(NativeCommandError::InvalidResource);
+        }
         let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
         if queue.len() >= MAX_OUTBOX_PER_PEER {
             return Err(NativeCommandError::QueueFull);
@@ -2437,6 +2446,52 @@ mod tests {
             Err(NativeCommandError::Offline)
         ));
         assert!(!backend.request_notifications_sync("android-device-01"));
+    }
+
+    #[test]
+    fn notification_removal_invalidates_queued_commands_before_key_reuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = NativeBackend::open(dir.path().into()).unwrap();
+        let peer = test_peer();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        {
+            let mut inner = backend.lock_inner();
+            inner.active.insert(peer.id.clone(), stream);
+            inner.peers.peers.insert(peer.id.clone(), peer.clone());
+        }
+        let events: Arc<dyn Fn(StateEvent) + Send + Sync> = Arc::new(|_| {});
+        let dismiss = |key| {
+            backend.execute_notification(
+                &peer.id,
+                &NotificationCommand::Dismiss {
+                    notification_id: NotificationId::new(
+                        DeviceId::new(format!("native:{}", peer.id)),
+                        key,
+                    ),
+                },
+            )
+        };
+        for key in ["one", "two"] {
+            backend
+                .handle_notification_post(&peer, wire_notification(key), &events)
+                .unwrap();
+            dismiss(key).unwrap();
+        }
+        backend
+            .handle_notification_removed(&peer, "one", &events)
+            .unwrap();
+        assert!(dismiss("one").is_err());
+        backend
+            .handle_notification_post(&peer, wire_notification("one"), &events)
+            .unwrap();
+        assert!(matches!(backend.lock_inner().outbox[&peer.id].as_slice(),
+            [Message::NotificationDismiss {key, ..}] if key == "two"));
+        backend
+            .handle_notifications_sync(&peer, false, vec![], &events)
+            .unwrap();
+        assert!(backend.lock_inner().outbox[&peer.id].is_empty());
+        assert!(dismiss("two").is_err());
     }
 
     #[test]

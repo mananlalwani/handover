@@ -262,7 +262,18 @@ class NotificationForwardingInstrumentedTest {
         try {
             settings.setAllowed(pkg, true)
             val forwarded = requireNotNull(HandoverNotificationService.snapshot(context, posted))
-            assertEquals(listOf(WireNotificationAction("1", "Mark read")), forwarded.actions)
+            val action = forwarded.actions.single()
+            assertEquals("Mark read", action.label)
+            assertEquals(intent, NotificationOpens.resolveAction(posted, action.id))
+            assertNull(NotificationOpens.resolveAction(posted, "1"))
+            val replacement = Notification.Action.Builder(icon, "Delete", intent).build()
+            notification.actions = arrayOf(protected, replacement)
+            assertNull(NotificationOpens.resolveAction(posted, action.id))
+            val updated = requireNotNull(HandoverNotificationService.snapshot(context, posted))
+            assertFalse(action.id == updated.actions.single().id)
+            assertNull(NotificationOpens.resolveAction(posted, action.id))
+            NotificationOpens.remove(posted.key)
+            assertNull(NotificationOpens.resolveAction(posted, updated.actions.single().id))
             assertFalse(forwarded.replySupported)
         } finally {
             settings.setAllowed(pkg, previous)
@@ -307,16 +318,17 @@ class NotificationForwardingInstrumentedTest {
             fun snapshot() = HandoverNotificationService.snapshotFor(context).second.firstOrNull { it.title == channel }
             awaitCondition("Listener should expose the reply fixture") { snapshot() != null }
             val posted = requireNotNull(snapshot())
-            assertEquals(listOf(WireNotificationAction("1", "Reply")), posted.actions)
+            val reply = posted.actions.single()
+            assertEquals("Reply", reply.label)
             assertTrue(posted.replySupported)
             assertFalse(HandoverNotificationService.invokeAction(posted.key, "0"))
-            assertTrue(HandoverNotificationService.invokeAction(posted.key, "1"))
+            assertTrue(HandoverNotificationService.invokeAction(posted.key, reply.id))
             assertTrue(HandoverNotificationService.reply(posted.key, "before lock"))
 
             shell("input keyevent KEYCODE_SLEEP")
             awaitCondition("Emulator did not lock") { keyguard.isKeyguardLocked }
             assertEquals(posted.actions, requireNotNull(snapshot()).actions)
-            assertFalse(HandoverNotificationService.invokeAction(posted.key, "1"))
+            assertFalse(HandoverNotificationService.invokeAction(posted.key, reply.id))
             assertFalse(HandoverNotificationService.reply(posted.key, "while locked"))
 
             shell("input keyevent KEYCODE_WAKEUP")

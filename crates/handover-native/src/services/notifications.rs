@@ -4,7 +4,7 @@ use std::sync::Arc;
 use handover_core::*;
 
 use crate::limits::*;
-use crate::protocol::*;
+use crate::protocol::{Message, WireNotification};
 use crate::{NativeBackend, NativeError, Peer, device};
 
 pub(crate) fn normalize_native_notification(
@@ -58,6 +58,20 @@ pub(crate) fn normalize_native_notification(
             NotificationProgress::Indeterminate => true,
         }),
     })
+}
+
+// A later post may reuse the same Android key. Drop unsent commands at
+// removal time, before that key can become active again.
+fn prune_commands(inner: &mut crate::Runtime, peer: &str) {
+    let live = inner.notif_keys.get(peer);
+    if let Some(queue) = inner.outbox.get_mut(peer) {
+        queue.retain(|message| match message {
+            Message::NotificationDismiss { key, .. }
+            | Message::NotificationAction { key, .. }
+            | Message::NotificationReply { key, .. } => live.is_some_and(|keys| keys.contains(key)),
+            _ => true,
+        });
+    }
 }
 
 /// Handle phone notifications without logging their content.
@@ -117,6 +131,7 @@ impl NativeBackend {
             .notif_keys
             .get_mut(&peer.id)
             .is_some_and(|keys| keys.remove(key));
+        prune_commands(&mut inner, &peer.id);
         drop(inner);
         if known {
             event(StateEvent::Notification(NotificationEvent::Removed(
@@ -155,6 +170,7 @@ impl NativeBackend {
             .notif_keys
             .insert(peer.id.clone(), keys.clone())
             .unwrap_or_default();
+        prune_commands(&mut inner, &peer.id);
         let device_changed = inner.notif_enabled.get(&peer.id).copied() != Some(enabled);
         inner.notif_enabled.insert(peer.id.clone(), enabled);
         let device_update = device_changed.then(|| {

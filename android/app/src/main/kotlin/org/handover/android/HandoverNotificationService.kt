@@ -190,9 +190,7 @@ class HandoverNotificationService : NotificationListenerService() {
                 MAX_BODY,
             )
             val platformActions = remoteActions(sbn.notification)
-            val actions = platformActions.map { (index, action) ->
-                WireNotificationAction(index.toString(), action.title.toString().take(MAX_ACTION_LABEL))
-            }
+            val actions = NotificationOpens.actionIds(sbn, platformActions)
             val open = if (actions.size < MAX_ACTIONS) NotificationOpens.action(sbn) else null
             val replySupported = platformActions.any { (_, action) -> hasFreeFormReply(action) }
             return WireNotification(
@@ -225,7 +223,7 @@ class HandoverNotificationService : NotificationListenerService() {
         // PendingIntent directly does not run SystemUI's unlock check.
         private fun remoteActions(notification: Notification): List<IndexedValue<Notification.Action>> =
             notification.actions.orEmpty().take(MAX_ACTIONS).withIndex().filter { (_, action) ->
-                !action.title.isNullOrBlank() &&
+                action.actionIntent != null && !action.title.isNullOrBlank() &&
                     (Build.VERSION.SDK_INT < 31 || !action.isAuthenticationRequired)
             }
 
@@ -252,11 +250,9 @@ class HandoverNotificationService : NotificationListenerService() {
             if (svc.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return false
             val sbn = activeForwarded(svc, key) ?: return false
             if (actionId.startsWith("open-")) return NotificationOpens.offer(svc, sbn, actionId)
-            val index = actionId.toIntOrNull() ?: return false
-            val action = remoteActions(sbn.notification).firstOrNull { it.index == index }?.value
-                ?: return false
+            val target = NotificationOpens.resolveAction(sbn, actionId) ?: return false
             return runCatching {
-                action.actionIntent.send()
+                target.send()
                 true
             }.getOrDefault(false)
         }
