@@ -114,7 +114,7 @@ internal fun clipboardHash(text: String, html: String?, uri: String?): String {
 internal fun receiptHash(vararg fields: String?): String {
     val key = fields.joinToString("") { "${it.orEmpty().length}:${it.orEmpty()}" }
     return MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+        .toHexString()
 }
 
 internal fun richClip(text: String, html: String?, uri: String?): ClipData {

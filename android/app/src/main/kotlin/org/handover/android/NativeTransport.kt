@@ -987,12 +987,12 @@ class NativeTransport(internal val context: Context) {
         fun generatePairingNonce(): String {
             val bytes = ByteArray(16)
             SecureRandom().nextBytes(bytes)
-            return bytes.joinToString("") { "%02x".format(it) }
+            return bytes.toHexString()
         }
 
         fun pairingCommitment(nonceHex: String): String {
             val digest = java.security.MessageDigest.getInstance("SHA-256").digest(nonceHex.hexBytes())
-            return digest.joinToString("") { "%02x".format(it) }
+            return digest.toHexString()
         }
 
         private data class Quad(val first: String, val second: String, val third: String, val fourth: String)

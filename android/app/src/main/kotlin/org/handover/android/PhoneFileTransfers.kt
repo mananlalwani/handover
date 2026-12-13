@@ -25,6 +25,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 
+// Keep folded names only while sorting, never in retained paging snapshots.
+internal fun sortedPhoneEntries(entries: List<PhoneFileEntry>): List<PhoneFileEntry> {
+    val keyed = entries.mapTo(ArrayList(entries.size)) { it to it.name.lowercase(Locale.ROOT) }
+    keyed.sortWith(
+        compareByDescending<Pair<PhoneFileEntry, String>> { it.first.directory }
+            .thenBy { it.second }
+            .thenBy { it.first.name },
+    )
+    return keyed.map { it.first }
+}
+
 /** Negotiated, framed phone downloads and stable directory snapshots. */
 internal class PhoneFileTransfers(private val transport: NativeTransport) : Closeable {
     private data class Session(
@@ -337,7 +348,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                         stagedOut?.close()
                     }
                     if (initialSize != null && total != initialSize) throw Changed()
-                    val version = digest.digest().joinToString("") { "%02x".format(it) }
+                    val version = digest.digest().toHexString()
                     if (expected != null && expected != version) throw Changed()
                     preparingActive()
                     val fileName = source.name
@@ -611,11 +622,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                             transport.fileRequestAborts.remove(abort)
                         }
                         require(entries.size <= 50000)
-                        val sorted = entries.sortedWith(
-                            compareByDescending<PhoneFileEntry> { it.directory }
-                                .thenBy { it.name.lowercase(Locale.ROOT) }
-                                .thenBy { it.name },
-                        )
+                        val sorted = sortedPhoneEntries(entries)
                         val bytes = sorted.sumOf { entry -> entry.name.length.toLong() * 2 + 96 }
                         require(bytes <= MAX_SNAPSHOT_BYTES)
                         synchronized(snapshots) {

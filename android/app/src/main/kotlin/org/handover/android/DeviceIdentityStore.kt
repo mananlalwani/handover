@@ -45,6 +45,6 @@ class DeviceIdentityStore(context: Context) {
         private const val KEY_ALIAS = "handover-native-p256-v2"
 
         fun X509Certificate.fingerprint(): String = MessageDigest.getInstance("SHA-256")
-            .digest(encoded).joinToString("") { "%02x".format(it) }
+            .digest(encoded).toHexString()
     }
 }

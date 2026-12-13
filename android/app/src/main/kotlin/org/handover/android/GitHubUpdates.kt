@@ -72,7 +72,7 @@ internal fun copyVerifiedApk(input: InputStream, output: OutputStream, size: Lon
         digest.update(buffer, 0, count)
     }
     if (copied != size) throw IOException("APK download incomplete")
-    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+    val actual = digest.digest().toHexString()
     if (!actual.equals(sha256, ignoreCase = true)) throw IOException("APK checksum mismatch")
 }
 

@@ -48,7 +48,7 @@ object AppUpdater {
                 if (read > 0) digest.update(buffer, 0, read)
             }
         }
-        digest.digest().joinToString("") { "%02x".format(it) }
+        digest.digest().toHexString()
     }.getOrNull()
 
     private fun copyBoundedAndHash(input: java.io.InputStream, output: File): String {
@@ -67,7 +67,7 @@ object AppUpdater {
             }
         }
         if (total == 0L) throw IOException("Empty APK")
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     @Suppress("DEPRECATION")

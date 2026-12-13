@@ -3,7 +3,7 @@ package org.handover.android
 import java.io.InputStream
 import java.security.MessageDigest
 
-internal fun MessageDigest.photoHex() = digest().joinToString("") { "%02x".format(it) }
+internal fun MessageDigest.photoHex() = digest().toHexString()
 
 internal fun photoDigest(input: InputStream, size: Long, active: () -> Boolean): String? {
     val hash = MessageDigest.getInstance("SHA-256")
