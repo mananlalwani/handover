@@ -517,6 +517,32 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         !ui.status_bar.is_visible(),
         "a healthy connection needs no permanent banner"
     );
+    // Background progress must update the record without a render or history request.
+    spin(|| !ui.scheduled.get());
+    let before = ui.next.get();
+    for revision in 1..=100 {
+        ui.event(Event::State(Box::new(ServerPayload::FileDownload {
+            download: FileDownload {
+                device_id: device(true).id,
+                transfer_id: "background".into(),
+                source_path: "fixture.jpg".into(),
+                revision,
+                kind: FileDownloadKind::File,
+                progress: DownloadProgress {
+                    received_bytes: revision,
+                    ..Default::default()
+                },
+                controls: BTreeSet::new(),
+                state: FileDownloadState::Receiving,
+            },
+        })));
+    }
+    assert_eq!(before, ui.next.get());
+    assert!(!ui.scheduled.get() && !ui.download_refresh.get());
+    assert!(
+        matches!(&ui.model.borrow().transfers[0].event, TransferActivityEvent::Download { download }
+        if download.progress.received_bytes == 100)
+    );
     // Device actions are explicit requests, and acceptance does not invent device state.
     assert_eq!(ui.page.get(), Page::Overview);
     button(&ui.body, "Ring").emit_clicked();

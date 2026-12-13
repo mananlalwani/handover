@@ -137,6 +137,7 @@ pub struct Window {
     next: Cell<u64>,
     notice_generation: Cell<u64>,
     progress_refresh: Cell<bool>,
+    download_refresh: Cell<bool>,
     close_confirmed: Cell<bool>,
     close_prompt: Cell<bool>,
     rendering: Cell<bool>,
@@ -362,6 +363,7 @@ impl Window {
             next: Cell::new(0),
             notice_generation: Cell::new(0),
             progress_refresh: Cell::new(false),
+            download_refresh: Cell::new(false),
             close_confirmed: Cell::new(false),
             close_prompt: Cell::new(false),
             rendering: Cell::new(false),
@@ -723,6 +725,42 @@ impl Window {
                                 .any(|s| s.kind == *kind && s.level == *level)
                     });
                 }
+                // Download events already contain the full record. Keep the model current
+                // without asking for all 128 transfers on every chunk.
+                if let ServerPayload::FileDownload { download } = payload.as_ref()
+                    && matches!(
+                        download.state,
+                        FileDownloadState::Preparing { .. } | FileDownloadState::Receiving
+                    )
+                {
+                    self.model.borrow_mut().apply(*payload);
+                    // A list requested before this event can still arrive afterwards.
+                    if self
+                        .pending
+                        .borrow()
+                        .values()
+                        .any(|r| matches!(r, Request::Transfers))
+                    {
+                        self.refresh_again.borrow_mut().insert(2);
+                    }
+                    if matches!(self.page.get(), Page::Sharing | Page::PhoneFiles)
+                        && !self.download_refresh.replace(true)
+                    {
+                        let weak = Rc::downgrade(self);
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(200),
+                            move || {
+                                if let Some(this) = weak.upgrade() {
+                                    this.download_refresh.set(false);
+                                    if matches!(this.page.get(), Page::Sharing | Page::PhoneFiles) {
+                                        this.schedule();
+                                    }
+                                }
+                            },
+                        );
+                    }
+                    return;
+                }
                 rebuild = self.affects_page(&payload);
                 if let ServerPayload::ShareResult { result } = payload.as_ref() {
                     self.file_result(result);
@@ -763,13 +801,16 @@ impl Window {
                             move || {
                                 if let Some(this) = weak.upgrade() {
                                     this.progress_refresh.set(false);
-                                    if this.model.borrow().connected {
+                                    if this.page.get() == Page::Sharing
+                                        && this.model.borrow().connected
+                                    {
                                         this.request(Request::Transfers);
                                     }
                                 }
                             },
                         );
                     }
+                    return;
                 } else if transfers || snapshot {
                     self.request(Request::Transfers);
                 }

@@ -401,6 +401,17 @@ impl Window {
         heading.append(&note);
         self.body.append(&heading);
         let mut count = 0;
+        let saved: BTreeSet<_> = model
+            .transfers
+            .iter()
+            .filter_map(|item| match &item.event {
+                TransferActivityEvent::Download { download } => match &download.state {
+                    FileDownloadState::Completed { path } => Some((&download.device_id, path)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
         for item in &model.transfers {
             let (id, title, detail): (&DeviceId, String, String) = match &item.event {
                 TransferActivityEvent::Received { share } => (
@@ -489,10 +500,10 @@ impl Window {
             }
             if let TransferActivityEvent::Received { share } = &item.event
                 && let SharedResource::File { path } = &share.resource
-                && model.transfers.iter().any(|other| matches!(&other.event,
-                    TransferActivityEvent::Download { download } if download.device_id == share.device_id
-                        && matches!(&download.state, FileDownloadState::Completed { path: saved } if saved == path)))
-            { continue; }
+                && saved.contains(&(&share.device_id, path))
+            {
+                continue;
+            }
             count += 1;
             let time = glib::DateTime::from_unix_local(
                 (item.observed_at_ms / 1000).min(i64::MAX as u64) as i64,
