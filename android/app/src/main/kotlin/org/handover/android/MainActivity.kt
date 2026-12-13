@@ -294,8 +294,13 @@ class MainActivity : android.app.Activity() {
 
     private fun refreshTransferHistory() {
         if (!::transferStatus.isInitialized) return
+        val snapshot = TransferHistory.snapshot(this)
+        if (transferStatus.tag == snapshot) return
+        transferStatus.tag = snapshot
+        val existing = (0 until transferStatus.childCount).map { transferStatus.getChildAt(it) }
+            .associateBy { it.tag as? TransferRecord }.toMutableMap()
         transferStatus.removeAllViews()
-        val transfers = TransferHistory.read(this)
+        val transfers = TransferHistory.parse(snapshot)
         if (transfers.isEmpty()) {
             transferStatus.addView(TextView(this).apply {
                 text = "No transfers"
@@ -304,12 +309,18 @@ class MainActivity : android.app.Activity() {
             })
             return
         }
+        val formatter = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
         transfers.forEachIndexed { index, record ->
+            val row = existing.remove(record)
+            if (row != null) {
+                row.setPadding(0, if (index == 0) 0 else dp(12), 0, dp(8))
+                transferStatus.addView(row)
+                return@forEachIndexed
+            }
             val label = record.name.takeUnless { it == record.id }
                 ?: "Transfer ${record.id.take(8)}…"
             val timestamp = if (record.timestamp > 0) {
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                    .format(Date(record.timestamp))
+                formatter.format(Date(record.timestamp))
             } else "Time unavailable"
             val details = TextView(this).apply {
                 text = "${record.kind.replaceFirstChar { it.uppercase() }} · ${record.status.replaceFirstChar { it.uppercase() }}\n" +
@@ -341,6 +352,7 @@ class MainActivity : android.app.Activity() {
                 addView(remove, LinearLayout.LayoutParams(0, -2, 1f))
             }
             transferStatus.addView(LinearLayout(this).apply {
+                tag = record
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, if (index == 0) 0 else dp(12), 0, dp(8))
                 addView(details, LinearLayout.LayoutParams(-1, -2))
@@ -588,7 +600,7 @@ class MainActivity : android.app.Activity() {
         }
         refreshStatus()
         Thread({
-            val found = AppUpdater.scanDownloads(applicationContext)
+            val found = AppUpdater.scanDownloads(applicationContext, automatic = true)
             if (found != null) {
                 runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
             }

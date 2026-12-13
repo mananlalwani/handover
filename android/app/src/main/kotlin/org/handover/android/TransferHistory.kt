@@ -79,9 +79,13 @@ object TransferHistory {
     }
 
     @Synchronized
-    fun read(context: Context): List<TransferRecord> = runCatching {
-        val json = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(RECORDS, "[]"))
+    internal fun snapshot(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(RECORDS, "[]") ?: "[]"
+
+    fun read(context: Context): List<TransferRecord> = parse(snapshot(context))
+
+    internal fun parse(snapshot: String): List<TransferRecord> = runCatching {
+        val json = JSONArray(snapshot)
         (0 until json.length()).mapNotNull { index ->
             val item = json.optJSONObject(index) ?: return@mapNotNull null
             TransferRecord(

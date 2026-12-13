@@ -142,10 +142,23 @@ object AppUpdater {
         }
     }
 
+    private var lastVerifiedDownload: Map<String, Pair<String, Long>>? = null
+
     /** Recover detection if the transfer notification was dismissed or the
      * app was closed when the APK arrived. Only scans Handover's directory. */
-    fun scanDownloads(context: Context): PendingUpdate? {
+    @Synchronized
+    fun scanDownloads(context: Context, automatic: Boolean = false): PendingUpdate? {
         if (Build.VERSION.SDK_INT < 29) return null
+        // A MediaStore reset invalidates generation numbers. Never bypass
+        // private-file verification or suppress a user-requested rescan.
+        val generation = if (Build.VERSION.SDK_INT >= 30 && automatic) runCatching {
+            MediaStore.getExternalVolumeNames(context).associateWith { volume ->
+                MediaStore.getVersion(context, volume) to MediaStore.getGeneration(context, volume)
+            }.takeIf { it.isNotEmpty() }
+        }.getOrNull() else null
+        if (generation != null && generation == lastVerifiedDownload) {
+            pending(context)?.let { return it }
+        }
         val projection = arrayOf(MediaStore.Downloads._ID)
         var best: PendingUpdate? = null
         var inspected = 0
@@ -166,6 +179,7 @@ object AppUpdater {
                 }
             }
         }
+        lastVerifiedDownload = if (best != null) generation else null
         return best
     }
 
@@ -215,9 +229,16 @@ object AppUpdater {
             .putBoolean(RECONNECT, true).apply()
     }
 
-    fun reconnectNeeded(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(RECONNECT, false) && pending(context) == null
+    fun reconnectNeeded(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(RECONNECT, false)) return false
+        if (!prefs.contains(URI)) return true
+        // Status refreshes must not hash an entire staged APK on the UI thread.
+        // Installation still requires full verification through pending().
+        @Suppress("DEPRECATION")
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+        return prefs.getLong(VERSION_CODE, 0) <= versionCode(installed)
+    }
 
     fun clearReconnectNeeded(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
