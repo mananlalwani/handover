@@ -883,6 +883,12 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         .next()
         .unwrap();
     directory_selection.set_active(true);
+    assert!(has_text(&ui.body, "1 selected (up to 32)"));
+    assert!(button(&ui.body, "Download selected").is_sensitive());
+    assert!(!ui.body_dirty.get());
+    directory_selection.set_active(false);
+    assert!(!button(&ui.body, "Download selected").is_sensitive());
+    directory_selection.set_active(true);
     button(&ui.body, "Download selected").emit_clicked();
     spin(|| {
         ui.pending.borrow().is_empty()&&ui.model.borrow().transfers.iter().any(|a|matches!(&a.event,TransferActivityEvent::Download {download} if download.source_path=="Downloads"&&download.kind==FileDownloadKind::Directory))
@@ -975,8 +981,11 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
             .send(ServerPayload::FileDownload { download })
             .unwrap();
     };
+    spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get() && has_text(&ui.body, "Queued"));
+    let up = button(&ui.body, "Up");
     publish_download(FileDownloadState::Receiving);
     spin(|| has_text(&ui.body, "Receiving"));
+    assert_eq!(up, button(&ui.body, "Up"));
     publish_download(FileDownloadState::Paused {
         reason: FileDownloadFailure::Disconnected,
     });

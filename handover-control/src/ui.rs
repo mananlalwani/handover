@@ -137,6 +137,7 @@ pub struct Window {
     next: Cell<u64>,
     notice_generation: Cell<u64>,
     progress_refresh: Cell<bool>,
+    download_section: RefCell<Option<phone_files::DownloadSection>>,
     download_refresh: Cell<bool>,
     close_confirmed: Cell<bool>,
     close_prompt: Cell<bool>,
@@ -363,6 +364,7 @@ impl Window {
             next: Cell::new(0),
             notice_generation: Cell::new(0),
             progress_refresh: Cell::new(false),
+            download_section: RefCell::default(),
             download_refresh: Cell::new(false),
             close_confirmed: Cell::new(false),
             close_prompt: Cell::new(false),
@@ -757,7 +759,9 @@ impl Window {
                             move || {
                                 if let Some(this) = weak.upgrade() {
                                     this.download_refresh.set(false);
-                                    if matches!(this.page.get(), Page::Sharing | Page::PhoneFiles) {
+                                    if this.page.get() == Page::PhoneFiles {
+                                        this.refresh_downloads();
+                                    } else if this.page.get() == Page::Sharing {
                                         this.schedule();
                                     }
                                 }
@@ -1320,6 +1324,7 @@ impl Window {
             self.rendering.set(false);
             return;
         }
+        self.download_section.take();
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }

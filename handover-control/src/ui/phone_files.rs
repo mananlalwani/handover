@@ -1,6 +1,57 @@
 use super::*;
 
+pub(super) struct DownloadSection {
+    device: DeviceId,
+    actions: BTreeMap<String, Option<&'static str>>,
+    card: gtk::Box,
+}
+
 impl Window {
+    // The first activity for a path determines its button in the folder.
+    fn download_actions(model: &Model, id: &DeviceId) -> BTreeMap<String, Option<&'static str>> {
+        let mut actions = BTreeMap::new();
+        for activity in &model.transfers {
+            if let TransferActivityEvent::Download { download } = &activity.event
+                && &download.device_id == id
+            {
+                actions
+                    .entry(download.source_path.clone())
+                    .or_insert(match download.state {
+                        FileDownloadState::Failed { .. } => Some("Retry"),
+                        FileDownloadState::Completed { .. } | FileDownloadState::Cancelled => {
+                            Some("Download again")
+                        }
+                        _ => None,
+                    });
+            }
+        }
+        actions
+    }
+
+    pub(super) fn refresh_downloads(self: &Rc<Self>) {
+        if self.body_dirty.get() {
+            return;
+        }
+        let Some(id) = self.selected.borrow().clone() else {
+            return;
+        };
+        let model = self.model.borrow();
+        let actions = Self::download_actions(&model, &id);
+        let ready = model.ready(&id) && !self.busy() && !self.folder_busy.get();
+        drop(model);
+        // A newly observed download or evicted history can change folder buttons.
+        if let Some(section) = self.download_section.borrow().as_ref()
+            && section.device == id
+            && section.actions == actions
+        {
+            self.body.remove(&section.card);
+        } else {
+            self.schedule();
+            return;
+        }
+        self.download_rows(&id, ready, actions);
+    }
+
     pub(super) fn file_tabs(self: &Rc<Self>) {
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         tabs.add_css_class("section-tabs");
@@ -185,7 +236,12 @@ impl Window {
         button
     }
 
-    fn download_rows(self: &Rc<Self>, id: &DeviceId, ready: bool) {
+    fn download_rows(
+        self: &Rc<Self>,
+        id: &DeviceId,
+        ready: bool,
+        actions: BTreeMap<String, Option<&'static str>>,
+    ) {
         let model = self.model.borrow();
         let downloads = model
             .transfers
@@ -282,6 +338,11 @@ impl Window {
             recent.append(&row);
         }
         self.body.append(&recent);
+        self.download_section.replace(Some(DownloadSection {
+            device: id.clone(),
+            actions,
+            card: recent,
+        }));
     }
 
     pub(super) fn phone_files(self: &Rc<Self>) {
@@ -393,13 +454,11 @@ impl Window {
         if !can_download {
             self.body.append(&text("This phone app does not support downloads yet. Update the phone app to download files.", "card-subtitle"));
         }
-        if management {
+        let selection_controls = if management {
             let count = self.file_selection.borrow().len();
             let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            bar.append(&text(
-                &format!("{count} selected (up to 32)"),
-                "card-subtitle",
-            ));
+            let summary = text(&format!("{count} selected (up to 32)"), "card-subtitle");
+            bar.append(&summary);
             let clear = gtk::Button::with_label("Clear selection");
             clear.set_sensitive(count > 0);
             let weak = Rc::downgrade(self);
@@ -427,11 +486,15 @@ impl Window {
             });
             bar.append(&download);
             self.body.append(&bar);
-        }
+            Some((summary, clear, download))
+        } else {
+            None
+        };
         if self.folder_busy.get() {
             self.body.append(&text("Loading folder…", "card-subtitle"));
         }
-        let entries = self.folder_entries.borrow().clone();
+        let entries = self.folder_entries.borrow();
+        let actions = Self::download_actions(&model, &id);
         let result = model.folder.as_ref().filter(|r| {
             r.device_id == id
                 && self.folder_requested.borrow().as_ref() == Some(&(id.clone(), r.path.clone()))
@@ -453,7 +516,6 @@ impl Window {
             let filtered: Vec<_> = entries
                 .iter()
                 .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
-                .cloned()
                 .collect();
             let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let summary = if query.is_empty() {
@@ -527,7 +589,7 @@ impl Window {
                     } else {
                         "text-x-generic-symbolic"
                     }));
-                    if management && can_download {
+                    if let Some((summary, clear, download)) = selection_controls.clone() {
                         let check = gtk::CheckButton::new();
                         check.set_active(self.file_selection.borrow().contains_key(&source));
                         check.set_sensitive(
@@ -544,6 +606,7 @@ impl Window {
                         check.connect_toggled(move |c| {
                             if let Some(this) = weak.upgrade() {
                                 let mut s = this.file_selection.borrow_mut();
+                                let was_full = s.len() >= 32;
                                 if c.is_active() {
                                     if s.len() < 32 || s.contains_key(&key) {
                                         s.insert(key.clone(), kind);
@@ -551,8 +614,15 @@ impl Window {
                                 } else {
                                     s.remove(&key);
                                 }
+                                let count = s.len();
                                 drop(s);
-                                this.schedule();
+                                summary.set_text(&format!("{count} selected (up to 32)"));
+                                clear.set_sensitive(count > 0);
+                                download.set_sensitive(ready && count > 0 && can_download);
+                                // Only crossing the limit changes the other checkboxes.
+                                if was_full != (count >= 32) || (was_full && c.is_active()) {
+                                    this.schedule();
+                                }
                             }
                         });
                         row.append(&check);
@@ -586,30 +656,7 @@ impl Window {
                         && entry.name != "."
                         && entry.name != ".."
                     {
-                        let previous = model.transfers.iter().find_map(|activity| match &activity
-                            .event
-                        {
-                            TransferActivityEvent::Download { download }
-                                if download.device_id == id && download.source_path == source =>
-                            {
-                                Some(&download.state)
-                            }
-                            _ => None,
-                        });
-                        let action = match previous {
-                            Some(
-                                FileDownloadState::Queued
-                                | FileDownloadState::Preparing { .. }
-                                | FileDownloadState::Receiving
-                                | FileDownloadState::Verifying
-                                | FileDownloadState::Paused { .. },
-                            ) => None,
-                            Some(FileDownloadState::Failed { .. }) => Some("Retry"),
-                            Some(
-                                FileDownloadState::Completed { .. } | FileDownloadState::Cancelled,
-                            ) => Some("Download again"),
-                            None => Some("Download"),
-                        };
+                        let action = actions.get(&source).copied().unwrap_or(Some("Download"));
                         if let Some(action) = action {
                             let download = gtk::Button::with_label(action);
                             download.set_sensitive(ready);
@@ -660,6 +707,6 @@ impl Window {
             ));
         }
         drop(model);
-        self.download_rows(&id, ready);
+        self.download_rows(&id, ready, actions);
     }
 }
