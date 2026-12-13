@@ -180,24 +180,25 @@ const PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// older snapshot can never win a rename race against a newer one.
 async fn persist_async(state: &Arc<RwLock<StateStore>>) -> Result<(), Box<dyn std::error::Error>> {
     static PUBLISH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _publish = PUBLISH.lock().await;
-    let cache = {
-        let guard = state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        MessagingCache {
-            version: CACHE_VERSION,
-            accounts: guard.messaging().snapshot_accounts(),
-            conversations: guard.messaging().snapshot_conversations(),
-            messages: guard.messaging().snapshot_messages(),
-            read_states: guard.messaging().snapshot_read(),
-            loaded_history: guard.messaging().snapshot_loaded_history(),
-            contacts: guard.contacts(),
-        }
-    };
+    let publish = PUBLISH.lock().await;
+    let state = Arc::clone(state);
     let path = cache_path()?;
     tokio::task::spawn_blocking(move || {
-        let mut cache = cache;
+        let _publish = publish;
+        let mut cache = {
+            let guard = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            MessagingCache {
+                version: CACHE_VERSION,
+                accounts: guard.messaging().snapshot_accounts(),
+                conversations: guard.messaging().snapshot_conversations(),
+                messages: guard.messaging().snapshot_messages(),
+                read_states: guard.messaging().snapshot_read(),
+                loaded_history: guard.messaging().snapshot_loaded_history(),
+                contacts: guard.contacts(),
+            }
+        };
         let encoded = encode_cache(&mut cache)?;
         crate::storage::write_private_file(&path, &encoded)
     })

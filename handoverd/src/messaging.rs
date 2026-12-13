@@ -824,6 +824,24 @@ mod tests {
     }
 
     #[test]
+    fn updates_reposition_messages_and_break_timestamp_ties_by_id() {
+        let mut store = live_store();
+        for (id, time) in [("b", 2), ("a", 2), ("c", 1), ("c", 3), ("b", 1)] {
+            let item = message(id, "peer", time, "test");
+            store.apply(MessagingEvent::Message(MessageEvent::Updated(item)));
+        }
+        let items = store.snapshot_messages();
+        assert_eq!(
+            items
+                .iter()
+                .map(|m| m.id.local_id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a", "c"]
+        );
+        assert_eq!(items[0].sent_at, Some(1));
+    }
+
+    #[test]
     fn messages_require_known_conversation_and_deduplicate() {
         let mut store = MessagingStore::default();
         let first = message("m1", "peer", 10, "hello");

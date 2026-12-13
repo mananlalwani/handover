@@ -461,7 +461,17 @@ fn apply_backend_event(
             })
     );
     let call_audio_event = matches!(&event, StateEvent::Call(_) | StateEvent::Device(_));
-    let messaging_event = matches!(event, StateEvent::Messaging(_) | StateEvent::Contacts(_));
+    // Typing, delivery and pairing updates have no representation in the cache.
+    use handover_core::{ContactsEvent, MessagingEvent};
+    let messaging_event = matches!(
+        &event,
+        StateEvent::Messaging(
+            MessagingEvent::Account(_)
+                | MessagingEvent::Conversation(_)
+                | MessagingEvent::Message(_)
+                | MessagingEvent::Read(_)
+        ) | StateEvent::Contacts(ContactsEvent::Synced { .. } | ContactsEvent::Removed(_))
+    );
     let outgoing_event = matches!(
         &event,
         StateEvent::Messaging(
@@ -472,10 +482,20 @@ fn apply_backend_event(
                 )
         )
     );
+    let published = match &event {
+        StateEvent::Contacts(ContactsEvent::Synced {
+            device_id,
+            contacts,
+        }) => StateEvent::Contacts(ContactsEvent::Changed {
+            device_id: device_id.clone(),
+            count: contacts.len(),
+        }),
+        _ => event.clone(),
+    };
     let outcome = state
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .apply(event.clone());
+        .apply(event);
     if call_audio_event {
         call_audio_control::notify();
     }
@@ -483,17 +503,7 @@ fn apply_backend_event(
         log_change(change);
     }
     if outcome.changed {
-        let event = match event {
-            StateEvent::Contacts(handover_core::ContactsEvent::Synced {
-                device_id,
-                contacts,
-            }) => StateEvent::Contacts(handover_core::ContactsEvent::Changed {
-                device_id,
-                count: contacts.len(),
-            }),
-            event => event,
-        };
-        let _subscriber_count = events.send(event);
+        let _subscriber_count = events.send(published);
         if outgoing_event {
             outgoing::schedule_persist(state);
         }
@@ -502,6 +512,12 @@ fn apply_backend_event(
         }
     }
     if inhibitor_event {
+        if let Some(mirror) = MIRROR.get() {
+            let guard = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            mirror.set_connected(guard.native_connected());
+        }
         refresh_screensaver(state);
     }
     if call_started {

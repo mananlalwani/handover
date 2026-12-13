@@ -1,7 +1,7 @@
 //! Opt-in Linux-to-phone background clipboard mirroring.
 //!
 //! Disabled by default. Enable with `HANDOVER_CLIPBOARD_MIRROR=1` or the
-//! `clipboard.mirror` IPC method. While enabled, a background task polls the
+//! `clipboard.mirror` IPC method. While enabled with a connected phone, a task polls the
 //! local Wayland clipboard every few seconds and forwards new plain-text
 //! content (with HTML and non-file URI representations when offered) to every
 //! connected native phone. Images, files, and file URIs never mirror in the
@@ -53,6 +53,7 @@ pub(crate) fn enabled_from_env(value: Option<&std::ffi::OsStr>) -> bool {
 
 pub(crate) struct Mirror {
     enabled: tokio::sync::watch::Sender<bool>,
+    connected: tokio::sync::watch::Sender<bool>,
     state: Mutex<MirrorState>,
 }
 
@@ -60,8 +61,17 @@ impl Mirror {
     pub(crate) fn new(enabled: bool) -> Self {
         Self {
             enabled: tokio::sync::watch::Sender::new(enabled),
+            connected: tokio::sync::watch::Sender::new(false),
             state: Mutex::new(MirrorState::default()),
         }
+    }
+
+    pub(crate) fn set_connected(&self, connected: bool) {
+        self.connected.send_if_modified(|current| {
+            let changed = *current != connected;
+            *current = connected;
+            changed
+        });
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -146,14 +156,31 @@ async fn read_mirror_bundle() -> Option<(String, Option<String>, Option<String>)
 
 pub(crate) async fn run(mirror: Arc<Mirror>, state: Arc<RwLock<crate::state::StateStore>>) {
     let mut enabled = mirror.enabled.subscribe();
-    while enabled.wait_for(|on| *on).await.is_ok() {
-        tokio::time::sleep(POLL_INTERVAL).await;
-        if !mirror.enabled() {
+    let mut connected = mirror.connected.subscribe();
+    loop {
+        if !*enabled.borrow_and_update() {
+            if enabled.changed().await.is_err() {
+                return;
+            }
             continue;
+        }
+        if !*connected.borrow_and_update() {
+            if connected.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        tokio::select! {
+            _ = enabled.changed() => continue,
+            _ = connected.changed() => continue,
+            _ = tokio::time::sleep(POLL_INTERVAL) => {}
         }
         let Some((text, html, uri)) = read_mirror_bundle().await else {
             continue;
         };
+        if !mirror.enabled() {
+            continue;
+        }
         let Some(hash) = mirror.check(&text, &html, &uri) else {
             continue;
         };
