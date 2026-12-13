@@ -307,8 +307,13 @@ fn apply_backend_event(
     events: &broadcast::Sender<StateEvent>,
     event: StateEvent,
 ) {
-    if let StateEvent::AudioControlsUpdated(snapshot) = &event {
-        publish_event(events, StateEvent::AudioControlsUpdated(snapshot.clone()));
+    // Both snapshots are owned by the native audio backend. Publishing a
+    // diagnostics sample must not block on unrelated StateStore writes.
+    if matches!(
+        &event,
+        StateEvent::AudioStream(_) | StateEvent::AudioControlsUpdated(_)
+    ) {
+        publish_event(events, event);
         return;
     }
     if let StateEvent::AudioControlRequest {
@@ -566,9 +571,6 @@ fn is_native_device(id: &DeviceId) -> bool {
 
 fn log_change(change: StateChange) {
     match change {
-        StateChange::AudioStream(status) => {
-            info!(device_id = %status.device_id, state = ?status.state, "audio stream state")
-        }
         StateChange::Device(change) => log_device_change(change),
         StateChange::Notification(change) => log_notification_change(change),
         StateChange::Media(change) => log_media_change(change),
@@ -787,6 +789,37 @@ mod native_state_tests {
             duration_ms: None,
             volume_percent: None,
             controls: BTreeSet::from([handover_core::MediaControl::Pause]),
+        }
+    }
+
+    #[test]
+    fn audio_updates_reach_subscribers_while_the_state_store_is_busy() {
+        let state = Arc::new(RwLock::new(StateStore::default()));
+        let (events, mut receiver) = broadcast::channel(4);
+        let busy = state.write().unwrap();
+        let backend_state = state.clone();
+        let (done, completed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut status = handover_core::AudioStreamStatus::idle(DeviceId::new("native:phone"));
+            status.state = handover_core::AudioStreamPhase::Streaming;
+            for revision in 1..=2 {
+                status.revision = revision;
+                apply_backend_event(
+                    &backend_state,
+                    &events,
+                    StateEvent::AudioStream(status.clone()),
+                );
+            }
+            done.send(()).unwrap();
+        });
+        let result = completed.recv_timeout(std::time::Duration::from_secs(2));
+        drop(busy);
+        worker.join().unwrap();
+        result.expect("audio publication blocked on StateStore");
+        for revision in 1..=2 {
+            assert!(
+                matches!(receiver.try_recv(), Ok(StateEvent::AudioStream(status)) if status.revision == revision)
+            );
         }
     }
 

@@ -18,6 +18,7 @@ type StartupSignal = Arc<(Mutex<bool>, std::sync::Condvar)>;
 pub(crate) struct AudioSession {
     id: String,
     phase: AudioStreamPhase,
+    last_published_phase: Option<AudioStreamPhase>,
     startup: Option<StartupSignal>,
     rtc: Option<crate::audio_rtc::RtcControl>,
     enabled: bool,
@@ -39,6 +40,7 @@ impl AudioSession {
         Self {
             id: String::new(),
             phase: AudioStreamPhase::Idle,
+            last_published_phase: None,
             startup: None,
             rtc: None,
             enabled: false,
@@ -109,8 +111,12 @@ impl AudioSession {
             self.failure = None;
         }
     }
-    pub(crate) fn current_status(&self, peer: &str) -> AudioStreamStatus {
-        self.status(peer, self.phase)
+    pub(crate) fn status_for_publish(&mut self, peer: &str) -> AudioStreamStatus {
+        let status = self.status(peer, self.phase);
+        if self.last_published_phase.replace(self.phase) != Some(self.phase) {
+            tracing::info!(device_id = %status.device_id, state = ?status.state, "audio stream state");
+        }
+        status
     }
     pub(crate) fn status(&self, peer: &str, state: AudioStreamPhase) -> AudioStreamStatus {
         AudioStreamStatus {
@@ -137,10 +143,10 @@ impl NativeBackend {
     fn publish_audio(&self, peer: &str, event: &Event) {
         let status = {
             let mut inner = self.lock_inner();
-            let Some(audio) = inner.audio.get(peer) else {
+            let Some(audio) = inner.audio.get_mut(peer) else {
                 return;
             };
-            let status = audio.status(peer, audio.phase);
+            let status = audio.status_for_publish(peer);
             if inner.active.contains_key(peer) {
                 let queue = inner.outbox.entry(peer.to_owned()).or_default();
                 queue.retain(|m| !matches!(m, Message::AudioStatus { .. }));

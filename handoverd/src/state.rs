@@ -31,16 +31,12 @@ impl StateStore {
                 changed: true,
                 changes: Vec::new(),
             },
-            StateEvent::AudioStream(status) => ApplyOutcome {
-                changed: true,
-                changes: vec![StateChange::AudioStream(status)],
+            StateEvent::AudioStream(_)
+            | StateEvent::AudioControlsUpdated(_)
+            | StateEvent::AudioControlRequest { .. } => ApplyOutcome {
+                changed: false,
+                changes: Vec::new(),
             },
-            StateEvent::AudioControlsUpdated(_) | StateEvent::AudioControlRequest { .. } => {
-                ApplyOutcome {
-                    changed: false,
-                    changes: Vec::new(),
-                }
-            }
             StateEvent::Device(event) => self.apply_device(event),
             StateEvent::Notification(event) => self.apply_notification(event),
             StateEvent::Media(event) => self.apply_media(event),
@@ -537,7 +533,6 @@ pub(crate) enum NotificationChange {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum StateChange {
-    AudioStream(handover_core::AudioStreamStatus),
     Device(DeviceChange),
     Notification(NotificationChange),
     Media(MediaChange),

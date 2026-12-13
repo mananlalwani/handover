@@ -35,6 +35,15 @@ struct TraySummary {
     audio_streaming: bool,
 }
 
+impl TraySummary {
+    fn audio_action_changed(&self, status: &AudioStreamStatus) -> bool {
+        self.connected_peer_id.as_deref().is_some_and(|peer| {
+            status.device_id.as_str().strip_prefix("native:") == Some(peer)
+                && self.audio_streaming != (status.state != AudioStreamPhase::Idle)
+        })
+    }
+}
+
 #[derive(Default)]
 struct SharedTray {
     revision: u32,
@@ -159,10 +168,16 @@ pub(crate) async fn run_tray(
     loop {
         tokio::select! {
             event = events.recv() => match event {
+                Ok(StateEvent::AudioStream(status)) => {
+                    let changed = shared.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .summary.as_ref().is_none_or(|tray| tray.audio_action_changed(&status));
+                    if changed {
+                        update_tray(&host, &connection, &shared).await;
+                    }
+                }
                 Ok(
                     StateEvent::Device(_)
-                    | StateEvent::PagesChanged | StateEvent::ShareReceived(_) | StateEvent::Messaging(handover_core::MessagingEvent::Account(_) | handover_core::MessagingEvent::Conversation(_) | handover_core::MessagingEvent::Read(_))
-                    | StateEvent::AudioStream(_),
+                    | StateEvent::PagesChanged | StateEvent::ShareReceived(_) | StateEvent::Messaging(handover_core::MessagingEvent::Account(_) | handover_core::MessagingEvent::Conversation(_) | handover_core::MessagingEvent::Read(_)),
                 ) => {
                     update_tray(&host, &connection, &shared).await;
                 }
@@ -244,6 +259,24 @@ mod tests {
             connectivity: None,
             capabilities: BTreeSet::new(),
         }
+    }
+
+    #[test]
+    fn audio_samples_only_refresh_the_tray_when_the_primary_action_changes() {
+        let devices = [device("native:abc", "Phone", true, None)];
+        let mut status = AudioStreamStatus::idle(DeviceId::new("native:abc"));
+        let idle = build_summary(&devices, &[], 0);
+        assert!(!idle.audio_action_changed(&status));
+        status.state = AudioStreamPhase::Starting;
+        assert!(idle.audio_action_changed(&status));
+        let active = build_summary(&devices, &[status.clone()], 0);
+        status.state = AudioStreamPhase::Streaming;
+        status.revision += 1;
+        assert!(!active.audio_action_changed(&status));
+        status.state = AudioStreamPhase::Idle;
+        assert!(active.audio_action_changed(&status));
+        status.device_id = DeviceId::new("native:other");
+        assert!(!active.audio_action_changed(&status));
     }
 
     #[test]

@@ -300,7 +300,7 @@ impl Session<'_> {
                 .disconnect(&self.peer.id);
             if let Some(audio) = inner.audio.get_mut(&self.peer.id) {
                 audio.disconnected();
-                let status = audio.current_status(&self.peer.id);
+                let status = audio.status_for_publish(&self.peer.id);
                 pending_events.push(StateEvent::AudioStream(status));
             }
             let abandoned = inner.outbox.remove(&self.peer.id).unwrap_or_default();
