@@ -38,22 +38,23 @@ class MainActivity : android.app.Activity() {
     private val pickFileRequest = 47
     private val pickSharedFolderRequest = 48
     private lateinit var status: TextView
-    internal lateinit var connectionDetails: TextView
-    internal lateinit var notificationStatus: TextView
-    internal lateinit var mediaStatus: TextView
-    internal lateinit var awakeStatus: TextView
+    internal val connectionDetails by lazy(LazyThreadSafetyMode.NONE) { bodyText(size = 13f, color = palette.onSurfaceVariant, selectable = true) }
+    internal val notificationStatus by lazy(LazyThreadSafetyMode.NONE) { bodyText() }
+    internal val mediaStatus by lazy(LazyThreadSafetyMode.NONE) { bodyText() }
+    internal val awakeStatus by lazy(LazyThreadSafetyMode.NONE) { bodyText() }
     internal lateinit var awakeSwitch: Switch
     internal lateinit var laptopAudioStatus: TextView
     internal lateinit var laptopAudioControls: LinearLayout
     internal val laptopAudioProfileButtons = mutableMapOf<String, Button>()
-    internal lateinit var transferStatus: LinearLayout
-    internal lateinit var capabilitiesStatus: TextView
+    internal val transferStatus by lazy(LazyThreadSafetyMode.NONE) { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
+    internal val capabilitiesStatus by lazy(LazyThreadSafetyMode.NONE) { bodyText() }
     internal lateinit var remoteResult: TextView
-    internal lateinit var updateStatus: TextView
+    internal val updateStatus by lazy(LazyThreadSafetyMode.NONE) { bodyText() }
     private lateinit var homeConnect: Button
     internal fun isLaptopAudioControlsReady(): Boolean = ::laptopAudioControls.isInitialized
     internal var pageScroll: ScrollView? = null
     internal val pagePositions = java.util.WeakHashMap<View, Int>()
+    internal var reopenNotifications: (() -> Unit)? = null
     internal val pagesByKey = linkedMapOf<String, View>()
     private val pageKeys = java.util.WeakHashMap<View, String>()
     internal lateinit var pageHost: LinearLayout
@@ -293,7 +294,6 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun refreshTransferHistory() {
-        if (!::transferStatus.isInitialized) return
         val snapshot = TransferHistory.snapshot(this)
         if (transferStatus.tag == snapshot) return
         transferStatus.tag = snapshot
@@ -596,7 +596,7 @@ class MainActivity : android.app.Activity() {
             @Suppress("DEPRECATION")
             registerReceiver(pairReceiver, filter)
         }
-        refreshStatus()
+        // onResume refreshes the visible page immediately after onStart.
         Thread({
             val found = AppUpdater.scanDownloads(applicationContext, automatic = true)
             if (found != null) {
@@ -669,13 +669,6 @@ class MainActivity : android.app.Activity() {
             HandoverForegroundService.startIfPaired(this)
         }
         status = bodyText()
-        connectionDetails = bodyText(size = 13f, color = palette.onSurfaceVariant, selectable = true)
-        notificationStatus = bodyText()
-        mediaStatus = bodyText()
-        awakeStatus = bodyText()
-        transferStatus = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        capabilitiesStatus = bodyText()
-        updateStatus = bodyText()
         homeConnect = actionButton("Connect / Pair desktop", primary = true) { startHandoverConnection() }
 
         homeConnect.setOnClickListener {
@@ -686,7 +679,10 @@ class MainActivity : android.app.Activity() {
                 if (connectionState != "connected") startHandoverConnection()
             }
         }
-        val home = buildHomePage()
+        val home = run {
+            android.os.Trace.beginSection("Handover.home")
+            try { buildHomePage() } finally { android.os.Trace.endSection() }
+        }
         homePage = home
         registerPage("home", home)
         pageHost = LinearLayout(this).apply {
@@ -759,7 +755,7 @@ class MainActivity : android.app.Activity() {
             isSubmitButtonEnabled = false
         }
         addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        val groups = listOf(
+        val groups = mutableListOf(
             navigationGroup("Phone sharing",
                 menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
                 menuButton("Contacts", "Share contacts with your desktop") { openFeature("Contacts") },
@@ -769,22 +765,36 @@ class MainActivity : android.app.Activity() {
                 menuButton("Send to guest", "Send one file without pairing, over Wi-Fi or a temporary hotspot") { startActivity(Intent(this@MainActivity, GuestActivity::class.java)) },
                 menuButton("Activity", "Recent transfers and connection activity") { openFeature("Activity") },
             ),
-            navigationGroup("Control your laptop",
-                menuButton("Remote desktop", "Screen, mouse and keyboard") { openFeature("Remote desktop") },
-                menuButton("Presentation", "Slides and pointer") { openFeature("Presentation remote") },
-                menuButton("Files, power & commands", "Share phone storage, browse laptop files or run commands") { openFeature("Files & commands") },
-                menuButton("Laptop audio", "Playback and streaming") { openFeature("Laptop audio") },
-                menuButton("System volume", "Audio output level") { openFeature("System volume") },
-            ),
-            navigationGroup("Settings",
-                menuButton("Appearance", "Theme: ${HandoverThemeMode.load(this@MainActivity).label}") { showThemePicker() },
-                menuButton("Connection", "Pairing and network settings") { openFeature("Connection") },
-                menuButton("Permissions", "Manage calls, clipboard sync and remote lock") { openFeature("Permissions") },
-                menuButton("Updates", "App version and downloads") { openFeature("Updates") },
-                menuButton("Diagnostics", "Notification and media test tools") { openFeature("Diagnostics") },
-            ),
         )
         groups.forEach { addView(it) }
+        fun addRemainingTools() {
+            if (groups.size > 1) return
+            val remaining = listOf(
+                navigationGroup("Control your laptop",
+                    menuButton("Remote desktop", "Screen, mouse and keyboard") { openFeature("Remote desktop") },
+                    menuButton("Presentation", "Slides and pointer") { openFeature("Presentation remote") },
+                    menuButton("Files, power & commands", "Share phone storage, browse laptop files or run commands") { openFeature("Files & commands") },
+                    menuButton("Laptop audio", "Playback and streaming") { openFeature("Laptop audio") },
+                    menuButton("System volume", "Audio output level") { openFeature("System volume") },
+                ),
+                navigationGroup("Settings",
+                    menuButton("Appearance", "Theme: ${HandoverThemeMode.load(this@MainActivity).label}") { showThemePicker() },
+                    menuButton("Connection", "Pairing and network settings") { openFeature("Connection") },
+                    menuButton("Permissions", "Manage calls, clipboard sync and remote lock") { openFeature("Permissions") },
+                    menuButton("Updates", "App version and downloads") { openFeature("Updates") },
+                    menuButton("Diagnostics", "Notification and media test tools") { openFeature("Diagnostics") },
+                ),
+            )
+            remaining.forEach { group ->
+                addView(group, groups.size + indexOfChild(groups.first()))
+                groups.add(group)
+            }
+        }
+        // Restoring a scroll offset needs the full height at first layout.
+        // Otherwise build the lower groups after the first frame, or immediately
+        // if a search arrives first.
+        if (restoredPageKey != null) addRemainingTools()
+        else post { if (!isDestroyed) addRemainingTools() }
         val empty = description("No matching tools. Try camera, files or permissions.").apply {
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -796,6 +806,7 @@ class MainActivity : android.app.Activity() {
                 return true
             }
             override fun onQueryTextChange(query: String): Boolean {
+                addRemainingTools()
                 groups.forEach { it.filterTools(query.trim()) }
                 empty.visibility = if (groups.any { it.visibility == View.VISIBLE }) View.GONE else View.VISIBLE
                 return true

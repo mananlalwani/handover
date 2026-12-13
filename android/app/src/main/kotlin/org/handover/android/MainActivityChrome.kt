@@ -185,8 +185,10 @@ internal fun MainActivity.showPage(page: View) {
     if (previous === page) return
     pageScroll?.let { scroll -> previous?.let { pagePositions[it] = scroll.scrollY } }
     currentFocus?.let { focused ->
-        (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
-            .hideSoftInputFromWindow(focused.windowToken, 0)
+        if (focused.onCheckIsTextEditor()) {
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .hideSoftInputFromWindow(focused.windowToken, 0)
+        }
         focused.clearFocus()
     }
     pageHost.removeAllViews()

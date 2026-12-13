@@ -14,6 +14,7 @@ import android.widget.Switch
 import android.widget.TextView
 
 internal fun MainActivity.openNotificationForwarding() {
+    reopenNotifications?.let { it(); return }
     val activity = this
     val settings = NotificationForwarding(this)
     val ink = palette.onSurface
@@ -47,18 +48,14 @@ internal fun MainActivity.openNotificationForwarding() {
     }
     val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val more = secondary(Button(this).apply { text = "Show more apps"; visibility = View.GONE })
+    val access = TextView(this).apply {
+        textSize = 14f
+        setTextColor(muted)
+    }
     val page = featurePage(
         "Notifications",
         "Choose which apps send notifications to your laptop. Notifications stay on your phone when you block an app here.",
-        panel(TextView(this).apply {
-            textSize = 14f
-            setTextColor(muted)
-            text = if (HandoverNotificationService.isEnabled(activity)) {
-                "Notification access is on. Changes are saved automatically."
-            } else {
-                "Notification access is off. Enable it in Permissions to start forwarding."
-            }
-        }),
+        panel(access),
         actionButton("Phone Focus") { phoneFocusDialog() },
         panel(search, summary, matches, actions, rows, more),
         TextView(this).apply {
@@ -67,11 +64,16 @@ internal fun MainActivity.openNotificationForwarding() {
             setTextColor(muted)
         },
     )
-    showPage(page)
     var apps = emptyList<NotificationForwarding.App>()
     var limit = 100
+    // Reuse the switches for overlapping results. Rebinding must never write preferences.
+    val cached = android.util.LruCache<String, Pair<LinearLayout, Switch>>(100)
+    var binding = false
+    var generation = 0
+    var complete = false
     fun updateSummary() {
-        val allowed = apps.count { settings.isAllowed(it.packageName) }
+        val blocked = settings.blockedPackages()
+        val allowed = apps.count { it.packageName !in blocked }
         summary.text = "$allowed of ${apps.size} apps allowed"
         allowAll.isEnabled = allowed < apps.size
         blockAll.isEnabled = allowed > 0
@@ -92,55 +94,77 @@ internal fun MainActivity.openNotificationForwarding() {
                 setPadding(0, activity.dp(20), 0, activity.dp(20))
             })
         }
-        filtered.take(limit).forEachIndexed { index, app ->
-            if (index > 0) rows.addView(View(activity).apply {
-                setBackgroundColor(palette.divider)
-            }, LinearLayout.LayoutParams(-1, activity.dp(1)).apply { marginStart = activity.dp(56) })
-            val toggle = Switch(activity).apply {
-                tag = app.packageName
-                contentDescription = "Forward notifications from ${app.label}"
-                isChecked = settings.isAllowed(app.packageName)
-                minHeight = activity.dp(48)
-                minimumWidth = activity.dp(48)
-                setOnCheckedChangeListener { _, allowed ->
-                    settings.setAllowed(app.packageName, allowed)
-                    updateSummary()
+        complete = false
+        val current = ++generation
+        val end = minOf(filtered.size, limit)
+        fun appendBatch(start: Int) {
+            if (current != generation || pageHost.getChildAt(0) !== page) return
+            val stop = minOf(start + 8, end)
+            android.os.Trace.beginSection("Handover.notificationRows")
+            try {
+                for (index in start until stop) {
+                    val app = filtered[index]
+                    if (index > 0) rows.addView(View(activity).apply {
+                        setBackgroundColor(palette.divider)
+                    }, LinearLayout.LayoutParams(-1, activity.dp(1)).apply { marginStart = activity.dp(56) })
+                    cached.get(app.packageName)?.let { (row, toggle) ->
+                        binding = true
+                        try { toggle.isChecked = settings.isAllowed(app.packageName) } finally { binding = false }
+                        rows.addView(row)
+                    } ?: run {
+                        val toggle = Switch(activity).apply {
+                            tag = app.packageName
+                            contentDescription = "Forward notifications from ${app.label}"
+                            isChecked = settings.isAllowed(app.packageName)
+                            minHeight = activity.dp(48)
+                            minimumWidth = activity.dp(48)
+                            setOnCheckedChangeListener { _, allowed ->
+                                if (binding) return@setOnCheckedChangeListener
+                                settings.setAllowed(app.packageName, allowed)
+                                updateSummary()
+                            }
+                        }
+                        val row = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            minimumHeight = activity.dp(76)
+                            setPadding(0, activity.dp(10), 0, activity.dp(10))
+                            background = activity.getDrawable(android.R.drawable.list_selector_background)
+                            addView(ImageView(activity).apply {
+                                setImageDrawable(app.icon)
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            }, LinearLayout.LayoutParams(activity.dp(40), activity.dp(40)).apply { marginEnd = activity.dp(16) })
+                            addView(LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(TextView(activity).apply {
+                                    text = app.label
+                                    textSize = 16f
+                                    setTextColor(ink)
+                                    setTypeface(typeface, Typeface.BOLD)
+                                })
+                                addView(TextView(activity).apply {
+                                    text = app.packageName
+                                    textSize = 12f
+                                    setTextColor(muted)
+                                    setPadding(0, activity.dp(3), 0, 0)
+                                    maxLines = 1
+                                    ellipsize = android.text.TextUtils.TruncateAt.END
+                                })
+                            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(12) })
+                            addView(toggle, LinearLayout.LayoutParams(-2, -2))
+                            // Keep the switch as the single accessibility control for the row.
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            isFocusable = false
+                            setOnClickListener { toggle.performClick() }
+                        }
+                        cached.put(app.packageName, row to toggle)
+                        rows.addView(row, LinearLayout.LayoutParams(-1, -2))
+                    }
                 }
-            }
-            rows.addView(LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = activity.dp(76)
-                setPadding(0, activity.dp(10), 0, activity.dp(10))
-                background = activity.getDrawable(android.R.drawable.list_selector_background)
-                addView(ImageView(activity).apply {
-                    setImageDrawable(app.icon)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(activity.dp(40), activity.dp(40)).apply { marginEnd = activity.dp(16) })
-                addView(LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(TextView(activity).apply {
-                        text = app.label
-                        textSize = 16f
-                        setTextColor(ink)
-                        setTypeface(typeface, Typeface.BOLD)
-                    })
-                    addView(TextView(activity).apply {
-                        text = app.packageName
-                        textSize = 12f
-                        setTextColor(muted)
-                        setPadding(0, activity.dp(3), 0, 0)
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                    })
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(12) })
-                addView(toggle, LinearLayout.LayoutParams(-2, -2))
-                // Keep the switch as the single accessibility control for the row.
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                isFocusable = false
-                setOnClickListener { toggle.performClick() }
-            }, LinearLayout.LayoutParams(-1, -2))
+            } finally { android.os.Trace.endSection() }
+            if (stop < end) rows.postOnAnimation { appendBatch(stop) } else complete = true
         }
+        appendBatch(0)
         more.visibility = if (filtered.size > limit) View.VISIBLE else View.GONE
     }
     allowAll.setOnClickListener { settings.setAllowed(apps.map { it.packageName }, true); render() }
@@ -154,13 +178,43 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         override fun afterTextChanged(s: Editable?) = Unit
     })
-    Thread {
-        val result = runCatching { settings.apps() }
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                result.onSuccess { apps = it; render() }
-                    .onFailure { summary.text = "Could not load apps. Reopen Notifications to try again." }
-            }
+    var loading = false
+    fun open() {
+        access.text = if (HandoverNotificationService.isEnabled(activity)) {
+            "Notification access is on. Changes are saved automatically."
+        } else {
+            "Notification access is off. Enable it in Permissions to start forwarding."
         }
-    }.start()
+        pagePositions.remove(page)
+        showPage(page)
+        if (search.text.isNotEmpty()) search.text.clear()
+        if (limit != 100 || (!complete && apps.isNotEmpty())) {
+            limit = 100
+            render()
+        }
+        if (loading) return
+        loading = true
+        Thread {
+            val result = runCatching { settings.apps() }
+            runOnUiThread {
+                loading = false
+                if (isFinishing || isDestroyed || pageHost.getChildAt(0) !== page) return@runOnUiThread
+                result.onSuccess { fresh ->
+                    // Always recheck installed apps and senders on reopen, but keep an
+                    // unchanged list attached instead of inflating all its views again.
+                    if (apps.isNotEmpty() && apps.size == fresh.size && apps.indices.all { i ->
+                            apps[i].packageName == fresh[i].packageName && apps[i].label == fresh[i].label
+                        }) {
+                        updateSummary()
+                    } else {
+                        cached.evictAll()
+                        apps = fresh
+                        render()
+                    }
+                }.onFailure { summary.text = "Could not load apps. Reopen Notifications to try again." }
+            }
+        }.start()
+    }
+    reopenNotifications = ::open
+    open()
 }

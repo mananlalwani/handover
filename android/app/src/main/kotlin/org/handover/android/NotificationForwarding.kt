@@ -37,7 +37,7 @@ internal class NotificationForwarding(context: Context) {
         val lock = Any()
     }
 
-    private fun blockedPackages(): Set<String> =
+    fun blockedPackages(): Set<String> =
         preferences.getStringSet("blocked_packages", emptySet()).orEmpty()
 
     data class App(val packageName: String, val label: String, val icon: Drawable)
