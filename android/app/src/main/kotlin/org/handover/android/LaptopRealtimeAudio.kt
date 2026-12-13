@@ -148,9 +148,14 @@ internal class LaptopRealtimeAudio(
                     .createAudioDeviceModule()
                 audioModule = module
                 check(current())
-                val createdFactory = PeerConnectionFactory.builder()
-                    .setAudioDeviceModule(module)
-                    .createPeerConnectionFactory()
+                val lowDelay = profile == "low_delay"
+                val builder = PeerConnectionFactory.builder().setAudioDeviceModule(module)
+                if (lowDelay) {
+                    // Sample arrival delays in 100 ms windows so NetEq can leave its
+                    // startup buffer sooner. Keep adaptive playout and loss recovery.
+                    builder.setFieldTrials("WebRTC-Audio-NetEqDelayManagerConfig/resample_interval_ms:100/")
+                }
+                val createdFactory = builder.createPeerConnectionFactory()
                 factory = createdFactory
                 val observer = object : PeerConnection.Observer {
                     override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
@@ -185,7 +190,7 @@ internal class LaptopRealtimeAudio(
                     override fun onSelectedCandidatePairChanged(event: org.webrtc.CandidatePairChangeEvent) = Unit
                 }
                 val rtcConfig = PeerConnection.RTCConfiguration(emptyList()).apply {
-                    audioJitterBufferFastAccelerate = profile == "low_delay"
+                    audioJitterBufferFastAccelerate = lowDelay
                 }
                 val createdPeer = createdFactory.createPeerConnection(rtcConfig, observer)
                     ?: error("PeerConnection unavailable")
