@@ -127,6 +127,7 @@ internal class MicrophoneControls(private val activity: Activity) : LinearLayout
         val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, 48000, channel, format, maxOf(size, 7680))
         val pending = AtomicBoolean()
         val frame = ByteArray(1920)
+        val silence = Base64.encodeToString(frame, Base64.NO_WRAP)
         try {
             recorder.startRecording()
             if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
@@ -134,13 +135,12 @@ internal class MicrophoneControls(private val activity: Activity) : LinearLayout
             while (running && permitted() && transport.ownsOutput(session)) {
                 if (recorder.read(frame, 0, frame.size) != frame.size || !running || !permitted()) break
                 if (!pending.compareAndSet(false, true)) continue
-                if (muted) frame.fill(0)
-                val packet = message().put("pcm", Base64.encodeToString(frame, Base64.NO_WRAP))
+                val packet = message().put("pcm", if (muted) silence else Base64.encodeToString(frame, Base64.NO_WRAP))
                 if (!transport.enqueue {
                     try {
                         transport.withPairedOutput(session) {
                             if (running && permitted()) {
-                                if (muted) packet.put("pcm", Base64.encodeToString(ByteArray(1920), Base64.NO_WRAP))
+                                if (muted) packet.put("pcm", silence)
                                 transport.write(it, packet)
                             }
                         }

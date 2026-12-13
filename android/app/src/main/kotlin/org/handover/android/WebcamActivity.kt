@@ -60,7 +60,7 @@ class WebcamActivity : Activity() {
         if (device != null) {
             // Camera's event handler can re-arm a queued preview callback before
             // entering our listener. Detach it while the device is still valid.
-            runCatching { device.setPreviewCallback(null) }
+            runCatching { device.setPreviewCallbackWithBuffer(null) }
             runCatching { device.setErrorCallback(null) }
             runCatching { device.stopPreview() }
             device.release()
@@ -108,21 +108,38 @@ class WebcamActivity : Activity() {
                 live.set(false)
                 transport.sendTo(session, packet(0))
             }
-            device.setPreviewCallback { bytes, source ->
-                if (camera !== source) return@setPreviewCallback
+            // The camera owns one buffer while the other may be in the
+            // encoder or writer. Only return it on the camera thread.
+            val jpeg = ByteArrayOutputStream(CHUNK)
+            repeat(2) { device.addCallbackBuffer(ByteArray(width * height * 3 / 2)) }
+            device.setPreviewCallbackWithBuffer { bytes, source ->
+                if (camera !== source) return@setPreviewCallbackWithBuffer
                 if (!transport.ownsOutput(session) || bytes?.size != width * height * 3 / 2) {
                     stop("Connection lost or incompatible camera format")
-                    return@setPreviewCallback
+                    return@setPreviewCallbackWithBuffer
                 }
                 val now = SystemClock.elapsedRealtime()
-                if (now < next || !pending.compareAndSet(false, true)) return@setPreviewCallback
+                if (now < next || !pending.compareAndSet(false, true)) {
+                    source.addCallbackBuffer(bytes)
+                    return@setPreviewCallbackWithBuffer
+                }
                 next = now + if (hd) 30 else 100
-                val raw = bytes.copyOf()
+                fun releaseFrame() = runOnUiThread {
+                    if (camera === source && live.get()) {
+                        source.addCallbackBuffer(bytes)
+                        pending.set(false)
+                    }
+                }
                 // Only one frame may be encoding or waiting for the TLS writer.
                 encoder.execute {
-                    val frame = if (hd) encodePreview(raw) else raw
+                    val frame = try {
+                        if (hd) encodePreview(bytes, jpeg) else bytes
+                    } catch (_: Exception) {
+                        runOnUiThread { if (live.get()) stop("Camera encoding failed") }
+                        return@execute
+                    }
                     if (frame == null || !live.get()) {
-                        pending.set(false)
+                        releaseFrame()
                         return@execute
                     }
                     val parts = (frame.size + CHUNK - 1) / CHUNK
@@ -141,7 +158,7 @@ class WebcamActivity : Activity() {
                         } catch (_: Exception) {
                             runOnUiThread { if (live.get()) stop("Connection lost") }
                         } finally {
-                            pending.set(false)
+                            releaseFrame()
                         }
                     }
                     if (!accepted) runOnUiThread { if (live.get()) stop("Connection unavailable") }
@@ -159,9 +176,8 @@ class WebcamActivity : Activity() {
 
 private const val CHUNK = 38400
 
-internal fun encodePreview(raw: ByteArray): ByteArray? {
+internal fun encodePreview(raw: ByteArray, output: ByteArrayOutputStream = ByteArrayOutputStream(CHUNK)): ByteArray? {
     if (raw.size != 1280 * 720 * 3 / 2) return null
-    val output = ByteArrayOutputStream()
     val image = YuvImage(raw, ImageFormat.NV21, 1280, 720, null)
     for (quality in intArrayOf(75, 45)) {
         output.reset()

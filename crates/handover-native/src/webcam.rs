@@ -124,6 +124,9 @@ impl Webcam {
             self.frame.clear();
             return None;
         }
+        if part == 0 && !last {
+            self.frame.reserve_exact(usize::from(total - 1) * PART);
+        }
         last.then(|| std::mem::take(&mut self.frame))
     }
     pub(crate) fn receive(&mut self, part: u8, jpeg_parts: u8, data: Option<&str>) {
