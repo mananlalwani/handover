@@ -1,29 +1,50 @@
 use super::*;
 
-fn matches(query: &str, fields: &[String]) -> bool {
-    query.split_whitespace().all(|term| {
-        let term = term.to_lowercase();
-        let digits = term
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect::<String>();
-        fields.iter().any(|field| {
-            field.to_lowercase().contains(&term)
-                || (digits.len() >= 3
-                    && term
+pub(super) struct SearchTerms(Vec<(String, Option<String>)>);
+
+impl SearchTerms {
+    pub(super) fn new(query: &str) -> Self {
+        Self(
+            query
+                .split_whitespace()
+                .map(|term| {
+                    let digits = term
                         .chars()
-                        .all(|c| c.is_ascii_digit() || c.is_whitespace() || "+()- .".contains(c))
-                    && field
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .collect::<String>()
-                        .contains(&digits))
+                        .all(|c| c.is_ascii_digit() || "+()- .".contains(c))
+                        .then(|| {
+                            term.chars()
+                                .filter(char::is_ascii_digit)
+                                .collect::<String>()
+                        })
+                        .filter(|digits| digits.len() >= 3);
+                    (term.to_lowercase(), digits)
+                })
+                .collect(),
+        )
+    }
+
+    fn matches<'a>(&self, fields: impl Iterator<Item = &'a str> + Clone) -> bool {
+        self.0.iter().all(|(term, digits)| {
+            fields.clone().any(|field| {
+                field.to_lowercase().contains(term)
+                    || digits.as_ref().is_some_and(|needle| {
+                        field
+                            .chars()
+                            .filter(char::is_ascii_digit)
+                            .collect::<String>()
+                            .contains(needle)
+                    })
+            })
         })
-    })
+    }
 }
 
 impl Window {
-    pub(super) fn conversation_matches(&self, conversation: &Conversation, query: &str) -> bool {
+    pub(super) fn conversation_matches(
+        &self,
+        conversation: &Conversation,
+        query: &SearchTerms,
+    ) -> bool {
         let mut fields = vec![conversation.title.clone().unwrap_or_default()];
         for participant in &conversation.participants {
             fields.push(self.photos.borrow().label(participant));
@@ -31,15 +52,24 @@ impl Window {
                 fields.push(address.clone());
             }
         }
-        matches(query, &fields)
+        query.matches(fields.iter().map(String::as_str))
     }
-    pub(super) fn matching_contacts(&self, contacts: &[Contact], query: &str) -> Vec<Contact> {
+    pub(super) fn matching_contacts(
+        &self,
+        contacts: &[Contact],
+        query: &SearchTerms,
+    ) -> Vec<Contact> {
         let mut seen = BTreeSet::new();
         contacts
             .iter()
             .filter(|contact| {
-                let mut fields = vec![contact.display_name.clone()];
-                fields.extend(contact.phones.iter().chain(&contact.emails).cloned());
+                let fields = std::iter::once(&contact.display_name)
+                    .chain(&contact.phones)
+                    .chain(&contact.emails)
+                    .map(String::as_str);
+                if !query.matches(fields) {
+                    return false;
+                }
                 let identity = (
                     &contact.device_id,
                     if contact.phones.is_empty() && contact.emails.is_empty() {
@@ -58,7 +88,7 @@ impl Window {
                         .filter_map(|address| crate::messages::contact_photos::key(address))
                         .collect::<BTreeSet<_>>(),
                 );
-                matches(query, &fields) && seen.insert(identity)
+                seen.insert(identity)
             })
             .take(30)
             .cloned()
@@ -241,9 +271,9 @@ mod tests {
     use super::*;
     #[test]
     fn contact_query_matches_formatted_phone_and_requires_all_terms() {
-        let fields = vec!["Maya Chen".into(), "+1 (415) 555-0123".into()];
-        assert!(matches("maya 415555", &fields));
-        assert!(matches("CHEN", &fields));
-        assert!(!matches("Maya Jordan", &fields));
+        let fields = ["Maya Chen", "+1 (415) 555-0123"];
+        assert!(SearchTerms::new("maya 415555").matches(fields.into_iter()));
+        assert!(SearchTerms::new("CHEN").matches(fields.into_iter()));
+        assert!(!SearchTerms::new("Maya Jordan").matches(fields.into_iter()));
     }
 }

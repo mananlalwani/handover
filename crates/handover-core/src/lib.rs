@@ -234,7 +234,11 @@ pub struct Contact {
 
 impl Contact {
     pub fn matches_query(&self, query: &str) -> bool {
-        let term = query.trim().to_lowercase();
+        let query = query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let term = query.to_lowercase();
         if self.display_name.to_lowercase().contains(&term)
             || self
                 .emails

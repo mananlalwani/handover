@@ -477,10 +477,10 @@ async fn contacts(command: ContactsCommand) -> Result<(), CliError> {
         ContactsCommand::Find { device, query } => {
             let id = select_device(&client.devices().await?, &device)?;
             let matches = client
-                .contacts()
+                .contact_snapshot(Some(id), true)
                 .await?
                 .into_iter()
-                .filter(|c| c.device_id == id && c.matches_query(&query))
+                .filter(|c| c.matches_query(&query))
                 .collect::<Vec<_>>();
             print_contacts(&matches);
         }

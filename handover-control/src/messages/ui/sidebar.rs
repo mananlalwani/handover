@@ -245,6 +245,7 @@ impl Window {
         }
         let mut rows = Vec::new();
         let query = model.query.to_lowercase();
+        let terms = search::SearchTerms::new(&model.query);
         let mut conversations = model
             .conversations
             .iter()
@@ -282,13 +283,15 @@ impl Window {
         let mut conversation_heading = false;
         let mut conversation_matches = 0;
         for conversation in conversations {
+            if !query.is_empty() {
+                if conversation_matches >= 50 {
+                    break;
+                }
+                if !self.conversation_matches(conversation, &terms) {
+                    continue;
+                }
+            }
             let title = self.conversation_label(&model, &conversation.id);
-            if !query.is_empty() && !self.conversation_matches(conversation, &model.query) {
-                continue;
-            }
-            if !query.is_empty() && conversation_matches >= 50 {
-                continue;
-            }
             if !query.is_empty() && !conversation_heading {
                 self.sidebar_heading("Conversations");
                 rows.push(SidebarItem::Heading);
@@ -336,7 +339,7 @@ impl Window {
             rows.push(SidebarItem::Chat((conversation.id.clone(), None)));
         }
         if !query.is_empty() {
-            let contacts = self.matching_contacts(&model.contacts, &model.query);
+            let contacts = self.matching_contacts(&model.contacts, &terms);
             if !contacts.is_empty() {
                 self.sidebar_heading("Contacts · address book");
                 rows.push(SidebarItem::Heading);

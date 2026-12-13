@@ -445,7 +445,10 @@ fn native_window_round_trips_real_frontend_actions() {
             .unwrap();
         let mut other = alex.clone();
         other.device_id = handover_core::DeviceId::new("second-phone");
-        let matches = ui.matching_contacts(&[alex.clone(), other], "3125550100");
+        let matches = ui.matching_contacts(
+            &[alex.clone(), other],
+            &search::SearchTerms::new("3125550100"),
+        );
         assert_eq!(matches.len(), 2, "overlapping address books stay separate");
     }
     ui.search.set_text("3125550100");
