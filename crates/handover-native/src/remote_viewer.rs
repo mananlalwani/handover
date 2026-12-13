@@ -162,6 +162,40 @@ async fn run(
     let _ = pc.close().await;
     result
 }
+// Ignore late duplicates and wraparound. A gap requests recovery on the
+// next two-second tick, bounding feedback even on a lossy link.
+#[derive(Default)]
+struct VideoContinuity {
+    started: bool,
+    latest: Option<u16>,
+    gap: bool,
+    quiet_ticks: u8,
+}
+
+impl VideoContinuity {
+    fn observe(&mut self, sequence: u16) {
+        if let Some(last) = self.latest {
+            let distance = sequence.wrapping_sub(last);
+            if distance == 0 || distance >= 0x8000 {
+                return;
+            }
+            self.gap |= distance > 1;
+        }
+        self.latest = Some(sequence);
+    }
+
+    fn request_frame(&mut self) -> bool {
+        self.quiet_ticks += 1;
+        if !self.started || self.latest.is_none() || self.gap || self.quiet_ticks >= 5 {
+            self.started = true;
+            self.gap = false;
+            self.quiet_ticks = 0;
+            return true;
+        }
+        false
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn receive(
     backend: &NativeBackend,
@@ -274,6 +308,7 @@ async fn receive(
             )?;
         }
     });
+    let mut continuity = VideoContinuity::default();
     let mut keyframes = tokio::time::interval(Duration::from_secs(2));
     keyframes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let ssrc = track
@@ -292,6 +327,7 @@ async fn receive(
                 _ => Err("decoder ended".into()),
             },
             _ = keyframes.tick() => {
+                if !continuity.request_frame() { continue; }
                 track.write_rtcp(vec![Box::new(PictureLossIndication { sender_ssrc: 0, media_ssrc: ssrc })]).await?;
             }
             changed = states.changed() => {
@@ -300,6 +336,7 @@ async fn receive(
             }
             event = track.poll() => match event {
                 Some(TrackRemoteEvent::OnRtpPacket(mut rtp)) => {
+                    continuity.observe(rtp.header.sequence_number);
                     rtp.header.payload_type = 96;
                     let size = rtp.marshal_to(&mut packet)?;
                     // RFC 4571 framing over a private pipe, bounded by one RTP packet.
@@ -358,6 +395,22 @@ fn decoder_arguments(sink: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keyframe_feedback_handles_loss_wrap_duplicates_and_fallback() {
+        let mut video = super::VideoContinuity::default();
+        assert!(video.request_frame());
+        for seq in [65534, 65535, 0, 0, 65535, 1] {
+            video.observe(seq);
+        }
+        assert!(!video.request_frame());
+        video.observe(4);
+        assert!(video.request_frame());
+        for _ in 0..4 {
+            assert!(!video.request_frame());
+        }
+        assert!(video.request_frame());
+    }
+
     use super::*;
     #[tokio::test]
     #[ignore = "requires ffmpeg with libvpx and GStreamer RTP/VP8 plugins"]
