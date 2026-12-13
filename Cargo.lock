@@ -1724,6 +1724,7 @@ name = "handover-native"
 version = "0.5.3"
 dependencies = [
  "ashpd",
+ "async-channel",
  "async-trait",
  "base64 0.22.1",
  "futures-util",

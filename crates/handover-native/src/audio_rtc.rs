@@ -256,7 +256,7 @@ async fn stream(
         .spawn()
         .map_err(|_| CaptureError)?;
     let capture = child.stdout.take().ok_or(CaptureError)?;
-    let (tx, mut packets) = mpsc::channel(3);
+    let (tx, packets) = async_channel::bounded(3);
     let supported = backend
         .inner
         .lock()
@@ -305,7 +305,7 @@ async fn stream(
                 changed?;
                 if *ready.borrow_and_update() { waking = None; }
             }
-            packet = async { if waking.is_none() && !pending.is_empty() { pending.pop_front() } else { packets.recv().await } } => {
+            packet = async { if waking.is_none() && !pending.is_empty() { pending.pop_front() } else { packets.recv().await.ok() } } => {
                 let (sequence, captured, data) = packet.ok_or(CaptureError)?;
                 if waking.is_some() {
                     if pending.len() >= 64 { pending.pop_front(); dropped.fetch_add(1, Ordering::Relaxed); }
@@ -388,14 +388,16 @@ struct EncoderSettings {
     stale_ms: u64,
     application: opus::Application,
 }
+const STANDBY_MS: u64 = 30_000;
+
 impl EncoderSettings {
     fn for_profile(profile: AudioProfile) -> Self {
         match profile {
             AudioProfile::Balanced => Self {
                 bitrate: 96_000,
-                packet_ms: 20,
+                packet_ms: 10,
                 capture_ms: 10,
-                stale_ms: 60,
+                stale_ms: 30,
                 application: opus::Application::Audio,
             },
             AudioProfile::Music => Self {
@@ -418,7 +420,7 @@ impl EncoderSettings {
 #[cfg(test)]
 fn encode(
     capture: impl Read,
-    packets: mpsc::Sender<(u64, Instant, Vec<u8>)>,
+    packets: async_channel::Sender<(u64, Instant, Vec<u8>)>,
     settings: EncoderSettings,
     dropped: Arc<AtomicU64>,
 ) -> Result<(), StreamError> {
@@ -426,7 +428,7 @@ fn encode(
 }
 fn encode_with_standby(
     mut capture: impl Read,
-    packets: mpsc::Sender<(u64, Instant, Vec<u8>)>,
+    packets: async_channel::Sender<(u64, Instant, Vec<u8>)>,
     settings: EncoderSettings,
     dropped: Arc<AtomicU64>,
     quiet: Option<watch::Sender<bool>>,
@@ -452,7 +454,7 @@ fn encode_with_standby(
             } else {
                 0
             };
-            let now_standby = silent_ms >= 30_000;
+            let now_standby = silent_ms >= STANDBY_MS;
             if now_standby != standby {
                 standby = now_standby;
                 let _ = quiet.send(standby);
@@ -462,8 +464,14 @@ fn encode_with_standby(
             }
         }
         let data = encoder.encode_vec(&pcm, 1200)?;
-        if packets.try_send((sequence, Instant::now(), data)).is_err() {
-            dropped.fetch_add(1, Ordering::Relaxed);
+        // Keep the live edge when transport stalls. The sequence gap also
+        // advances the RTP clock over the evicted frames on the next write.
+        match packets.force_send((sequence, Instant::now(), data)) {
+            Ok(Some(_)) => {
+                dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(None) => {}
+            Err(_) => break,
         }
         sequence += 1;
     }
@@ -478,12 +486,13 @@ mod tests {
     fn sustained_silence_stops_packets_and_the_first_audible_frame_wakes() {
         let settings = EncoderSettings::for_profile(AudioProfile::Balanced);
         let frame_bytes = 48 * usize::from(settings.packet_ms) * 4;
+        let threshold = STANDBY_MS as usize / usize::from(settings.packet_ms);
         for audible in [false, true] {
-            let mut raw = vec![0u8; frame_bytes * 1510];
+            let mut raw = vec![0u8; frame_bytes * (threshold + 10)];
             if audible {
                 raw.extend(vec![1u8; frame_bytes]);
             }
-            let (tx, mut rx) = mpsc::channel(1600);
+            let (tx, rx) = async_channel::bounded(threshold + 12);
             let (quiet, observed) = watch::channel(false);
             let dropped = Arc::new(AtomicU64::new(0));
             assert!(
@@ -501,10 +510,10 @@ mod tests {
             while let Ok(packet) = rx.try_recv() {
                 packets.push(packet);
             }
-            assert_eq!(packets.len(), 1499 + usize::from(audible));
+            assert_eq!(packets.len(), threshold - 1 + usize::from(audible));
             assert_eq!(dropped.load(Ordering::Relaxed), 0);
             if audible {
-                assert_eq!(packets.last().unwrap().0, 1499);
+                assert_eq!(packets.last().unwrap().0, (threshold - 1) as u64);
             }
         }
     }
@@ -513,10 +522,11 @@ mod tests {
     fn quiet_nonzero_audio_never_enters_standby() {
         let settings = EncoderSettings::for_profile(AudioProfile::Balanced);
         let frame_bytes = 48 * usize::from(settings.packet_ms) * 4;
-        let raw: Vec<u8> = (0..frame_bytes * 1510)
+        let frames = STANDBY_MS as usize / usize::from(settings.packet_ms) + 10;
+        let raw: Vec<u8> = (0..frame_bytes * frames)
             .map(|i| if i % 2 == 0 { 1 } else { 0 })
             .collect();
-        let (tx, _rx) = mpsc::channel(3);
+        let (tx, _rx) = async_channel::bounded(3);
         let (quiet, observed) = watch::channel(false);
         assert!(
             encode_with_standby(
@@ -540,7 +550,7 @@ mod tests {
         ] {
             let settings = EncoderSettings::for_profile(profile);
             let bytes_per_packet = 48 * usize::from(settings.packet_ms) * 2 * 2;
-            let (tx, mut rx) = mpsc::channel(3);
+            let (tx, rx) = async_channel::bounded(3);
             let dropped = Arc::new(AtomicU64::new(0));
             assert!(
                 encode(
@@ -554,14 +564,14 @@ mod tests {
             let mut decoder = opus::Decoder::new(48_000, opus::Channels::Stereo).unwrap();
             let mut pcm = [0i16; 5760 * 2];
             for sequence in 0..2 {
-                let packet = rx.blocking_recv().unwrap();
+                let packet = rx.recv_blocking().unwrap();
                 assert_eq!(packet.0, sequence);
                 assert_eq!(
                     decoder.decode(&packet.2, &mut pcm, false).unwrap(),
                     48 * usize::from(settings.packet_ms)
                 );
             }
-            assert!(rx.blocking_recv().is_none());
+            assert!(rx.recv_blocking().is_err());
             assert_eq!(dropped.load(Ordering::Relaxed), 0);
         }
     }
@@ -570,7 +580,7 @@ mod tests {
     fn capture_keeps_draining_when_the_bounded_packet_queue_is_full() {
         let settings = EncoderSettings::for_profile(AudioProfile::LowDelay);
         let bytes_per_packet = 48 * usize::from(settings.packet_ms) * 2 * 2;
-        let (tx, mut rx) = mpsc::channel(3);
+        let (tx, rx) = async_channel::bounded(3);
         let dropped = Arc::new(AtomicU64::new(0));
         assert!(
             encode(
@@ -582,9 +592,9 @@ mod tests {
             .is_err()
         );
         assert_eq!(dropped.load(Ordering::Relaxed), 7);
-        for _ in 0..3 {
-            assert!(rx.blocking_recv().is_some());
+        for sequence in 7..10 {
+            assert_eq!(rx.recv_blocking().unwrap().0, sequence);
         }
-        assert!(rx.blocking_recv().is_none());
+        assert!(rx.recv_blocking().is_err());
     }
 }

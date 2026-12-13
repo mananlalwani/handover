@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-channel = "2.5"
 base64 = "0.22"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 libc = "0.2"

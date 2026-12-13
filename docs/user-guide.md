@@ -86,7 +86,7 @@ Stream laptop sound to your paired phone over encrypted WebRTC (requires `parec`
 
 - Start/stop from **Media** or `handoverctl audio start|stop|status "Phone"`.
 - Choose **All apps** or specific running apps, and route audio to **Phone**, **Laptop**, or **Both**.
-- Presets: `balanced` (default, 96 kbit/s, 20 ms), `music` (160 kbit/s, 20 ms), and `low-delay` (64 kbit/s, 5 ms).
+- Presets: `balanced` (default, 96 kbit/s, 10 ms), `music` (160 kbit/s, 20 ms), and `low-delay` (64 kbit/s, 5 ms). Choose **Low delay** for video or games. These times describe packet duration. Network jitter, phone playback buffering and Bluetooth add to the delay you hear.
 - Silence standby pauses encoding after 30 seconds of silence and wakes automatically on audio.
 - During a phone call, Android offers **Try listening during this call** to opt in to local playback despite lost audio focus.
 

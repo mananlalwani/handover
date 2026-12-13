@@ -785,7 +785,7 @@ fn realtime_audio_negotiates_and_decodes_opus_over_the_paired_control_channel() 
     use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
     struct AudioReceiver {
-        track_tx: tokio::sync::mpsc::Sender<()>,
+        track_tx: tokio::sync::mpsc::Sender<usize>,
         gather_complete_tx: tokio::sync::mpsc::Sender<()>,
     }
 
@@ -800,12 +800,9 @@ fn realtime_audio_negotiates_and_decodes_opus_over_the_paired_control_channel() 
                 let mut pcm = vec![0_i16; 5760 * 2];
                 while let Some(event) = track.poll().await {
                     if let TrackRemoteEvent::OnRtpPacket(packet) = event
-                        && matches!(
-                            decoder.decode(&packet.payload, &mut pcm, false),
-                            Ok(samples) if samples > 0
-                        )
+                        && let Ok(samples) = decoder.decode(&packet.payload, &mut pcm, false)
                     {
-                        let _ = track_tx.try_send(());
+                        let _ = track_tx.try_send(samples);
                         break;
                     }
                 }
@@ -855,7 +852,7 @@ fn realtime_audio_negotiates_and_decodes_opus_over_the_paired_control_channel() 
             let message = recv(peer);
             match message["type"].as_str() {
                 Some("audio_rtc_offer") => return message,
-                Some("pong" | "audio_stop") => continue,
+                Some("pong" | "audio_stop" | "audio_status") => continue,
                 other => {
                     panic!("unexpected control frame while waiting for audio offer: {other:?}")
                 }
@@ -924,7 +921,7 @@ fn realtime_audio_negotiates_and_decodes_opus_over_the_paired_control_channel() 
         match message["type"].as_str() {
             Some("pong") => break,
             Some("audio_rtc_offer") => pending_offer = Some(message),
-            Some("audio_stop") => {}
+            Some("audio_stop" | "audio_status") => {}
             other => panic!("unexpected control frame after stale answer: {other:?}"),
         }
     }
@@ -1025,7 +1022,9 @@ fn realtime_audio_negotiates_and_decodes_opus_over_the_paired_control_channel() 
             match runtime.block_on(async {
                 tokio::time::timeout(Duration::from_secs(10), track_rx.recv()).await
             }) {
-                Ok(Some(())) => Ok(()),
+                // Balanced sends 10 ms per packet at 48 kHz.
+                Ok(Some(480)) => Ok(()),
+                Ok(Some(samples)) => Err(format!("unexpected Balanced frame of {samples} samples")),
                 Ok(None) => Err("WebRTC track ended before Opus decode".to_owned()),
                 Err(_) => Err("timed out waiting for a decodable Opus RTP packet".to_owned()),
             }
