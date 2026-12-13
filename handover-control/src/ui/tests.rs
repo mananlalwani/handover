@@ -242,14 +242,38 @@ fn higher_download_revision_can_requeue_after_receiving() {
     model.apply(ServerPayload::FileDownload {
         download: download.clone(),
     });
+    download.state = FileDownloadState::Paused {
+        reason: FileDownloadFailure::Disconnected,
+    };
+    model.apply(ServerPayload::FileDownload {
+        download: download.clone(),
+    });
+    assert!(
+        matches!(&model.transfers[0].event, TransferActivityEvent::Download { download }
+        if download.state == FileDownloadState::Receiving)
+    );
     download.revision = 8;
     download.state = FileDownloadState::Queued;
-    model.apply(ServerPayload::FileDownload { download });
+    model.apply(ServerPayload::FileDownload {
+        download: download.clone(),
+    });
     assert!(matches!(
         model.transfers.first().map(|activity| &activity.event),
         Some(TransferActivityEvent::Download { download })
             if download.revision == 8 && matches!(download.state, FileDownloadState::Queued)
     ));
+    download.revision = 9;
+    download.state = FileDownloadState::Cancelled;
+    model.apply(ServerPayload::FileDownload {
+        download: download.clone(),
+    });
+    download.revision = 10;
+    download.state = FileDownloadState::Receiving;
+    model.apply(ServerPayload::FileDownload { download });
+    assert!(
+        matches!(&model.transfers[0].event, TransferActivityEvent::Download { download }
+        if download.state == FileDownloadState::Cancelled)
+    );
 }
 
 #[test]

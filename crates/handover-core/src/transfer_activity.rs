@@ -35,6 +35,25 @@ pub struct FileDownload {
     pub state: FileDownloadState,
 }
 
+impl FileDownload {
+    /// Compare observations of a single transfer. A revision identifies one
+    /// state including progress and controls. Legacy senders always use zero.
+    pub fn supersedes(&self, previous: &Self) -> bool {
+        if self.device_id != previous.device_id
+            || self.transfer_id != previous.transfer_id
+            || previous.state.is_terminal()
+        {
+            return false;
+        }
+        if previous.revision != 0 || self.revision != 0 {
+            return self.revision > previous.revision;
+        }
+        self != previous
+            && !(matches!(previous.state, FileDownloadState::Receiving)
+                && matches!(self.state, FileDownloadState::Queued))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum FileDownloadState {

@@ -119,7 +119,8 @@ Subscribe to shares before sending. Match `share_result` by both device and tran
 ## Requested phone files
 
 - `files.list` (`device_id`, relative `path`, optional `cursor`) returns `filesystem_queued` (`request_id`); the matching `filesystem` event delivers entries and optional `cursor_next`.
-- `files.download` (`device_id`, relative `path`) and `files.control` (`device_id`, `transfer_id`, `control`) return `file_download` with `progress`, `controls` (`cancel`/`resume`), and `state` (`queued`, `preparing`, `receiving`, `verifying`, `paused`, `cancelled`, `completed`, `failed`).
+- `files.download` (`device_id`, relative `path`) and `files.control` (`device_id`, `transfer_id`, `control`) return `file_download` with `revision`, `progress`, `controls` (`cancel`/`resume`), and `state` (`queued`, `preparing`, `receiving`, `verifying`, `paused`, `cancelled`, `completed`, `failed`).
+- For the same device and transfer ID, apply only newer positive revisions. A higher revision can requeue a resumed transfer. Completed, failed and cancelled downloads remain terminal. Legacy senders with no revision use zero.
 - Requires paired v2 file-transfer capability (`hello.files_v2`). Limits: 8 GiB per file, 10,000 folder entries, 32 unfinished jobs, 2 active jobs, and 16 GiB reserved partial data. Unfinished jobs restore as `paused` across daemon restarts and never resume automatically. Android tree URIs, document IDs, and absolute paths never enter public IPC.
 
 ## Phone volume and call audio

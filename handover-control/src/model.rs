@@ -206,13 +206,7 @@ impl Model {
                     }
                     _ => None,
                 });
-                if previous.is_some_and(|old| {
-                    download.revision < old.revision
-                        || old.state.is_terminal()
-                        || (download.revision == old.revision
-                            && matches!(old.state, FileDownloadState::Receiving)
-                            && matches!(download.state, FileDownloadState::Queued))
-                }) {
+                if previous.is_some_and(|old| !download.supersedes(old)) {
                     return;
                 }
                 self.transfers.retain(|entry| !matches!(&entry.event, TransferActivityEvent::Download { download: old } if old.device_id == download.device_id && old.transfer_id == download.transfer_id));

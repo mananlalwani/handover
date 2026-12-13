@@ -1,7 +1,6 @@
 use crate::state::StateStore;
 use handover_core::{
-    DeviceId, FileDownloadState, SharedResource, StateEvent, TransferActivity,
-    TransferActivityEvent,
+    DeviceId, SharedResource, StateEvent, TransferActivity, TransferActivityEvent,
 };
 use std::{
     collections::VecDeque,
@@ -196,24 +195,10 @@ impl ActivityLog {
                 .entries
                 .iter()
                 .find(|old| download_key(&old.event) == Some(key))
+                && let TransferActivityEvent::Download { download: previous } = &old.event
+                && !download.supersedes(previous)
             {
-                if old.event == event {
-                    return false;
-                }
-                if let TransferActivityEvent::Download { download: previous } = &old.event {
-                    if download.revision < previous.revision {
-                        return false;
-                    }
-                    if previous.state.is_terminal() {
-                        return false;
-                    }
-                    if download.revision == previous.revision
-                        && matches!(previous.state, FileDownloadState::Receiving)
-                        && matches!(download.state, FileDownloadState::Queued)
-                    {
-                        return false;
-                    }
-                }
+                return false;
             }
             self.entries
                 .retain(|old| download_key(&old.event) != Some(key));
@@ -423,6 +408,8 @@ mod tests {
                 total_bytes: None
             }
         )));
+        assert!(!log.record(make(4, FileDownloadState::Receiving)));
+        assert!(!log.record(make(0, FileDownloadState::Cancelled)));
         assert!(log.record(make(5, FileDownloadState::Queued)));
         assert_eq!(log.snapshot().len(), 1);
         assert!(
