@@ -580,6 +580,14 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     name_entry.set_text("Local Desk");
     ui.navigate(Page::Overview);
     spin(|| !ui.scheduled.get());
+    for action in [
+        "Take photo…",
+        "Scan document…",
+        "View phone screen",
+        "Send link",
+    ] {
+        assert!(button(&ui.body, action).is_sensitive());
+    }
     ui.navigate(Page::Connection);
     spin(|| !ui.scheduled.get());
     assert_eq!(

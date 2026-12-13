@@ -8,14 +8,14 @@ impl Window {
         for (title, detail, label, action, enabled) in [
             (
                 "Find your phone",
-                "Play its ringing sound",
+                "Ring the phone or request a location you approve on it",
                 "Ring",
                 DeviceCommandAction::Ring,
                 None,
             ),
             (
                 "Lock screen",
-                "Lock the phone",
+                "Requires remote lock permission on the phone",
                 "Lock",
                 DeviceCommandAction::Lock,
                 None,
@@ -58,7 +58,7 @@ impl Window {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.add_css_class("settings-row");
         let entry = gtk::Entry::builder()
-            .placeholder_text("Launcher package · org.example.app")
+            .placeholder_text("Android package name, e.g. org.example.app")
             .hexpand(true)
             .max_length(255)
             .build();

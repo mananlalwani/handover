@@ -90,7 +90,7 @@ impl Window {
                 self.body.append(&empty(
                     "phone-symbolic",
                     "Connect your phone",
-                    "Open Handover on Android and pair it with this computer in Device settings.",
+                    "Open Handover on Android, tap Pair desktop, then confirm the code in Devices & pairing.",
                 ));
             }
             return;
@@ -111,9 +111,7 @@ impl Window {
             "card-subtitle",
         ));
         hero.append(&labels);
-        self.body.append(&hero);
-        self.body.append(&text("Device controls", "list-heading"));
-        self.body.append(&self.phone_controls(&device.id));
+        labels.set_hexpand(true);
         let view = self.button(
             "View phone screen",
             model.ready(&device.id),
@@ -122,9 +120,29 @@ impl Window {
         view.set_tooltip_text(Some(
             "Request a read-only screen view. Your phone asks for approval before sharing.",
         ));
-        self.body.append(&view);
-        self.body.append(&text("Send to phone", "list-heading"));
-        self.body.append(&self.share_actions(&device.id));
+        view.set_valign(gtk::Align::Center);
+        view.add_css_class("suggested-action");
+        hero.append(&view);
+        self.body.append(&hero);
+        let tools = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .min_children_per_line(1)
+            .max_children_per_line(2)
+            .column_spacing(24)
+            .row_spacing(12)
+            .build();
+        for (title, actions) in [
+            ("Send to phone", self.share_actions(&device.id)),
+            ("Capture on phone", self.capture_actions(&device.id)),
+        ] {
+            let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            group.append(&text(title, "list-heading"));
+            group.append(&actions);
+            tools.append(&group);
+        }
+        self.body.append(&tools);
+        self.body.append(&text("Device controls", "list-heading"));
+        self.body.append(&self.phone_controls(&device.id));
         self.body.append(&self.remote_input(&device.id));
     }
     fn share_actions(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
@@ -318,44 +336,58 @@ impl Window {
             ));
         }
     }
+    fn capture_actions(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
+        let capture = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        for (label, scan) in [("Take photo…", false), ("Scan document…", true)] {
+            let button = gtk::Button::with_label(label);
+            button.set_sensitive(self.model.borrow().ready(id) && !self.busy());
+            let weak = Rc::downgrade(self);
+            let device = id.clone();
+            button.connect_clicked(move |_| {
+                let Some(this) = weak.upgrade() else { return };
+                let dialog = gtk::FileDialog::builder()
+                    .title("Save phone capture in…")
+                    .build();
+                let device = device.clone();
+                let weak = weak.clone();
+                dialog.select_folder(
+                    Some(&this.window),
+                    None::<&gio::Cancellable>,
+                    move |result| {
+                        if let (Some(this), Ok(folder)) = (weak.upgrade(), result) {
+                            if let Some(path) = folder
+                                .path()
+                                .and_then(|p| p.into_os_string().into_string().ok())
+                            {
+                                this.request(Request::Capture(device, path, scan));
+                            } else {
+                                this.transient_notice("Choose a local folder.");
+                            }
+                        }
+                    },
+                );
+            });
+            button.set_tooltip_text(Some(if scan {
+                "Choose where to save the PDF, then scan and review pages on the phone."
+            } else {
+                "Choose where to save the JPEG, then take and review a photo on the phone."
+            }));
+            capture.append(&button);
+        }
+        capture
+    }
+
     pub(super) fn sharing(self: &Rc<Self>) {
         self.file_tabs();
         let model = self.model.borrow();
         if let Some(id) = self.selected.borrow().as_ref() {
             self.body.append(&self.share_actions(id));
-            let capture = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            for (label, scan) in [("Take photo…", false), ("Scan document…", true)] {
-                let button = gtk::Button::with_label(label);
-                button.set_sensitive(model.ready(id) && !self.busy());
-                let weak = Rc::downgrade(self);
-                let device = id.clone();
-                button.connect_clicked(move |_| {
-                    let Some(this) = weak.upgrade() else { return };
-                    let dialog = gtk::FileDialog::builder()
-                        .title("Save phone capture in…")
-                        .build();
-                    let device = device.clone();
-                    let weak = weak.clone();
-                    dialog.select_folder(
-                        Some(&this.window),
-                        None::<&gio::Cancellable>,
-                        move |result| {
-                            if let (Some(this), Ok(folder)) = (weak.upgrade(), result) {
-                                if let Some(path) = folder
-                                    .path()
-                                    .and_then(|p| p.into_os_string().into_string().ok())
-                                {
-                                    this.request(Request::Capture(device, path, scan));
-                                } else {
-                                    this.transient_notice("Choose a local folder.");
-                                }
-                            }
-                        },
-                    );
-                });
-                capture.append(&button);
-            }
-            self.body.append(&capture);
+            self.body.append(&self.capture_actions(id));
+        } else {
+            self.body.append(&text(
+                "Select a phone to send links, take photos or scan documents.",
+                "card-subtitle",
+            ));
         }
         self.body.append(&self.file_composer());
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -373,7 +405,12 @@ impl Window {
             let (id, title, detail): (&DeviceId, String, String) = match &item.event {
                 TransferActivityEvent::Received { share } => (
                     &share.device_id,
-                    "Received".into(),
+                    if matches!(share.resource, SharedResource::Page { .. }) {
+                        "Continue from phone"
+                    } else {
+                        "Received"
+                    }
+                    .into(),
                     match &share.resource {
                         SharedResource::File { path } => std::path::Path::new(path)
                             .file_name()

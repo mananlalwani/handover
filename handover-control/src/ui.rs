@@ -70,11 +70,11 @@ impl Page {
     }
     fn description(self) -> &'static str {
         match self {
-            Self::Overview => "Connection and device controls",
+            Self::Overview => "Send files, capture scans and control your phone",
             Self::Calls => "Calls on your phone",
             Self::PhoneFiles => "Folders shared by your phone",
             Self::Notifications => "Notifications from your phones",
-            Self::Sharing => "Send a file or link to your phone",
+            Self::Sharing => "Transfers, phone scans and shared pages",
             Self::Contacts => "Contacts synced from your phone",
             Self::Clipboard => "Send clipboard contents and manage history",
             Self::Media => "Laptop audio and phone playback",
