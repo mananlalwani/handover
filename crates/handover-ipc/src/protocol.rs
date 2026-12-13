@@ -1065,13 +1065,13 @@ where
     W: AsyncWrite + Unpin,
     T: Serialize,
 {
-    let encoded = serde_json::to_vec(value)?;
+    let mut encoded = serde_json::to_vec(value)?;
     if encoded.len() + 1 > MAX_LINE_BYTES {
         return Err(IpcError::LineTooLong);
     }
+    encoded.push(b'\n');
     tokio::time::timeout(WRITE_TIMEOUT, async {
         writer.write_all(&encoded).await?;
-        writer.write_all(b"\n").await?;
         writer.flush().await
     })
     .await

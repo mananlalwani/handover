@@ -732,27 +732,27 @@ class NativeTransport(internal val context: Context) {
         private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 
         /** Scan strict JSON tokens so platform extensions cannot hide nesting. */
-        internal fun jsonNestingWithin(payload: ByteArray, maxDepth: Int = 64): Boolean {
-            if (maxDepth < 1) return false
-            val containers = ByteArray(minOf(maxDepth, payload.size))
+        internal fun jsonNestingWithin(payload: ByteArray, maxDepth: Int = 64, length: Int = payload.size): Boolean {
+            if (maxDepth < 1 || length !in 0..payload.size) return false
+            val containers = ByteArray(minOf(maxDepth, length))
             var depth = 0
             var index = 0
-            while (index < payload.size) {
+            while (index < length) {
                 when (val byte = payload[index].toInt()) {
                     9, 10, 13, 32, ','.code, ':'.code -> index++
                     '"'.code -> {
                         index++
                         var closed = false
-                        while (index < payload.size) {
+                        while (index < length) {
                             val character = payload[index++].toInt() and 0xff
                             if (character == '"'.code) { closed = true; break }
                             if (character < 32) return false
                             if (character == '\\'.code) {
-                                if (index >= payload.size) return false
+                                if (index >= length) return false
                                 when (payload[index++].toInt()) {
                                     '"'.code, '\\'.code, '/'.code, 'b'.code, 'f'.code, 'n'.code, 'r'.code, 't'.code -> Unit
                                     'u'.code -> {
-                                        if (payload.size - index < 4) return false
+                                        if (length - index < 4) return false
                                         repeat(4) {
                                             val hex = payload[index++].toInt()
                                             if (hex !in '0'.code..'9'.code && hex !in 'a'.code..'f'.code && hex !in 'A'.code..'F'.code) return false
@@ -775,7 +775,7 @@ class NativeTransport(internal val context: Context) {
                     }
                     else -> {
                         val start = index
-                        while (index < payload.size) {
+                        while (index < length) {
                             when (payload[index].toInt()) {
                                 9, 10, 13, 32, ','.code, ':'.code, '{'.code, '['.code, '}'.code, ']'.code -> break
                                 else -> index++

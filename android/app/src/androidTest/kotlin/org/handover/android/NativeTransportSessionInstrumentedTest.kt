@@ -27,13 +27,21 @@ class NativeTransportSessionInstrumentedTest {
             assertTrue(JSONObject(lenient).has("nested"))
             val valid = ByteArrayOutputStream()
             transport.write(BufferedOutputStream(valid), JSONObject().put("valid", true))
-            assertTrue(transport.read(BufferedInputStream(ByteArrayInputStream(valid.toByteArray())))!!.getBoolean("valid"))
+            transport.write(BufferedOutputStream(valid), JSONObject().put("large", "x".repeat(60_000)))
+            transport.write(BufferedOutputStream(valid), JSONObject().put("last", true))
+            valid.write(99)
+            val input = BufferedInputStream(ByteArrayInputStream(valid.toByteArray()))
+            val frames = ControlFrameReader(input)
+            assertTrue(frames.read()!!.getBoolean("valid"))
+            assertTrue(frames.read()!!.getString("large").length == 60_000)
+            assertTrue(frames.read()!!.getBoolean("last"))
+            assertTrue(input.read() == 99)
             for (payload in listOf(lenient, """{/* " */ "nested":$nested /* " */}""")) {
                 val bytes = ByteArrayOutputStream()
                 val hostile = payload.toByteArray(Charsets.UTF_8)
                 bytes.write(java.nio.ByteBuffer.allocate(4).putInt(hostile.size).array())
                 bytes.write(hostile)
-                assertNull(transport.read(BufferedInputStream(ByteArrayInputStream(bytes.toByteArray()))))
+                assertNull(ControlFrameReader(BufferedInputStream(ByteArrayInputStream(bytes.toByteArray()))).read())
             }
         } finally { transport.stop() }
     }

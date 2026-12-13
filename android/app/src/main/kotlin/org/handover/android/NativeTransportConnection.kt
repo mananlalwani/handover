@@ -23,7 +23,6 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.net.ssl.KeyManagerFactory
@@ -93,10 +92,11 @@ internal fun NativeTransport.connectionLoop() {
             broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
             if (serverFingerprint != null) nearby.stop()
             val input = BufferedInputStream(ssl.inputStream)
+            val frames = ControlFrameReader(input)
             var missedPongs = 0
             while (!ssl.isClosed) {
                 val message = try {
-                    read(input)
+                    frames.read()
                 } catch (_: SocketTimeoutException) {
                     if (++missedPongs > 1) break
                     sendPairing(JSONObject().put("type", "ping").put("protocol", 1))
@@ -221,30 +221,29 @@ internal fun NativeTransport.peerFingerprint(): String? =
 internal fun NativeTransport.write(output: BufferedOutputStream, message: JSONObject) {
     val bytes = message.toString().toByteArray(Charsets.UTF_8)
     require(bytes.size <= MAX_FRAME)
-    output.write(ByteBuffer.allocate(4).putInt(bytes.size).array())
+    output.write(bytes.size ushr 24)
+    output.write(bytes.size ushr 16)
+    output.write(bytes.size ushr 8)
+    output.write(bytes.size)
     output.write(bytes)
     output.flush()
 }
 
-internal fun NativeTransport.read(input: BufferedInputStream): JSONObject? {
-    val data = DataInputStream(input)
-    val header = ByteArray(4)
-    val first = input.read()
-    if (first < 0) return null
-    header[0] = first.toByte()
-    try {
-        data.readFully(header, 1, 3)
-    } catch (_: EOFException) {
-        return null
+// This reader shares the buffered stream with binary transfers. It must
+// consume exactly one length-prefixed frame, even after a much larger one.
+internal class ControlFrameReader(input: BufferedInputStream) {
+    private val data = DataInputStream(input)
+    private val payload = ByteArray(MAX_FRAME)
+
+    fun read(): JSONObject? {
+        return try {
+            val size = data.readInt()
+            if (size !in 1..MAX_FRAME) return null
+            data.readFully(payload, 0, size)
+            if (!jsonNestingWithin(payload, length = size)) return null
+            runCatching { JSONObject(String(payload, 0, size, Charsets.UTF_8)) }.getOrNull()
+        } catch (_: EOFException) {
+            null
+        }
     }
-    val size = ByteBuffer.wrap(header).int
-    if (size !in 1..MAX_FRAME) return null
-    val payload = ByteArray(size)
-    try {
-        data.readFully(payload)
-    } catch (_: EOFException) {
-        return null
-    }
-    if (!jsonNestingWithin(payload)) return null
-    return runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull()
 }
