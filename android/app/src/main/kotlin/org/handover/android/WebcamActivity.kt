@@ -55,8 +55,16 @@ class WebcamActivity : Activity() {
     private fun stop(reason: String) {
         stopSending?.invoke()
         stopSending = null
-        camera?.release()
+        val device = camera
         camera = null
+        if (device != null) {
+            // Camera's event handler can re-arm a queued preview callback before
+            // entering our listener. Detach it while the device is still valid.
+            runCatching { device.setPreviewCallback(null) }
+            runCatching { device.setErrorCallback(null) }
+            runCatching { device.stopPreview() }
+            device.release()
+        }
         preview.keepScreenOn = false
         toggle.text = "Start webcam"
         status.text = reason

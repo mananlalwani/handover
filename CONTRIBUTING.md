@@ -56,6 +56,24 @@ Run Android checks from `android/`:
 ./gradlew assembleDebug lintDebug testDebugUnitTest
 ```
 
+For the optional camera and photo import checks, use an English Android 15 Dev emulator with an emulated rear camera supporting 1280×720. Start the disposable AVD with `-read-only -no-snapshot -no-audio -camera-back emulated`. Set `ANDROID_SERIAL` to its emulator serial. These tests grant camera, microphone and storage access and drive the system folder picker. Use a fresh AVD and discard the session afterward.
+
+From `android/`, with the Dev signing key configured, run
+
+```sh
+./gradlew -PhandoverTestBuildType=dev assembleDev assembleDevAndroidTest
+adb install -r -t app/build/outputs/apk/dev/app-dev.apk
+adb install -r -t app/build/outputs/apk/androidTest/dev/app-dev-androidTest.apk
+adb shell pm grant org.handover.android.dev android.permission.CAMERA
+adb shell pm grant org.handover.android.dev android.permission.RECORD_AUDIO
+adb shell cmd appops set --uid org.handover.android.dev MANAGE_EXTERNAL_STORAGE allow
+adb shell am instrument -w -r -e syntheticCamera true -e photoPicker true \
+  -e class org.handover.android.CameraSessionInstrumentedTest,org.handover.android.PhotoImportInstrumentedTest,org.handover.android.MarkupInstrumentedTest \
+  org.handover.android.dev.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Check for three `INSTRUMENTATION_STATUS_CODE: 0` results. The runner can include skipped tests in its final count. The camera test checks encoded frames, microphone packets, mute and background shutdown using an in-memory receiver. It cannot measure physical microphone fidelity or end-to-end latency.
+
 Check Linux packaging and installer behavior without touching your installed services:
 
 ```sh
