@@ -111,6 +111,7 @@ class PhoneFileTransfersInstrumentedTest {
                     .put("transfer_id", transferId).put("path", path).put("expected_version", hash(original)))
                 val info = frame()
                 assertEquals("file_info_v2", info.getString("type"))
+                assertEquals(8, info.getInt("read_window"))
                 assertEquals(hash(original), info.getString("version"))
                 assertEquals(original.size.toLong(), info.getLong("size"))
                 val offset = 27_321L

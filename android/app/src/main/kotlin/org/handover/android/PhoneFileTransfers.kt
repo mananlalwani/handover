@@ -394,6 +394,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                             .put("type", "file_info_v2")
                             .put("protocol", 1)
                             .put("transfer_id", id)
+                            .put("read_window", READ_WINDOW)
                             .put("name", handle.name)
                             .put("size", total)
                             .put("version", version),
@@ -450,7 +451,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
             return
         }
         val admitted = synchronized(h.readCountLock) {
-            if (h.reads >= 4) false else {
+            if (h.reads >= READ_WINDOW) false else {
                 h.reads++
                 true
             }
@@ -743,6 +744,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     private class Changed : IOException()
 
     companion object {
+        const val READ_WINDOW = 8
         private val processCleanup = AtomicBoolean()
         private const val MAX_BYTES = 8L * 1024 * 1024 * 1024
         private const val MAX_STAGED = 16L * 1024 * 1024 * 1024

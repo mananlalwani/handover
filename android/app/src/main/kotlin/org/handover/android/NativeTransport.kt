@@ -112,7 +112,7 @@ class NativeTransport(internal val context: Context) {
     @Volatile internal var pagesSupported = false
     @Volatile internal var volumeControlServer = false
     internal val fileRequestWorkers = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(8), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
+        ArrayBlockingQueue(2 * PhoneFileTransfers.READ_WINDOW), { r -> Thread(r, "handover-file-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     internal val fileRequestAborts = java.util.concurrent.ConcurrentHashMap.newKeySet<java.io.Closeable>()
     internal val fileRequestTimeout = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "handover-file-timeout").apply { isDaemon = true } }
     internal val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
@@ -192,7 +192,6 @@ class NativeTransport(internal val context: Context) {
         configureClipboardSync(preferences.getBoolean(CLIPBOARD_SYNC_KEY, false))
         running = true
         nearby.start()
-        if (serverFingerprint != null) holdConnectionWakeLock()
         connectToSavedEndpoint()
         startWorker()
     }

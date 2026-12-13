@@ -14,7 +14,10 @@ const MAX_FILE: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_PARTIALS: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_ITEMS: usize = 10_000;
 const CHUNK: u64 = 32 * 1024;
-const WINDOW: usize = 4;
+// Older phones reject a fifth read. Only expand on explicit per-handle credit.
+fn read_window(advertised: Option<u32>) -> usize {
+    advertised.unwrap_or(4).clamp(1, 8) as usize
+}
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) struct DownloadListing {
@@ -48,7 +51,7 @@ struct Checkpoint {
 enum Purpose {
     Listing { path: String },
     Info,
-    Data,
+    Data { window: usize },
     Verify,
 }
 struct Job {
@@ -374,16 +377,13 @@ impl DownloadManager {
         let index = job.current().ok_or(NativeError::InvalidFrame)?;
         let item = &job.saved.items[index];
         let total = item.size.ok_or(NativeError::InvalidFrame)?;
-        let wire = job
-            .wire
-            .as_ref()
-            .ok_or(NativeError::InvalidFrame)?
-            .0
-            .clone();
+        let Some((wire, Purpose::Data { window })) = &job.wire else {
+            return Err(NativeError::InvalidFrame);
+        };
         let mut offset = item.received
             + job.buffered.values().map(|v| v.len() as u64).sum::<u64>()
             + job.outstanding.values().map(|n| u64::from(*n)).sum::<u64>();
-        while job.outstanding.len() + job.buffered.len() < WINDOW && offset < total {
+        while job.outstanding.len() + job.buffered.len() < *window && offset < total {
             let size = CHUNK.min(total - offset) as u32;
             job.outstanding.insert(offset, size);
             actions.messages.push((
@@ -977,6 +977,7 @@ impl NativeBackend {
                     }));
                 }
                 Message::FileInfoV2 {
+                    read_window: advertised,
                     name,
                     size,
                     version,
@@ -1038,7 +1039,12 @@ impl NativeBackend {
                     job.saved.items[index].size = Some(size);
                     job.saved.items[index].version = Some(version);
                     job.fd = Some(fd);
-                    job.wire = Some((wire.clone(), Purpose::Data));
+                    job.wire = Some((
+                        wire.clone(),
+                        Purpose::Data {
+                            window: read_window(advertised),
+                        },
+                    ));
                     actions.events.push(job.record(Status::Receiving));
                     manager.save(&id)?;
                     if item.received == size {
@@ -1055,7 +1061,7 @@ impl NativeBackend {
                         .decode(data)
                         .map_err(|_| NativeError::InvalidFrame)?;
                     let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
-                    if !matches!(job.wire, Some((_, Purpose::Data))) {
+                    if !matches!(job.wire, Some((_, Purpose::Data { .. }))) {
                         return Ok(());
                     }
                     let expected = job

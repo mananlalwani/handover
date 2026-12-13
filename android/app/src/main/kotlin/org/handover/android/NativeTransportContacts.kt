@@ -117,6 +117,36 @@ private fun NativeTransport.syncSnapshot(chunked: Boolean, session: NativeTransp
 
 private data class ContactSnapshot(val contacts: List<JSONObject>, val truncated: Boolean)
 
+private const val CONTACT_BATCH = 256
+
+private class ContactValues {
+    val phones = org.json.JSONArray()
+    val emails = org.json.JSONArray()
+}
+
+private fun NativeTransport.contactValues(ids: List<String>, chunked: Boolean): Map<String, ContactValues> {
+    val values = mutableMapOf<String, ContactValues>()
+    val phone = ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+    val email = ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
+    val placeholders = ids.joinToString(",") { "?" }
+    val cursor = context.contentResolver.query(
+        ContactsContract.Data.CONTENT_URI,
+        arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1),
+        "${ContactsContract.Data.CONTACT_ID} IN ($placeholders) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",
+        (ids + phone + email).toTypedArray(), null,
+    )
+    if (chunked && cursor == null) throw IllegalStateException("contact details unavailable")
+    cursor?.use {
+        while (it.moveToNext()) {
+            val value = it.getString(2) ?: continue
+            val entry = values.getOrPut(it.getString(0)) { ContactValues() }
+            val list = if (it.getString(1) == phone) entry.phones else entry.emails
+            if (list.length() < MAX_CONTACT_VALUES) list.put(value.take(MAX_CONTACT_FIELD_CHARS))
+        }
+    }
+    return values
+}
+
 private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
     val contacts = mutableListOf<JSONObject>()
     var usedBytes = 0
@@ -140,40 +170,23 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
         val fullPhotoIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts.PHOTO_URI)
         val photoFileIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts.PHOTO_FILE_ID)
         val lookupIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts.LOOKUP_KEY)
+        var batch = emptyMap<String, ContactValues>()
         while (it.moveToNext()) {
             if (chunked && contacts.size >= MAX_CHUNKED_CONTACTS) throw ContactSnapshotTooLarge()
+            if (it.position % CONTACT_BATCH == 0) {
+                val first = it.position
+                val ids = ArrayList<String>(CONTACT_BATCH)
+                do {
+                    ids.add(it.getString(idIndex))
+                } while (ids.size < CONTACT_BATCH && it.moveToNext())
+                check(it.moveToPosition(first))
+                batch = contactValues(ids, chunked)
+            }
             val id = it.getString(idIndex)
             val item = JSONObject().put("local_id", id.take(MAX_CONTACT_FIELD_CHARS))
                 .put("display_name", (it.getString(nameIndex) ?: "").take(MAX_CONTACT_FIELD_CHARS))
-            val phones = org.json.JSONArray()
-            val phoneCursorResult = context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID}=?", arrayOf(id), null,
-            )
-            if (chunked && phoneCursorResult == null) throw IllegalStateException("phone query failed")
-            phoneCursorResult?.use { phoneCursor ->
-                while (phoneCursor.moveToNext() && phones.length() < MAX_CONTACT_VALUES) {
-                    phoneCursor.getString(0)?.let { value ->
-                        phones.put(value.take(MAX_CONTACT_FIELD_CHARS))
-                    }
-                }
-            }
-            val emails = org.json.JSONArray()
-            val emailCursorResult = context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
-                "${ContactsContract.CommonDataKinds.Email.CONTACT_ID}=?", arrayOf(id), null,
-            )
-            if (chunked && emailCursorResult == null) throw IllegalStateException("email query failed")
-            emailCursorResult?.use { emailCursor ->
-                while (emailCursor.moveToNext() && emails.length() < MAX_CONTACT_VALUES) {
-                    emailCursor.getString(0)?.let { value ->
-                        emails.put(value.take(MAX_CONTACT_FIELD_CHARS))
-                    }
-                }
-            }
-            item.put("phones", phones).put("emails", emails)
+            val details = batch[id] ?: ContactValues()
+            item.put("phones", details.phones).put("emails", details.emails)
             val thumbnailPhotoUri = it.getString(photoIndex)
             val fullPhotoUri = it.getString(fullPhotoIndex)
             val photoFileId = it.getLong(photoFileIndex).takeIf { value -> value > 0 }
@@ -215,26 +228,29 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
 
 private class ContactSnapshotTooLarge : RuntimeException()
 
-private fun buildContactChunks(generation: String, contacts: List<JSONObject>): List<JSONObject>? {
+internal fun buildContactChunks(generation: String, contacts: List<JSONObject>): List<JSONObject>? {
     val chunks = mutableListOf<JSONObject>()
-    var current = mutableListOf<JSONObject>()
+    val current = mutableListOf<JSONObject>()
+    // Count each encoded object once. The empty array already includes both
+    // brackets, and the final "true" is one byte shorter than "false".
+    fun envelopeBytes() = contactChunkFrame(generation, chunks.size, false, emptyList())
+        .toString().toByteArray(Charsets.UTF_8).size
+    var used = envelopeBytes()
     for (contact in contacts) {
-        val candidate = current + contact
-        val candidateFrame = contactChunkFrame(generation, chunks.size, false, candidate)
-        if (candidateFrame.toString().toByteArray(Charsets.UTF_8).size > CONTACTS_BUDGET_BYTES) {
-            if (current.isEmpty()) return null
+        val bytes = contact.toString().toByteArray(Charsets.UTF_8).size
+        val comma = if (current.isEmpty()) 0 else 1
+        if (used + comma + bytes > CONTACTS_BUDGET_BYTES) {
+            if (current.isEmpty() || chunks.size + 1 >= MAX_CHUNKED_CONTACT_CHUNKS) return null
             chunks.add(contactChunkFrame(generation, chunks.size, false, current))
-            if (chunks.size >= MAX_CHUNKED_CONTACT_CHUNKS) return null
-            current = mutableListOf(contact)
-            if (contactChunkFrame(generation, chunks.size, false, current)
-                    .toString().toByteArray(Charsets.UTF_8).size > CONTACTS_BUDGET_BYTES
-            ) return null
-        } else {
-            current.add(contact)
+            current.clear()
+            used = envelopeBytes()
+            if (used + bytes > CONTACTS_BUDGET_BYTES) return null
         }
+        if (current.isNotEmpty()) used++
+        used += bytes
+        current.add(contact)
     }
     chunks.add(contactChunkFrame(generation, chunks.size, true, current))
-    if (chunks.size > MAX_CHUNKED_CONTACT_CHUNKS) return null
     return chunks
 }
 

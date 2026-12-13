@@ -2028,13 +2028,13 @@ fn serve_v2_file_from(
     let name = open["path"].as_str().unwrap().rsplit('/').next().unwrap();
     send(
         peer,
-        serde_json::json!({"type":"file_info_v2","protocol":1,"transfer_id":id,"name":name,"size":bytes.len(),"version":hex::encode(Sha256::digest(bytes))}),
+        serde_json::json!({"type":"file_info_v2","protocol":1,"transfer_id":id,"read_window":8,"name":name,"size":bytes.len(),"version":hex::encode(Sha256::digest(bytes))}),
     );
     let mut sent = start;
     while sent < bytes.len() {
         let mut reads = Vec::new();
         let count = if out_of_order {
-            4.min((bytes.len() - sent).div_ceil(32768))
+            8.min((bytes.len() - sent).div_ceil(32768))
         } else {
             1
         };
@@ -2073,7 +2073,7 @@ fn chunked_download_verifies_original_bytes_with_out_of_order_chunks() {
             "Internal storage/Code/original ✓.cc".into(),
         )
         .unwrap();
-    let bytes: Vec<_> = (0..(4 * 32768 + 333)).map(|i| (i % 251) as u8).collect();
+    let bytes: Vec<_> = (0..(8 * 32768 + 333)).map(|i| (i % 251) as u8).collect();
     let open = recv(&mut peer);
     serve_v2_file(&mut peer, open, &bytes, true);
     let completed = terminal_download(&harness, &download.transfer_id);

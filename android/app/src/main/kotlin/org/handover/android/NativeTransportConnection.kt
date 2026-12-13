@@ -38,15 +38,22 @@ internal fun NativeTransport.connectionLoop() {
         val revision = synchronized(reconnectSignal) { networkRevision }
         val generation = connectionGeneration.get()
         val target = targets.next()
+        if (target == null) {
+            broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "offline"))
+            try {
+                // Discovery, manual targets and shutdown all advance the revision.
+                synchronized(reconnectSignal) {
+                    while (running && networkRevision == revision) reconnectSignal.wait()
+                }
+            } catch (_: InterruptedException) {
+                return
+            }
+            continue
+        }
         var connectingSocket: Socket? = null
         var setupDeadline: ConnectionSetupDeadline? = null
         try {
-            if (target == null) {
-                if (serverFingerprint == null) releaseConnectionWakeLock()
-                awaitReconnect(revision)
-                continue
-            }
-            holdConnectionWakeLock()
+            holdConnectionWakeLock(setup = true)
             pendingCode = null
             preferences.edit().remove(PENDING_CODE_KEY).apply()
             approvalGranted = false
@@ -120,6 +127,7 @@ internal fun NativeTransport.connectionLoop() {
                 }
             }
         } finally {
+            releaseConnectionWakeLock()
             setupDeadline?.close()
             runCatching { connectingSocket?.close() }
             attemptSocket = null
@@ -155,7 +163,6 @@ internal fun NativeTransport.connectionLoop() {
             ownNonce = null
             serverCommit = null
             if (running) nearby.start()
-            if (serverFingerprint == null) releaseConnectionWakeLock()
         }
         if (running) try {
             awaitReconnect(revision)
@@ -173,13 +180,15 @@ internal fun NativeTransport.rememberConnectedEndpoint() {
     }
 }
 
-internal fun NativeTransport.holdConnectionWakeLock() = synchronized(this) {
-    if (connectionWakeLock?.isHeld == true) return
+internal fun NativeTransport.holdConnectionWakeLock(setup: Boolean = false) = synchronized(this) {
+    if (!running) return
+    // Replace the bounded setup lease only after pairing succeeds.
+    releaseConnectionWakeLock()
     connectionWakeLock = context.getSystemService(android.os.PowerManager::class.java)
         .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Handover:connection")
         .apply {
             setReferenceCounted(false)
-            acquire()
+            if (setup) acquire(PAIRING_TIMEOUT_MS + 30_000L) else acquire()
         }
 }
 

@@ -575,6 +575,8 @@ pub(crate) enum Message {
         name: String,
         size: u64,
         version: String,
+        #[serde(default)]
+        read_window: Option<u32>,
     },
     FileReadV2 {
         protocol: u32,
