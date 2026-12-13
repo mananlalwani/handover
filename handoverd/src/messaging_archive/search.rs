@@ -31,6 +31,23 @@ fn index(db: &mut Connection) -> Result<(), Error> {
 }
 
 impl MessageArchive {
+    // Build optional indexes only for features actually opened. The archive's
+    // page limit is already active. If an index cannot fit, keep serving reads
+    // and avoid retrying the migration on each keystroke or page.
+    fn ensure_timeline(&self, db: &Connection) {
+        self.timeline_index.call_once(|| {
+            if db
+                .execute_batch(
+                    "CREATE INDEX IF NOT EXISTS archive_chronology ON messages(
+                account,thread,coalesce(json_extract(payload,'$.sent_at'),0) DESC,id DESC)",
+                )
+                .is_err()
+            {
+                tracing::warn!("archive timeline index unavailable");
+            }
+        });
+    }
+
     pub(crate) async fn media(
         self: &Arc<Self>,
         conversation_id: handover_core::ConversationId,
@@ -39,8 +56,22 @@ impl MessageArchive {
         if offset > 10_000 {
             return Err("invalid media offset".into());
         }
+        let archive = Arc::clone(self);
         self.run(move |db| {
-            let mut statement = db.prepare(
+            archive.media_index.call_once(|| {
+                if db
+                    .execute_batch(
+                        "CREATE INDEX IF NOT EXISTS archive_media ON messages(
+                    account,thread,coalesce(json_extract(payload,'$.sent_at'),0) DESC,id DESC)
+                    WHERE coalesce(json_extract(payload,'$.deleted'),0)=0
+                    AND json_array_length(json_extract(payload,'$.attachments'))>0",
+                    )
+                    .is_err()
+                {
+                    tracing::warn!("archive media index unavailable");
+                }
+            });
+            let mut statement = db.prepare_cached(
                 "SELECT payload FROM messages WHERE account=?1 AND thread=?2
                 AND coalesce(json_extract(payload,'$.deleted'),0)=0
                 AND json_array_length(json_extract(payload,'$.attachments'))>0
@@ -116,7 +147,7 @@ impl MessageArchive {
         }
         self.run(move |db| {
             index(db)?;
-            let mut statement = db.prepare(
+            let mut statement = db.prepare_cached(
                 "SELECT m.payload FROM message_search s
                 JOIN messages m ON m.rowid=s.rowid WHERE message_search MATCH ?1
                 AND (?2 IS NULL OR m.account=?2)
@@ -156,8 +187,13 @@ impl MessageArchive {
         if ids.len() > 50 {
             return Err("too many preview conversations".into());
         }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let archive = Arc::clone(self);
         self.run(move |db| {
-            let mut statement = db.prepare(
+            archive.ensure_timeline(db);
+            let mut statement = db.prepare_cached(
                 "SELECT payload FROM messages WHERE account=?1 AND thread=?2
                 ORDER BY coalesce(json_extract(payload,'$.sent_at'),0) DESC,id DESC LIMIT 1",
             )?;
@@ -193,7 +229,9 @@ impl MessageArchive {
         self: &Arc<Self>,
         id: MessageId,
     ) -> Result<Option<Page>, Error> {
+        let archive = Arc::clone(self);
         self.run(move |db| {
+            archive.ensure_timeline(db);
             let anchor: Option<String> = db.query_row("SELECT payload FROM messages
                 WHERE account=?1 AND thread=?2 AND id=?3", params![id.conversation_id.account_id.as_str(),
                 id.conversation_id.local_id,id.local_id], |row| row.get(0)).optional()?;
@@ -206,7 +244,7 @@ impl MessageArchive {
                 let sql = format!("SELECT payload FROM messages WHERE account=?1 AND thread=?2
                     AND (coalesce(json_extract(payload,'$.sent_at'),0),id) {comparison} (?3,?4)
                     ORDER BY coalesce(json_extract(payload,'$.sent_at'),0) {order},id {order} LIMIT 11");
-                let mut statement = db.prepare(&sql)?;
+                let mut statement = db.prepare_cached(&sql)?;
                 for row in statement.query_map(params![id.conversation_id.account_id.as_str(),
                     id.conversation_id.local_id,anchor.sent_at.unwrap_or(0), id.local_id], |row| row.get::<_,String>(0))? {
                     let message: Message = serde_json::from_str(&row?)?;
@@ -273,6 +311,31 @@ mod tests {
             staged_path: None,
         });
         message
+    }
+
+    #[tokio::test]
+    async fn full_archive_can_still_read_without_optional_indexes() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = MessageArchive::open(&directory.path().join("full.sqlite")).unwrap();
+        let item = with_attachment(message(1, "saved"));
+        let id = item.id.conversation_id.clone();
+        archive.merge(vec![item.clone()]).await.unwrap();
+        archive
+            .run(|db| {
+                let used: i64 = db.pragma_query_value(None, "page_count", |row| row.get(0))?;
+                db.pragma_update(None, "max_page_count", used)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            archive.previews(vec![id.clone()]).await.unwrap(),
+            vec![item.clone()]
+        );
+        assert_eq!(archive.media(id, 0).await.unwrap(), (vec![item], false));
+        let indexes: u32 = archive.db.lock().unwrap().query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('archive_media','archive_chronology')",[],|row|row.get(0)).unwrap();
+        assert_eq!(indexes, 0);
     }
 
     #[tokio::test]

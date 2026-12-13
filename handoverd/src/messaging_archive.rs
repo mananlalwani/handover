@@ -10,7 +10,11 @@ use std::{
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Page = (Vec<Message>, Option<String>);
 
-pub(crate) struct MessageArchive(Mutex<Connection>);
+pub(crate) struct MessageArchive {
+    db: Mutex<Connection>,
+    timeline_index: std::sync::Once,
+    media_index: std::sync::Once,
+}
 impl MessageArchive {
     pub(crate) fn open_default() -> Result<Arc<Self>, Error> {
         let directory = crate::storage::directory().ok_or("state directory unavailable")?;
@@ -32,7 +36,11 @@ impl MessageArchive {
             .optional()?
             .unwrap_or(1024);
         apply_limit(&db, limit)?;
-        Ok(Arc::new(Self(Mutex::new(db))))
+        Ok(Arc::new(Self {
+            db: Mutex::new(db),
+            timeline_index: Default::default(),
+            media_index: Default::default(),
+        }))
     }
     pub(crate) async fn settings(
         self: &Arc<Self>,
@@ -59,16 +67,14 @@ impl MessageArchive {
     ) -> Result<T, Error> {
         let archive = self.clone();
         tokio::task::spawn_blocking(move || {
-            work(&mut *archive.0.lock().map_err(|_| "archive lock poisoned")?)
+            work(&mut *archive.db.lock().map_err(|_| "archive lock poisoned")?)
         })
         .await?
     }
     pub(crate) async fn merge(self: &Arc<Self>, messages: Vec<Message>) -> Result<(), Error> {
         self.run(move |db| {
             let tx = db.transaction()?;
-            for message in messages {
-                upsert(&tx, &message)?;
-            }
+            upsert(&tx, &messages)?;
             tx.commit()?;
             Ok(())
         })
@@ -83,10 +89,10 @@ impl MessageArchive {
     ) -> Result<(), Error> {
         self.run(move |db| {
             messages.sort_by(|a,b| (a.sent_at,&a.id.local_id).cmp(&(b.sent_at,&b.id.local_id)));
-            let ids: Vec<_> = messages.iter().map(|message| message.id.local_id.clone()).collect();
+            let ids: Vec<_> = messages.iter().map(|message| &message.id.local_id).collect();
             let tx = db.transaction()?;
-            for message in messages { upsert(&tx, &message)?; }
-            tx.execute("INSERT INTO pages VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account,thread,before_id) DO UPDATE SET ids=excluded.ids,next_id=excluded.next_id",
+            upsert(&tx, &messages)?;
+            tx.execute("INSERT INTO pages VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account,thread,before_id) DO UPDATE SET ids=excluded.ids,next_id=excluded.next_id WHERE pages.ids IS NOT excluded.ids OR pages.next_id IS NOT excluded.next_id",
                 params![id.account_id.as_str(),id.local_id,before.unwrap_or_default(),serde_json::to_string(&ids)?,next])?;
             tx.commit()?; Ok(())
         }).await
@@ -99,7 +105,7 @@ impl MessageArchive {
         latest: Option<Message>,
     ) -> Result<Option<Page>, Error> {
         self.run(move |db| {
-            let cursor = before.clone().unwrap_or_default();
+            let cursor = before.as_deref().unwrap_or_default();
             let mut row: Option<(String,Option<String>)> = db.query_row(
                 "SELECT ids,next_id FROM pages WHERE account=?1 AND thread=?2 AND before_id=?3",
                 params![id.account_id.as_str(),id.local_id,cursor],|row| Ok((row.get(0)?,row.get(1)?))).optional()?;
@@ -110,20 +116,21 @@ impl MessageArchive {
             }
             let Some((encoded,next)) = row else { return Ok(None); };
             let ids: Vec<String> = serde_json::from_str(&encoded)?;
+            let mut lookup = db.prepare_cached("SELECT payload FROM messages WHERE account=?1 AND thread=?2 AND id=?3")?;
             if before.is_none() && let (Some(latest), Some(head)) = (&latest, ids.last()) {
-                let payload: Option<String> = db.query_row("SELECT payload FROM messages WHERE account=?1 AND thread=?2 AND id=?3",
+                let payload: Option<String> = lookup.query_row(
                     params![id.account_id.as_str(),id.local_id,head],|row| row.get(0)).optional()?;
                 let Some(payload) = payload else { return Ok(None); };
                 let saved: Message = serde_json::from_str(&payload)?;
                 if (latest.sent_at, &latest.id.local_id) > (saved.sent_at, &saved.id.local_id) { return Ok(None); }
             }
-            let end = if exact { ids.len() } else { ids.iter().position(|id| id == &cursor).ok_or("archive cursor missing")? };
+            let end = if exact { ids.len() } else { ids.iter().position(|id| id == cursor).ok_or("archive cursor missing")? };
             if !exact && end == 0 { return Ok(None); }
             let start = end.saturating_sub(limit.clamp(1,100));
             let next = if start > 0 { Some(ids[start].clone()) } else { next };
-            let mut messages = Vec::new();
+            let mut messages = Vec::with_capacity(end-start);
             for local_id in &ids[start..end] {
-                let payload: Option<String> = db.query_row("SELECT payload FROM messages WHERE account=?1 AND thread=?2 AND id=?3",
+                let payload: Option<String> = lookup.query_row(
                     params![id.account_id.as_str(),id.local_id,local_id],|row| row.get(0)).optional()?;
                 let Some(payload) = payload else { return Ok(None); };
                 let message: Message = serde_json::from_str(&payload)?;
@@ -196,9 +203,24 @@ fn apply_limit(db: &Connection, limit: u32) -> Result<(), Error> {
     db.pragma_update(None, "max_page_count", pages)?;
     Ok(())
 }
-fn upsert(db: &Connection, message: &Message) -> Result<(), Error> {
-    db.execute("INSERT INTO messages VALUES(?1,?2,?3,?4) ON CONFLICT(account,thread,id) DO UPDATE SET payload=excluded.payload",
-        params![message.id.conversation_id.account_id.as_str(),message.id.conversation_id.local_id,message.id.local_id,serde_json::to_string(message)?])?;
+fn upsert(db: &Connection, messages: &[Message]) -> Result<(), Error> {
+    // An identical replay must not fire the full-text index update trigger.
+    let mut statement = db.prepare_cached(
+        "INSERT INTO messages VALUES(?1,?2,?3,?4)
+         ON CONFLICT(account,thread,id) DO UPDATE SET payload=excluded.payload
+         WHERE messages.payload IS NOT excluded.payload",
+    )?;
+    let mut payload = Vec::new();
+    for message in messages {
+        payload.clear();
+        serde_json::to_writer(&mut payload, message)?;
+        statement.execute(params![
+            message.id.conversation_id.account_id.as_str(),
+            message.id.conversation_id.local_id,
+            message.id.local_id,
+            std::str::from_utf8(&payload)?
+        ])?;
+    }
     Ok(())
 }
 
@@ -229,6 +251,35 @@ mod tests {
             deleted: false,
         }
     }
+    #[tokio::test]
+    async fn replaying_an_identical_page_does_not_update_rows_or_search_index() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = MessageArchive::open(&directory.path().join("history.sqlite")).unwrap();
+        archive
+            .store_page(id(), None, vec![message(1)], None)
+            .await
+            .unwrap();
+        archive.search("fixture".into(), None, 0).await.unwrap();
+        let before = archive.db.lock().unwrap().total_changes();
+        archive
+            .store_page(id(), None, vec![message(1)], None)
+            .await
+            .unwrap();
+        assert_eq!(archive.db.lock().unwrap().total_changes(), before);
+        let mut edited = message(1);
+        edited.text = Some("replacement".into());
+        archive.merge(vec![edited]).await.unwrap();
+        assert_eq!(
+            archive
+                .search("replacement".into(), None, 0)
+                .await
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
+    }
+
     #[tokio::test]
     async fn refresh_cursor_selects_the_scoped_page_containing_the_source_message() {
         let directory = tempfile::tempdir().unwrap();
