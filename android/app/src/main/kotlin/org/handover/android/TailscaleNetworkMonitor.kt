@@ -49,12 +49,28 @@ internal class NetworkLossAlert(private val delayMillis: Long = 3_000) {
     }
 }
 
+/** Updated on the monitor handler. Publish a fresh snapshot to the audio thread only on change. */
+internal class VpnLinks<N>(private val publish: (Set<String>) -> Unit) {
+    private val links = mutableMapOf<N, Set<InetAddress>>()
+    val hasTailnet: Boolean get() = links.values.any { it.any(::isTailscaleAddress) }
+
+    fun update(network: N, addresses: Set<InetAddress>) {
+        if (links[network].orEmpty() == addresses) return
+        if (addresses.isEmpty()) links.remove(network) else links[network] = addresses
+        publish(links.values.flatMap { it }.mapNotNull { it.hostAddress?.lowercase() }.toSet())
+    }
+}
+
 /** Watches VPN link addresses. Socket failures never count as a Tailscale outage. */
-internal class TailscaleNetworkMonitor(private val context: Context, private val changed: (Network?) -> Unit) {
+internal class TailscaleNetworkMonitor(
+    private val context: Context,
+    vpnAddressesChanged: (Set<String>) -> Unit,
+    private val changed: (Network?) -> Unit,
+) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val networks = mutableSetOf<Network>()
+    private val networks = VpnLinks<Network>(vpnAddressesChanged)
     private val alert = NetworkLossAlert()
     private val checkLoss = Runnable { updateAlert() }
     private var started = false
@@ -74,7 +90,7 @@ internal class TailscaleNetworkMonitor(private val context: Context, private val
         }
         override fun onLost(network: Network) {
             if (!started) return
-            networks.remove(network)
+            networks.update(network, emptySet())
             updateAlert()
             changed(network)
         }
@@ -92,14 +108,14 @@ internal class TailscaleNetworkMonitor(private val context: Context, private val
 
     private fun refresh(network: Network, properties: LinkProperties? = connectivity.getLinkProperties(network)) {
         val vpn = connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        if (vpn && properties?.linkAddresses?.any { isTailscaleAddress(it.address) } == true) networks.add(network)
-        else networks.remove(network)
+        val addresses = if (vpn) properties?.linkAddresses.orEmpty().map { it.address }.toSet() else emptySet()
+        networks.update(network, addresses)
         updateAlert()
     }
 
     private fun updateAlert() {
         handler.removeCallbacks(checkLoss)
-        if (alert.update(networks.isNotEmpty(), SystemClock.elapsedRealtime())) {
+        if (alert.update(networks.hasTailnet, SystemClock.elapsedRealtime())) {
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val notification = Notification.Builder(context, CHANNEL)
@@ -111,7 +127,7 @@ internal class TailscaleNetworkMonitor(private val context: Context, private val
             // Notification permission and channel preferences remain under the user's control.
             try { notifications.notify(NOTIFICATION_ID, notification) } catch (_: SecurityException) { }
         }
-        if (networks.isNotEmpty()) notifications.cancel(NOTIFICATION_ID)
+        if (networks.hasTailnet) notifications.cancel(NOTIFICATION_ID)
         if (alert.pending) handler.postDelayed(checkLoss, 3_000)
     }
 

@@ -24,6 +24,29 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun laptopAudioKeepsControlsUntilTheSnapshotChanges() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.showPage(activity.buildLaptopAudioPage())
+                val host = activity.laptopAudioControls
+                val snapshot = org.json.JSONObject().put("revision", 1)
+                activity.refreshLaptopAudioControls(snapshot)
+                val original = host.getChildAt(0)
+                activity.refreshLaptopAudioControls(snapshot)
+                assertTrue(original === host.getChildAt(0))
+
+                // A different laptop can report the same revision.
+                activity.refreshLaptopAudioControls(org.json.JSONObject().put("revision", 1))
+                assertTrue(original !== host.getChildAt(0))
+                activity.refreshLaptopAudioControls(null)
+                assertTrue(views(host).filterIsInstance<TextView>().any {
+                    it.text.startsWith("Routing controls unavailable")
+                })
+            }
+        }
+    }
+
+    @Test
     fun pdfFallbackKeepsTheSameDocumentWhenTheReaderIgnoresThePage() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

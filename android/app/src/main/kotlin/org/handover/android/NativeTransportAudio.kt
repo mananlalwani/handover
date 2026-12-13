@@ -75,9 +75,6 @@ internal fun NativeTransport.setLaptopAudioProfile(profile: String): Boolean {
 internal fun NativeTransport.laptopAudioStatus(): JSONObject? =
     confirmedAudioStatus?.let { JSONObject(it.toString()).put("request_notice", audioRequestNotice) }
 
-internal fun NativeTransport.laptopAudioControls(): JSONObject? =
-    confirmedAudioControls?.let { JSONObject(it.toString()) }
-
 internal fun NativeTransport.requestLaptopAudioControls(change: JSONObject? = null): Boolean {
     if (connectionState() != "connected" || serverFingerprint == null || !audioControlsServer) return false
     val requestId = UUID.randomUUID().toString().replace("-", "")

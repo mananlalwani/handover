@@ -156,7 +156,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
             if (request == lastAudioRequestId) {
                 audioRequestNotice = if (accepted) "Laptop accepted the request; stream state is shown separately."
                     else "Laptop rejected the request. Check the connection and audio support."
-                broadcast(NativeTransport.ACTION_AUDIO_STATUS, JSONObject())
+                HandoverForegroundService.audioStatusChanged(stateChanged = false)
             }
         }
         "audio_standby" -> {
@@ -168,15 +168,14 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
             if (serverFingerprint == null) return true
             val status = message.optJSONObject("status") ?: return true
             if (status.optLong("revision", -1) < 0) return true
-            val previous = confirmedAudioStatus?.optLong("revision", -1) ?: -1
-            if (status.optLong("revision") < previous) return true
+            val previous = confirmedAudioStatus
+            if (status.optLong("revision") < (previous?.optLong("revision", -1) ?: -1)) return true
             audioControlsServer = message.optBoolean("controls", false)
             confirmedAudioStatus = JSONObject(status.toString())
             if (!status.optBoolean("enabled", false)) {
                 stopLaptopAudio()
             }
-            HandoverForegroundService.audioStatusChanged()
-            broadcast(NativeTransport.ACTION_AUDIO_STATUS, status)
+            HandoverForegroundService.audioStatusChanged(previous?.optString("state") != status.optString("state"))
             if (audioControlsServer && !audioControlsSessionRequested) {
                 audioControlsSessionRequested = true
                 requestLaptopAudioControls()

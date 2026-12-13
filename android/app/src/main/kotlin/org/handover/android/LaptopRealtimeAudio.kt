@@ -17,8 +17,6 @@ import org.webrtc.MediaStreamTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.SystemClock
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,6 +33,7 @@ internal class LaptopRealtimeAudio(
     private val appContext = context.applicationContext
     private var active: Session? = null
     @Volatile private var callActive = false
+    @Volatile internal var vpnAddresses: Set<String> = emptySet()
 
     private inner class Session(val id: String, val profile: String) {
         val executor = Executors.newSingleThreadExecutor { task ->
@@ -337,13 +336,8 @@ internal class LaptopRealtimeAudio(
                 connection.getStats { report ->
                     try {
                         if (!current()) return@getStats
-                        val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
-                        val vpn = connectivity.allNetworks.filter { network ->
-                            connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                        }.flatMap { connectivity.getLinkProperties(it)?.linkAddresses.orEmpty() }
-                            .mapNotNull { it.address.hostAddress?.lowercase() }.toSet()
                         val values = report.statsMap.mapValues { (_, value) -> LaptopAudioDiagnostics.Stat(value.type, value.members) }
-                        diagnostics(id, stats.sample(values, report.timestampUs, vpn))
+                        diagnostics(id, stats.sample(values, report.timestampUs, vpnAddresses))
                     } catch (_: Exception) {
                         // A missing observation must not end audio playback.
                     } finally { statsInFlight.set(false) }

@@ -825,7 +825,6 @@ class NativeTransport(internal val context: Context) {
         const val ACTION_PAIR_REQUEST = "org.handover.android.PAIR_REQUEST"
         const val ACTION_PAIRED = "org.handover.android.PAIRED"
         const val ACTION_REVOKED = "org.handover.android.REVOKED"
-        const val ACTION_AUDIO_STATUS = "org.handover.android.AUDIO_STATUS"
         const val ACTION_AUDIO_CONTROLS = "org.handover.android.AUDIO_CONTROLS"
         const val ACTION_CONNECTION_STATE = "org.handover.android.CONNECTION_STATE"
         const val EXTRA_JSON = "json"

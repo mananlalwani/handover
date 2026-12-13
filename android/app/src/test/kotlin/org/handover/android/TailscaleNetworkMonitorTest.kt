@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TailscaleNetworkMonitorTest {
+    @Test fun vpnSnapshotsTrackAllRoutesButOnlyTailnetLinksArmAlerts() {
+        val published = mutableListOf<Set<String>>()
+        val links = VpnLinks<String> { published.add(it) }
+        val other = InetAddress.getByName("10.0.0.2")
+        val tailnet = InetAddress.getByName("100.64.0.3")
+        links.update("work", setOf(other))
+        links.update("work", setOf(other))
+        assertEquals(1, published.size)
+        assertFalse(links.hasTailnet)
+        links.update("personal", setOf(tailnet))
+        assertTrue(links.hasTailnet)
+        assertEquals(setOf("10.0.0.2", "100.64.0.3"), published.last())
+        links.update("personal", setOf(other))
+        assertFalse(links.hasTailnet)
+        links.update("work", emptySet())
+        assertEquals(setOf("10.0.0.2"), published.last())
+        links.update("personal", emptySet())
+        assertTrue(published.last().isEmpty())
+        assertEquals(setOf("10.0.0.2"), published.first())
+    }
+
     @Test fun recognizesTailnetAddressBoundaries() {
         for (ip in listOf("100.64.0.0", "100.127.255.255", "fd7a:115c:a1e0::1")) {
             assertTrue(ip, isTailscaleAddress(InetAddress.getByName(ip)))

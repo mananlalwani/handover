@@ -453,10 +453,6 @@ class MainActivity : android.app.Activity() {
                 refreshStatus()
                 return
             }
-            if (intent.action == NativeTransport.ACTION_AUDIO_STATUS) {
-                refreshLaptopAudioStatus()
-                return
-            }
             if (intent.action == NativeTransport.ACTION_AUDIO_CONTROLS) {
                 val payload = runCatching {
                     org.json.JSONObject(intent.getStringExtra(NativeTransport.EXTRA_JSON).orEmpty())
@@ -576,8 +572,11 @@ class MainActivity : android.app.Activity() {
         TestNotifications.post(this, updated, testCounter++)
     }
 
+    private val audioStatusListener = Runnable { refreshLaptopAudioStatus() }
+
     override fun onStart() {
         super.onStart()
+        HandoverForegroundService.audioStatusListeners.add(audioStatusListener)
         val filter = IntentFilter().apply {
             addAction(NativeTransport.ACTION_PAIR_REQUEST)
             addAction(NativeTransport.ACTION_PAIRED)
@@ -586,7 +585,6 @@ class MainActivity : android.app.Activity() {
             addAction(TestNotificationReceiver.ACTION_TEST_REPLY_RECEIVED)
             addAction(NativeTransport.ACTION_SHARE_RECEIVED)
             addAction(NativeTransport.ACTION_TRANSFER_RESULT)
-            addAction(NativeTransport.ACTION_AUDIO_STATUS)
             addAction(NativeTransport.ACTION_DEV_UPDATE)
             addAction(NativeTransport.ACTION_AUDIO_CONTROLS)
             addAction(HandoverForegroundService.ACTION_SHARE_QUEUE_FAILED)
@@ -642,6 +640,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onStop() {
         transferFailureToast?.cancel()
+        HandoverForegroundService.audioStatusListeners.remove(audioStatusListener)
         unregisterReceiver(pairReceiver)
         super.onStop()
     }

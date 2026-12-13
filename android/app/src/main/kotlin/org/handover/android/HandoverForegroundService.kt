@@ -50,7 +50,11 @@ class HandoverForegroundService : Service() {
         HandoverNotificationService.transport = transport
         MediaObserver.transport = transport
         transport.start()
-        tailscaleMonitor = TailscaleNetworkMonitor(this) { lost -> transport.networkChanged(lost) }
+        tailscaleMonitor = TailscaleNetworkMonitor(
+            this,
+            vpnAddressesChanged = { transport.realtimeAudio.vpnAddresses = it },
+            changed = { lost -> transport.networkChanged(lost) },
+        )
         tailscaleMonitor.start()
         batteryObserver = BatteryObserver(this) { reading ->
             transport.publishBattery(reading)
@@ -171,14 +175,21 @@ class HandoverForegroundService : Service() {
         }
         fun volume(action: String) { activeTransport?.volumeControl(action) }
         fun laptopAudioStatus(): org.json.JSONObject? = activeTransport?.laptopAudioStatus()
-        fun laptopAudioControls(): org.json.JSONObject? = activeTransport?.laptopAudioControls()
+        // The transport replaces this snapshot on updates. UI consumers only read it.
+        internal fun laptopAudioControls(): org.json.JSONObject? = activeTransport?.confirmedAudioControls
         fun requestLaptopAudioControls(): Boolean = activeTransport?.requestLaptopAudioControls() == true
         fun configureLaptopAudio(change: org.json.JSONObject): Boolean =
             activeTransport?.requestLaptopAudioControls(change) == true
         fun setLaptopAudioProfile(profile: String): Boolean = activeTransport?.setLaptopAudioProfile(profile) == true
-        internal fun audioStatusChanged() {
+        internal val audioStatusListeners = java.util.concurrent.CopyOnWriteArraySet<Runnable>()
+
+        internal fun audioStatusChanged(stateChanged: Boolean) {
+            // Diagnostics arrive throughout playback. With the UI closed they
+            // only need to update the snapshot, without waking the main thread.
+            if (!stateChanged && audioStatusListeners.isEmpty()) return
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                activeService?.let { it.updateAudioNotification(it.laptopAudioId) }
+                if (stateChanged) activeService?.let { it.updateAudioNotification(it.laptopAudioId) }
+                audioStatusListeners.forEach { it.run() }
             }
         }
         fun setLaptopAudioStreaming(enabled: Boolean): Boolean =

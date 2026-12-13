@@ -73,10 +73,14 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
 }
 
 @SuppressLint("SetTextI18n")
-internal fun MainActivity.refreshLaptopAudioControls() {
+internal fun MainActivity.refreshLaptopAudioControls(
+    snapshot: org.json.JSONObject? = HandoverForegroundService.laptopAudioControls(),
+) {
     val host = laptopAudioControls
+    // A revision can repeat after reconnect. Compare the actual snapshot.
+    if (host.childCount > 0 && host.tag === snapshot) return
+    host.tag = snapshot
     host.removeAllViews()
-    val snapshot = HandoverForegroundService.laptopAudioControls()
     if (snapshot == null) {
         host.addView(audioNote("Routing controls unavailable. Connect to an updated laptop daemon to read confirmed choices."))
         host.addView(secondary(Button(this).apply {
