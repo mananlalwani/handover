@@ -128,7 +128,7 @@ internal fun captureBitmap(file: File, limit: Int): Bitmap {
     opts.inSampleSize = 1
     while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > limit) opts.inSampleSize *= 2
     val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path, opts))
-    val degrees = when (ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+    val degrees = when (ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
         ExifInterface.ORIENTATION_ROTATE_90 -> 90
         ExifInterface.ORIENTATION_ROTATE_180 -> 180
         ExifInterface.ORIENTATION_ROTATE_270 -> 270

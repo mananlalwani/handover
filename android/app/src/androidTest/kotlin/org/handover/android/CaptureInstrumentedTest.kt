@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +22,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CaptureInstrumentedTest {
+    @Test fun rotatedCaptureUsesOrientedDimensionsInPreviewAndPdf() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folder = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "scan-rotation").toFile()
+        try {
+            val source = File(folder, "page.jpg")
+            val bitmap = Bitmap.createBitmap(128, 256, Bitmap.Config.ARGB_8888)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            bitmap.recycle()
+            ExifInterface(source.path).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+            val preview = captureBitmap(source, 512)
+            assertEquals(256, preview.width)
+            assertEquals(128, preview.height)
+            preview.recycle()
+            val pdf = File(folder, "rotated.pdf")
+            scanPdf(listOf(source), pdf)
+            PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
+                renderer.openPage(0).use { page ->
+                    assertEquals(256, page.width)
+                    assertEquals(128, page.height)
+                }
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun scanThreePagesAndRejectReplacedOrCancelledRequest() {
         val context: Context = ApplicationProvider.getApplicationContext()
         val prefs = context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE)
