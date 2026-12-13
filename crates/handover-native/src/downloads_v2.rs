@@ -51,7 +51,7 @@ struct Checkpoint {
 enum Purpose {
     Listing { path: String },
     Info,
-    Data { window: usize },
+    Data { window: usize, index: usize },
     Verify,
 }
 struct Job {
@@ -72,25 +72,24 @@ impl Job {
         self.wire.is_some()
     }
     fn record(&mut self, state: Status) -> FileDownload {
-        let before = self.saved.download.clone();
-        self.saved.download.state = state;
-        self.saved.download.progress = DownloadProgress {
-            received_bytes: self.saved.items.iter().map(|i| i.received).sum(),
-            total_bytes: if self.saved.manifest_done {
-                self.saved
-                    .items
-                    .iter()
-                    .try_fold(0u64, |sum, i| sum.checked_add(i.size?))
-            } else {
-                None
-            },
-            completed_files: self.saved.items.iter().filter(|i| i.complete).count() as u32,
+        let mut received_bytes = 0;
+        let mut completed_files = 0;
+        let mut total_bytes = self.saved.manifest_done.then_some(0u64);
+        for item in &self.saved.items {
+            received_bytes += item.received;
+            completed_files += u32::from(item.complete);
+            total_bytes = total_bytes.and_then(|sum| sum.checked_add(item.size?));
+        }
+        let progress = DownloadProgress {
+            received_bytes,
+            total_bytes,
+            completed_files,
             total_files: self
                 .saved
                 .manifest_done
                 .then_some(self.saved.items.len() as u32),
         };
-        self.saved.download.controls = match self.saved.download.state {
+        let controls = match state {
             Status::Paused { .. } => {
                 BTreeSet::from([DownloadControl::Cancel, DownloadControl::Resume])
             }
@@ -99,8 +98,13 @@ impl Job {
             }
             _ => BTreeSet::new(),
         };
-        if self.saved.download != before {
-            self.saved.download.revision = before.revision.saturating_add(1);
+        let download = &mut self.saved.download;
+        if download.state != state || download.progress != progress || download.controls != controls
+        {
+            download.revision = download.revision.saturating_add(1);
+            download.state = state;
+            download.progress = progress;
+            download.controls = controls;
         }
         self.saved.download.clone()
     }
@@ -374,12 +378,11 @@ impl DownloadManager {
     }
     fn reads(&mut self, id: &str, actions: &mut Actions) -> Result<(), NativeError> {
         let job = self.jobs.get_mut(id).ok_or(NativeError::InvalidFrame)?;
-        let index = job.current().ok_or(NativeError::InvalidFrame)?;
-        let item = &job.saved.items[index];
-        let total = item.size.ok_or(NativeError::InvalidFrame)?;
-        let Some((wire, Purpose::Data { window })) = &job.wire else {
+        let Some((wire, Purpose::Data { window, index })) = &job.wire else {
             return Err(NativeError::InvalidFrame);
         };
+        let item = &job.saved.items[*index];
+        let total = item.size.ok_or(NativeError::InvalidFrame)?;
         let mut offset = item.received
             + job.buffered.values().map(|v| v.len() as u64).sum::<u64>()
             + job.outstanding.values().map(|n| u64::from(*n)).sum::<u64>();
@@ -1043,6 +1046,7 @@ impl NativeBackend {
                         wire.clone(),
                         Purpose::Data {
                             window: read_window(advertised),
+                            index,
                         },
                     ));
                     actions.events.push(job.record(Status::Receiving));
@@ -1061,9 +1065,9 @@ impl NativeBackend {
                         .decode(data)
                         .map_err(|_| NativeError::InvalidFrame)?;
                     let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
-                    if !matches!(job.wire, Some((_, Purpose::Data { .. }))) {
+                    let Some((_, Purpose::Data { index, .. })) = job.wire else {
                         return Ok(());
-                    }
+                    };
                     let expected = job
                         .outstanding
                         .remove(&offset)
@@ -1071,17 +1075,19 @@ impl NativeBackend {
                     if bytes.len() != expected as usize {
                         return Err(NativeError::InvalidFrame);
                     }
-                    job.buffered.insert(offset, bytes);
-                    let index = job.current().ok_or(NativeError::InvalidFrame)?;
-                    while let Some(bytes) = job.buffered.remove(&job.saved.items[index].received) {
-                        job.fd
-                            .as_mut()
-                            .ok_or(NativeError::InvalidFrame)?
-                            .write_all(&bytes)?;
-                        job.saved.items[index].received += bytes.len() as u64;
+                    let item = &mut job.saved.items[index];
+                    if offset == item.received {
+                        let fd = job.fd.as_mut().ok_or(NativeError::InvalidFrame)?;
+                        fd.write_all(&bytes)?;
+                        item.received += bytes.len() as u64;
+                        while let Some(bytes) = job.buffered.remove(&item.received) {
+                            fd.write_all(&bytes)?;
+                            item.received += bytes.len() as u64;
+                        }
+                    } else {
+                        job.buffered.insert(offset, bytes);
                     }
-                    let complete =
-                        job.saved.items[index].size == Some(job.saved.items[index].received);
+                    let complete = item.size == Some(item.received);
                     let checkpoint = job.last_checkpoint.elapsed() >= Duration::from_secs(1);
                     if job.last_event.elapsed() >= Duration::from_millis(250)
                         || job.saved.download.progress.received_bytes == 0
@@ -1207,7 +1213,7 @@ impl NativeBackend {
                         }
                         let complete = manager.jobs[&id].current().is_none();
                         if complete {
-                            let saved = manager.jobs[&id].saved.clone();
+                            let saved = &manager.jobs[&id].saved;
                             let finalized = (|| -> Result<PathBuf, NativeError> {
                                 let name = path_basename(&saved.download.source_path)?;
                                 let root = manager
