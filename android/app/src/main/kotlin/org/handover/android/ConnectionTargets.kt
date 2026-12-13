@@ -36,6 +36,7 @@ internal class ConnectionTargets<N> {
     data class Target<N>(val address: ConnectionAddress, val network: N? = null)
     private val targets = mutableListOf<Target<N>>()
     private var next = 0
+    private var fallbackAvailable = true
 
     @Synchronized fun add(target: Target<N>, prefer: Boolean = false) {
         val old = targets.indexOfFirst { it.address == target.address }
@@ -47,7 +48,10 @@ internal class ConnectionTargets<N> {
             }
             targets.add(target)
         }
-        if (prefer) next = targets.indexOfFirst { it.address == target.address }
+        if (prefer) {
+            next = targets.indexOfFirst { it.address == target.address }
+            fallbackAvailable = true
+        }
     }
 
     @Synchronized fun next(): Target<N>? {
@@ -57,7 +61,16 @@ internal class ConnectionTargets<N> {
         return target
     }
 
+    // Give a new pairing or a previously successful connection one immediate
+    // alternative. An offline laptop must not cause a tight retry loop.
+    @Synchronized fun takeImmediateFallback(failed: Target<N>): Boolean {
+        if (!fallbackAvailable || targets.size < 2 || targets[next].address == failed.address) return false
+        fallbackAvailable = false
+        return true
+    }
+
     @Synchronized fun succeeded(target: Target<N>) {
+        fallbackAvailable = true
         targets.indexOfFirst { it.address == target.address }.takeIf { it >= 0 }?.let { next = it }
     }
 
@@ -67,5 +80,5 @@ internal class ConnectionTargets<N> {
     }
 
     @Synchronized fun addresses(): List<String> = targets.map { it.address.toString() }
-    @Synchronized fun clear() { targets.clear(); next = 0 }
+    @Synchronized fun clear() { targets.clear(); next = 0; fallbackAvailable = true }
 }

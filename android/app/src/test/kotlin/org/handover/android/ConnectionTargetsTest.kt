@@ -30,6 +30,28 @@ class ConnectionTargetsTest {
         assertEquals(lan, routes.next())
     }
 
+    @Test fun fallbackIsImmediateOnlyOnceUntilSuccessOrExplicitSelection() {
+        val routes = ConnectionTargets<String>()
+        val lan = target("192.168.1.2")
+        val vpn = target("100.64.0.1")
+        routes.add(lan)
+        assertFalse(routes.takeImmediateFallback(routes.next()!!))
+        routes.add(vpn)
+        assertTrue(routes.takeImmediateFallback(routes.next()!!))
+        assertEquals(vpn, routes.next())
+        assertFalse(routes.takeImmediateFallback(vpn))
+        routes.add(lan)
+        assertFalse(routes.takeImmediateFallback(routes.next()!!))
+        routes.succeeded(vpn)
+        assertEquals(vpn, routes.next())
+        assertTrue(routes.takeImmediateFallback(vpn))
+        assertEquals(lan, routes.next())
+        routes.add(vpn, prefer = true)
+        assertTrue(routes.takeImmediateFallback(routes.next()!!))
+        routes.clear()
+        assertFalse(routes.takeImmediateFallback(vpn))
+    }
+
     @Test fun addingOrSelectingAnotherAddressRetainsExistingFallbacks() {
         val routes = ConnectionTargets<String>()
         val lan = target("192.168.1.2", "wifi")

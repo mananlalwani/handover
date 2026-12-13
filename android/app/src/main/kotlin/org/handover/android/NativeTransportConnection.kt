@@ -49,6 +49,7 @@ internal fun NativeTransport.connectionLoop() {
             }
             continue
         }
+        var immediateFallback = false
         var connectingSocket: Socket? = null
         var setupDeadline: ConnectionSetupDeadline? = null
         try {
@@ -123,7 +124,13 @@ internal fun NativeTransport.connectionLoop() {
             Log.w(TAG, "LAN connection failed: ${error.javaClass.simpleName}")
             synchronized(pairingLock) {
                 if (generation == connectionGeneration.get()) {
-                    broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
+                    // Only skip the delay for name resolution or TCP failures.
+                    // TLS, identity checks and pairing still use the normal retry path.
+                    immediateFallback = connectingSocket == null && error is IOException &&
+                        targets.takeImmediateFallback(target)
+                    if (!immediateFallback) {
+                        broadcast(ACTION_DISCOVERY, JSONObject().put("state", "unreachable"))
+                    }
                 }
             }
         } finally {
@@ -164,7 +171,7 @@ internal fun NativeTransport.connectionLoop() {
             serverCommit = null
             if (running) nearby.start()
         }
-        if (running) try {
+        if (running && !immediateFallback) try {
             awaitReconnect(revision)
         } catch (_: InterruptedException) {
             return
