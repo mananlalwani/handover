@@ -64,6 +64,33 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun toolSearchMatchesDescriptionsAndOnlyBuildsSelectedPages() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertEquals(setOf("home"), activity.pagesByKey.keys)
+                val home = activity.pageHost
+                val search = views(home).filterIsInstance<android.widget.SearchView>().single()
+                fun row(label: String) = views(home).filterIsInstance<TextView>()
+                    .first { it.text.toString() == label }.parent as View
+                search.setQuery(" CAMERA ", false)
+                assertTrue(row("Phone webcam").isShown)
+                assertTrue(!row("Phone microphone").isShown)
+                search.setQuery("nothing matches", false)
+                assertTrue(views(home).filterIsInstance<TextView>().any { it.isShown && it.text.startsWith("No matching tools") })
+                search.setQuery("storage", false)
+                val files = row("Files, power & commands")
+                assertTrue(files.isShown)
+                files.performClick()
+                assertEquals(setOf("home", "feature:Files & commands"), activity.pagesByKey.keys)
+                views(home).first { it.contentDescription == "Back to Handover" }.performClick()
+                search.setQuery("", false)
+                assertTrue(row("Phone microphone").isShown)
+                assertTrue(row("Permissions").isShown)
+            }
+        }
+    }
+
+    @Test
     fun everyHomeDestinationOpensAndReturnsWithoutLosingHomePosition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

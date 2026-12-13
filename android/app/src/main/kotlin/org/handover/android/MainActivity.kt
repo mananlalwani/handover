@@ -199,76 +199,89 @@ class MainActivity : android.app.Activity() {
     internal fun refreshStatus() {
         refreshPage()
         connectionState = HandoverForegroundService.connectionState()
-        val peer = NativeTransport.trustedPeerFingerprint(this) ?: "No paired desktop"
+        val selectedPage = pageKeys[pageHost.getChildAt(0)]
+        val desktop = NativeTransport.trustedPeerFingerprint(this)
         status.text = "${connectionState.replaceFirstChar { it.uppercase() }}\n" +
-            if (NativeTransport.trustedPeerFingerprint(this) == null) "Pair a desktop to get started." else "Your paired desktop reconnects automatically."
-        val deviceId = cachedDeviceId
-        if (deviceId == null) {
-            connectionDetails.text = "Device identity\nLoading…\n\nPaired desktop fingerprint\n$peer"
-            if (loadingDeviceId.compareAndSet(false, true)) {
-                Thread({
-                    val resolved = runCatching { DeviceIdentityStore(applicationContext).deviceId }.getOrNull()
-                    loadingDeviceId.set(false)
-                    if (resolved != null) {
-                        cachedDeviceId = resolved
-                        runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
-                    }
-                }, "handover-identity-load").apply { isDaemon = true }.start()
+            if (desktop == null) "Pair a desktop to get started." else "Your paired desktop reconnects automatically."
+        if (selectedPage == "feature:Connection") {
+            val peer = desktop ?: "No paired desktop"
+            val deviceId = cachedDeviceId
+            if (deviceId == null) {
+                connectionDetails.text = "Device identity\nLoading…\n\nPaired desktop fingerprint\n$peer"
+                if (loadingDeviceId.compareAndSet(false, true)) {
+                    Thread({
+                        val resolved = runCatching { DeviceIdentityStore(applicationContext).deviceId }.getOrNull()
+                        loadingDeviceId.set(false)
+                        if (resolved != null) {
+                            cachedDeviceId = resolved
+                            runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
+                        }
+                    }, "handover-identity-load").apply { isDaemon = true }.start()
+                }
+            } else {
+                connectionDetails.text = "Device identity\n$deviceId\n\nPaired desktop fingerprint\n$peer"
             }
-        } else {
-            connectionDetails.text = "Device identity\n$deviceId\n\nPaired desktop fingerprint\n$peer"
         }
-        val listener = if (HandoverNotificationService.isEnabled(this)) "granted" else "not granted"
-        val reply = TestNotificationReceiver.lastReply(this)?.let { "\nLast test reply: $it" }.orEmpty()
-        notificationStatus.text = "Notification access: $listener$reply"
-        mediaStatus.text = if (TestMediaSession.isActive()) "Test media: playing" else "Test media: stopped"
-        awakeStatus.text = "Desktop requested: ${HandoverForegroundService.desktopAwakeRequested()}\n" +
-            "Phone held awake: ${HandoverForegroundService.phoneAwakeHeld()}"
-        if (::awakeSwitch.isInitialized) {
-            val requested = HandoverForegroundService.desktopAwakeRequested()
-            if (awakeSwitch.isChecked != requested) {
-                awakeSwitch.setOnCheckedChangeListener(null)
-                awakeSwitch.isChecked = requested
-                awakeSwitch.setOnCheckedChangeListener { _, enabled ->
-                    HandoverForegroundService.requestDesktopAwake(enabled)
-                    refreshStatus()
+        if (selectedPage == "feature:Diagnostics") {
+            mediaStatus.text = if (TestMediaSession.isActive()) "Test media: playing" else "Test media: stopped"
+        }
+        if (selectedPage == "feature:Activity") {
+            val listener = if (HandoverNotificationService.isEnabled(this)) "granted" else "not granted"
+            val reply = TestNotificationReceiver.lastReply(this)?.let { "\nLast test reply: $it" }.orEmpty()
+            notificationStatus.text = "Notification access: $listener$reply"
+            awakeStatus.text = "Desktop requested: ${HandoverForegroundService.desktopAwakeRequested()}\n" +
+                "Phone held awake: ${HandoverForegroundService.phoneAwakeHeld()}"
+            if (::awakeSwitch.isInitialized) {
+                val requested = HandoverForegroundService.desktopAwakeRequested()
+                if (awakeSwitch.isChecked != requested) {
+                    awakeSwitch.setOnCheckedChangeListener(null)
+                    awakeSwitch.isChecked = requested
+                    awakeSwitch.setOnCheckedChangeListener { _, enabled ->
+                        HandoverForegroundService.requestDesktopAwake(enabled)
+                        refreshStatus()
+                    }
                 }
             }
+            refreshTransferHistory()
         }
-        refreshTransferHistory()
-        if (::laptopAudioStatus.isInitialized) refreshLaptopAudioStatus()
-        val notifications = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        val localNetwork = if (android.os.Build.VERSION.SDK_INT < 37 ||
-            checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
-        ) "granted" else "not granted"
-        val battery = getSystemService(PowerManager::class.java)
-            .isIgnoringBatteryOptimizations(packageName)
-        capabilitiesStatus.text = buildString {
-            append("Permissions & capabilities\n\n")
-            append("Notification access: $listener\n")
-            append("App notifications: ${if (notifications) "granted" else "not granted"}\n")
-            append("Local network: $localNetwork\n")
-            append("Battery optimization: ${if (battery) "unrestricted" else "optimized"}\n")
-            append("All-files permission: ${if (hasAllPhoneFilesAccess()) "granted" else "not granted"}\n")
-            append("Media controls: notification access\n")
-            append("Call state: ${permissionLabel(android.Manifest.permission.READ_PHONE_STATE)}\n")
-            append("Place calls: ${permissionLabel(android.Manifest.permission.CALL_PHONE)}\n")
-            append("Answer/end calls: ${permissionLabel(android.Manifest.permission.ANSWER_PHONE_CALLS)}")
-            append("\nRemote lock: ${if (deviceAdminEnabled()) "granted" else "not granted"}")
+        if (selectedPage == "feature:Laptop audio") refreshLaptopAudioStatus()
+        if (selectedPage == "feature:Permissions") {
+            val listener = if (HandoverNotificationService.isEnabled(this)) "granted" else "not granted"
+            val notifications = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            val localNetwork = if (android.os.Build.VERSION.SDK_INT < 37 ||
+                checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
+            ) "granted" else "not granted"
+            val battery = getSystemService(PowerManager::class.java)
+                .isIgnoringBatteryOptimizations(packageName)
+            capabilitiesStatus.text = buildString {
+                append("Permissions & capabilities\n\n")
+                append("Notification access: $listener\n")
+                append("App notifications: ${if (notifications) "granted" else "not granted"}\n")
+                append("Local network: $localNetwork\n")
+                append("Battery optimization: ${if (battery) "unrestricted" else "optimized"}\n")
+                append("All-files permission: ${if (hasAllPhoneFilesAccess()) "granted" else "not granted"}\n")
+                append("Media controls: notification access\n")
+                append("Call state: ${permissionLabel(android.Manifest.permission.READ_PHONE_STATE)}\n")
+                append("Place calls: ${permissionLabel(android.Manifest.permission.CALL_PHONE)}\n")
+                append("Answer/end calls: ${permissionLabel(android.Manifest.permission.ANSWER_PHONE_CALLS)}")
+                append("\nRemote lock: ${if (deviceAdminEnabled()) "granted" else "not granted"}")
+            }
         }
-        val installed = packageManager.getPackageInfo(packageName, 0)
-        val pending = AppUpdater.pending(this)
-        val build = if (BuildConfig.BUILD_TYPE == "dev") "\nBuilt: ${BuildConfig.BUILD_TIME}" else ""
-        updateStatus.text = if (pending == null) {
-            "Installed: ${installed.versionName}$build\nNo verified update ready\n$githubUpdateStatus"
-        } else {
-            "Installed: ${installed.versionName}$build\nReady to install: ${pending.versionName.ifEmpty { pending.versionCode.toString() }}\n$githubUpdateStatus"
+        if (selectedPage == "feature:Updates") {
+            val installed = packageManager.getPackageInfo(packageName, 0)
+            val pending = AppUpdater.pending(this)
+            val build = if (BuildConfig.BUILD_TYPE == "dev") "\nBuilt: ${BuildConfig.BUILD_TIME}" else ""
+            updateStatus.text = if (pending == null) {
+                "Installed: ${installed.versionName}$build\nNo verified update ready\n$githubUpdateStatus"
+            } else {
+                "Installed: ${installed.versionName}$build\nReady to install: ${pending.versionName.ifEmpty { pending.versionCode.toString() }}\n$githubUpdateStatus"
+            }
         }
         if (::homeConnect.isInitialized) {
             val reconnect = AppUpdater.reconnectNeeded(this)
             homeConnect.text = when {
                 connectionState == "connected" -> "Connection settings"
-                NativeTransport.trustedPeerFingerprint(this) == null -> "Pair desktop"
+                desktop == null -> "Pair desktop"
                 reconnect -> "Reconnect after update"
                 else -> "Connect to desktop"
             }
@@ -276,7 +289,7 @@ class MainActivity : android.app.Activity() {
                 if (reconnect) Color.rgb(232, 139, 22) else palette.primary,
             )
         }
-        refreshPermissionButtons()
+        if (selectedPage == "feature:Permissions") refreshPermissionButtons()
     }
 
     private fun refreshTransferHistory() {
@@ -654,38 +667,15 @@ class MainActivity : android.app.Activity() {
         updateStatus = bodyText()
         homeConnect = actionButton("Connect / Pair desktop", primary = true) { startHandoverConnection() }
 
-        val connectionPage = buildConnectionPage()
         homeConnect.setOnClickListener {
             if (NativeTransport.trustedPeerFingerprint(this) == null) {
                 startActivity(Intent(this, PairingActivity::class.java))
             } else {
-                showPage(connectionPage)
+                openFeature("Connection")
                 if (connectionState != "connected") startHandoverConnection()
             }
         }
-        val permissionsPage = buildPermissionsPage()
-        val activityPage = buildActivityPage()
-        val presentationPage = buildPresentationPage()
-        val diagnosticsPage = buildDiagnosticsPage()
-        val updatesPage = buildUpdatesPage()
-        val remoteInputPage = buildRemoteInputPage()
-        val remotePage = buildRemoteDesktopPage()
-        val laptopAudioPage = buildLaptopAudioPage()
-        val volumePage = buildVolumePage()
-        val contactsPage = buildContactsPage()
-        val home = buildHomePage(
-            contactsPage = contactsPage,
-            activityPage = activityPage,
-            remoteInputPage = remoteInputPage,
-            presentationPage = presentationPage,
-            remotePage = remotePage,
-            laptopAudioPage = laptopAudioPage,
-            volumePage = volumePage,
-            connectionPage = connectionPage,
-            permissionsPage = permissionsPage,
-            updatesPage = updatesPage,
-            diagnosticsPage = diagnosticsPage,
-        )
+        val home = buildHomePage()
         homePage = home
         registerPage("home", home)
         pageHost = LinearLayout(this).apply {
@@ -694,7 +684,7 @@ class MainActivity : android.app.Activity() {
             setPadding(dp(20), dp(20), dp(20), dp(32))
         }
         if (restoredPageKey == "feature:Notifications") openNotificationForwarding()
-        val initialPage = restoredPageKey?.let(pagesByKey::get) ?: home
+        val initialPage = restoredPageKey?.let { pagesByKey[it] ?: feature(it.removePrefix("feature:")) } ?: home
         if (initialPage !== home && restoredPageScrollY > 0) {
             pagePositions[initialPage] = restoredPageScrollY
         }
@@ -702,19 +692,29 @@ class MainActivity : android.app.Activity() {
         setupWindowAndInsets(savedInstanceState)
     }
 
-    private fun buildHomePage(
-        contactsPage: View,
-        activityPage: View,
-        remoteInputPage: View,
-        presentationPage: View,
-        remotePage: View,
-        laptopAudioPage: View,
-        volumePage: View,
-        connectionPage: View,
-        permissionsPage: View,
-        updatesPage: View,
-        diagnosticsPage: View,
-    ): View = LinearLayout(this).apply {
+    // Feature pages register themselves under the same key used for state restoration.
+    private fun feature(title: String): View? = pagesByKey["feature:$title"] ?: when (title) {
+        "Connection" -> buildConnectionPage()
+        "Permissions" -> buildPermissionsPage()
+        "Activity" -> buildActivityPage()
+        "Presentation remote" -> buildPresentationPage()
+        "Diagnostics" -> buildDiagnosticsPage()
+        "Updates" -> buildUpdatesPage()
+        "Remote desktop" -> buildRemoteInputPage()
+        "Files & commands" -> buildRemoteDesktopPage()
+        "Laptop audio" -> buildLaptopAudioPage()
+        "System volume" -> buildVolumePage()
+        "Contacts" -> buildContactsPage()
+        else -> null
+    }
+
+    private fun openFeature(title: String) {
+        showPage(requireNotNull(feature(title)))
+        if (title == "Files & commands") refreshSharedFolderStatus()
+        refreshStatus()
+    }
+
+    private fun buildHomePage(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         addView(TextView(this@MainActivity).apply {
             text = getString(R.string.app_name)
@@ -741,29 +741,55 @@ class MainActivity : android.app.Activity() {
             },
             actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() },
         ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        addView(navigationGroup("Phone sharing",
-            menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
-            menuButton("Contacts", "Share contacts with your desktop") { showPage(contactsPage) },
-            menuButton("Photo import", "Automatically copy a folder to Linux") { photoImportDialog() },
-            menuButton("Activity", "Transfers and service status") { showPage(activityPage) },
-        ))
-        addView(navigationGroup("Control your laptop",
-            menuButton("Remote desktop", "Screen, mouse and keyboard") { showPage(remoteInputPage) },
-            menuButton("Presentation", "Slides and pointer") { showPage(presentationPage) },
-            menuButton("Files, power & commands", "Browse files, sleep or power off your laptop") { showPage(remotePage) },
-            menuButton("Laptop audio", "Playback and streaming") { showPage(laptopAudioPage) },
-            menuButton("Phone microphone", "Send live audio to Linux") { startActivity(Intent(this@MainActivity, MicrophoneActivity::class.java)) },
-            menuButton("Phone webcam", "Share rear camera with Linux") { startActivity(Intent(this@MainActivity, WebcamActivity::class.java)) },
-            menuButton("Send to guest", "One file without pairing") { startActivity(Intent(this@MainActivity, GuestActivity::class.java)) },
-            menuButton("System volume", "Audio output level") { showPage(volumePage) },
-        ))
-        addView(navigationGroup("Settings",
-            menuButton("Appearance", "Theme: ${HandoverThemeMode.load(this@MainActivity).label}") { showThemePicker() },
-            menuButton("Connection", "Pairing and network settings") { showPage(connectionPage) },
-            menuButton("Permissions", "Choose what Handover can access") { showPage(permissionsPage) },
-            menuButton("Updates", "App version and downloads") { showPage(updatesPage) },
-            menuButton("Diagnostics", "Notification and media test tools") { showPage(diagnosticsPage) },
-        ))
+        val search = android.widget.SearchView(this@MainActivity).apply {
+            setIconifiedByDefault(false)
+            queryHint = "Search tools and settings"
+            minimumHeight = dp(48)
+            isSubmitButtonEnabled = false
+        }
+        addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        val groups = listOf(
+            navigationGroup("Phone sharing",
+                menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
+                menuButton("Contacts", "Share contacts with your desktop") { openFeature("Contacts") },
+                menuButton("Photo import", "Automatically copy a folder to Linux") { photoImportDialog() },
+                menuButton("Phone microphone", "Use this phone as a microphone on Linux") { startActivity(Intent(this@MainActivity, MicrophoneActivity::class.java)) },
+                menuButton("Phone webcam", "Share the rear camera and optional microphone with Linux") { startActivity(Intent(this@MainActivity, WebcamActivity::class.java)) },
+                menuButton("Send to guest", "Send one file without pairing, over Wi-Fi or a temporary hotspot") { startActivity(Intent(this@MainActivity, GuestActivity::class.java)) },
+                menuButton("Activity", "Recent transfers and connection activity") { openFeature("Activity") },
+            ),
+            navigationGroup("Control your laptop",
+                menuButton("Remote desktop", "Screen, mouse and keyboard") { openFeature("Remote desktop") },
+                menuButton("Presentation", "Slides and pointer") { openFeature("Presentation remote") },
+                menuButton("Files, power & commands", "Share phone storage, browse laptop files or run commands") { openFeature("Files & commands") },
+                menuButton("Laptop audio", "Playback and streaming") { openFeature("Laptop audio") },
+                menuButton("System volume", "Audio output level") { openFeature("System volume") },
+            ),
+            navigationGroup("Settings",
+                menuButton("Appearance", "Theme: ${HandoverThemeMode.load(this@MainActivity).label}") { showThemePicker() },
+                menuButton("Connection", "Pairing and network settings") { openFeature("Connection") },
+                menuButton("Permissions", "Manage calls, clipboard sync and remote lock") { openFeature("Permissions") },
+                menuButton("Updates", "App version and downloads") { openFeature("Updates") },
+                menuButton("Diagnostics", "Notification and media test tools") { openFeature("Diagnostics") },
+            ),
+        )
+        groups.forEach { addView(it) }
+        val empty = description("No matching tools. Try camera, files or permissions.").apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        addView(empty)
+        search.setOnQueryTextListener(object : android.widget.SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(query: String): Boolean {
+                search.clearFocus()
+                return true
+            }
+            override fun onQueryTextChange(query: String): Boolean {
+                groups.forEach { it.filterTools(query.trim()) }
+                empty.visibility = if (groups.any { it.visibility == View.VISIBLE }) View.GONE else View.VISIBLE
+                return true
+            }
+        })
     }
 
     private fun showThemePicker() {

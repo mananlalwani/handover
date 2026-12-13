@@ -122,6 +122,7 @@ internal fun MainActivity.menuButton(title: String, description: String, action:
         orientation = LinearLayout.VERTICAL
         setPadding(activity.dp(16), activity.dp(14), activity.dp(16), activity.dp(14))
         minimumHeight = activity.dp(64)
+        tag = "$title $description"
         isClickable = true
         isFocusable = true
         foreground = RippleDrawable(ColorStateList.valueOf(p.ripple), null, null)
@@ -163,6 +164,20 @@ internal fun MainActivity.navigationGroup(title: String, vararg rows: View) = Li
             addView(row, LinearLayout.LayoutParams(-1, -2))
         }
     }, LinearLayout.LayoutParams(-1, -2))
+}
+
+internal fun LinearLayout.filterTools(query: String) {
+    val rows = getChildAt(1) as LinearLayout
+    var visible = false
+    for (index in 0 until rows.childCount step 2) {
+        val row = rows.getChildAt(index)
+        val matches = row.tag.toString().contains(query, ignoreCase = true)
+        row.visibility = if (matches) View.VISIBLE else View.GONE
+        if (index > 0) rows.getChildAt(index - 1).visibility =
+            if (visible && matches) View.VISIBLE else View.GONE
+        visible = visible || matches
+    }
+    visibility = if (visible) View.VISIBLE else View.GONE
 }
 
 internal fun MainActivity.showPage(page: View) {

@@ -10,7 +10,8 @@ import android.widget.TextView
 
 @SuppressLint("SetTextI18n")
 internal fun MainActivity.refreshLaptopAudioStatus() {
-    if (isLaptopAudioControlsReady()) refreshLaptopAudioControls()
+    if (!isLaptopAudioControlsReady() || !laptopAudioControls.isAttachedToWindow) return
+    refreshLaptopAudioControls()
     val audio = HandoverForegroundService.laptopAudioStatus()
     if (audio == null) {
         laptopAudioStatus.text = "Status unavailable. Connect to your laptop to read stream state.\n\nAudible delay, including Bluetooth, is not measured."
