@@ -173,6 +173,16 @@ class DesktopShareInstrumentedTest {
             }
             assertEquals(-1, input.read())
             assertEquals("Completion still requires a result from the desktop", ids, transport.pendingTransfers.keys.toSet())
+            assertEquals(ids.size, transport.transferExpiry.queue.size)
+            ids.forEach { transport.completeTransfer(it, "completed", null) }
+            assertTrue(transport.transferExpiry.queue.isEmpty())
+            val session = requireNotNull(transport.pairedOutput())
+            val reused = ids.first()
+            assertEquals(reused, transport.registerTransfer(session, "file", "retry", null, reused))
+            val deadline = transport.pendingTransfers.getValue(reused).timeout
+            (deadline as Runnable).run()
+            assertTrue(transport.pendingTransfers.isEmpty())
+            assertTrue(socket.isClosed)
         } finally {
             transport.stop()
             socket.close()

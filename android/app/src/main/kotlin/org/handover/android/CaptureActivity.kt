@@ -106,7 +106,7 @@ internal fun NativeTransport.returnCapture(request: PhoneCapture.Request, file: 
     val size = file.length()
     if (size !in 5..NativeTransport.MAX_FILE_BYTES) return false
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-    val id = registerTransfer("file", file.name, null, request.id) ?: return false
+    val id = registerTransfer(session, "file", file.name, null, request.id) ?: return false
     return enqueue {
         var started = false
         try {

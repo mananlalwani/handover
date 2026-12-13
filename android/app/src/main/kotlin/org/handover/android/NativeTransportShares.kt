@@ -52,9 +52,9 @@ internal fun NativeTransport.shareUrl(url: String, expectedPeer: String, title: 
     val pageTitle = title?.takeIf { pagesSupported && ContinuePage.isWebPage(url) }
     if (requiredSession != null && pageTitle == null) return false
     val transferId = if (pageTitle == null) {
-        registerTransfer("url", url, Uri.parse(url))
+        registerTransfer(session, "url", url, Uri.parse(url))
     } else {
-        registerTransfer("url", "Web page", null)
+        registerTransfer(session, "url", "Web page", null)
     } ?: return false
     return enqueue {
         try {
@@ -92,7 +92,7 @@ internal fun NativeTransport.shareFile(uri: Uri, expectedPeer: String, expectedN
         return reject("unreadable")
     } ?: return reject(invalidReason)
     if (metadata.first != expectedName) return reject("name_changed")
-    val transferId = registerTransfer("file", metadata.first, uri) ?: return reject("queue_full")
+    val transferId = registerTransfer(session, "file", metadata.first, uri) ?: return reject("queue_full")
     return enqueue {
         var streamStarted = false
         try {
@@ -450,14 +450,26 @@ internal fun NativeTransport.sendTransferFailureAndClose(transferId: String, rea
     runCatching(session.socket::close)
 }
 
-internal fun NativeTransport.registerTransfer(kind: String, name: String, uri: Uri?, requestedId: String? = null): String? {
-    if (pendingTransfers.size >= MAX_PENDING_TRANSFERS) return null
+internal fun NativeTransport.registerTransfer(
+    session: NativeTransport.OutputSession, kind: String, name: String, uri: Uri?, requestedId: String? = null,
+): String? = synchronized(pendingTransfers) {
+    if (!ownsOutput(session) || pendingTransfers.size >= MAX_PENDING_TRANSFERS) return null
     val id = requestedId ?: UUID.randomUUID().toString().replace("-", "")
     if (!isTransferId(id) || pendingTransfers.containsKey(id)) return null
-    pendingTransfers[id] = NativeTransport.PendingTransfer(
-        android.os.SystemClock.elapsedRealtime() + TRANSFER_TIMEOUT_MS, kind, name, uri,
-    )
-    return id
+    val transfer = NativeTransport.PendingTransfer(kind, name, uri)
+    try {
+        transfer.timeout = transferExpiry.schedule({
+            // A capture retry can reuse its ID. Only the original registration may time out.
+            if (pendingTransfers.remove(id, transfer)) {
+                closeSocketQuietly(session.socket)
+                finishTransfer(id, transfer, "failed", TRANSFER_TIMED_OUT)
+            }
+        }, TRANSFER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+        return null
+    }
+    pendingTransfers[id] = transfer
+    id
 }
 
 internal fun NativeTransport.announceAccepted(id: String) {
@@ -467,6 +479,13 @@ internal fun NativeTransport.announceAccepted(id: String) {
 
 internal fun NativeTransport.completeTransfer(id: String, status: String, reason: String?) {
     val transfer = pendingTransfers.remove(id) ?: return
+    transfer.timeout.cancel(false)
+    finishTransfer(id, transfer, status, reason)
+}
+
+private fun NativeTransport.finishTransfer(
+    id: String, transfer: NativeTransport.PendingTransfer, status: String, reason: String?,
+) {
     PhoneCapture.result(context, id, status)
     val result = transfer.result(id, status)
     reason?.let { result.put("reason", it) }
@@ -486,15 +505,6 @@ internal fun NativeTransport.publishTransferResult(result: JSONObject) {
     broadcast(ACTION_TRANSFER_RESULT, result)
 }
 
-internal fun NativeTransport.expireTransfers() {
-    val now = android.os.SystemClock.elapsedRealtime()
-    val expired = pendingTransfers.entries.filter { it.value.deadline <= now }
-    expired.forEach {
-        completeTransfer(it.key, "failed", TRANSFER_TIMED_OUT)
-    }
-    if (expired.isNotEmpty()) closeSocketQuietly(socket)
-}
-
 internal fun NativeTransport.failPendingTransfers(reason: String) {
-    pendingTransfers.keys.toList().forEach { completeTransfer(it, "failed", reason) }
+    synchronized(pendingTransfers) { pendingTransfers.keys.toList() }.forEach { completeTransfer(it, "failed", reason) }
 }

@@ -118,7 +118,9 @@ class NativeTransport(internal val context: Context) {
     internal val connectionTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "handover-connection-timeout").apply { isDaemon = true }
     }.apply { removeOnCancelPolicy = true }
-    internal val transferExpiry = Executors.newSingleThreadScheduledExecutor()
+    internal val transferExpiry = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
+        Thread(r, "handover-transfer-timeout").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
     internal val pendingTransfers = ConcurrentHashMap<String, PendingTransfer>()
     internal val preferences = context.getSharedPreferences("handover_native_peers", Context.MODE_PRIVATE)
     @Volatile internal var socket: SSLSocket? = null
@@ -186,8 +188,6 @@ class NativeTransport(internal val context: Context) {
     }
 
     fun start() {
-        transferExpiry.scheduleWithFixedDelay({ expireTransfers() }, TRANSFER_SWEEP_MS,
-            TRANSFER_SWEEP_MS, TimeUnit.MILLISECONDS)
         serverFingerprint = preferences.getString(PIN_KEY, null)
         configureClipboardSync(preferences.getBoolean(CLIPBOARD_SYNC_KEY, false))
         running = true
@@ -647,12 +647,12 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal data class PendingTransfer(
-        val deadline: Long,
+    internal class PendingTransfer(
         val kind: String,
         val name: String,
         val uri: Uri?,
     ) {
+        lateinit var timeout: java.util.concurrent.ScheduledFuture<*>
         fun result(id: String, status: String) = JSONObject()
             .put("transfer_id", id).put("status", status).put("kind", kind).put("name", name)
             .apply { uri?.let { put("uri", it.toString()) } }
@@ -869,7 +869,6 @@ class NativeTransport(internal val context: Context) {
         internal const val INBOUND_TRANSFER_TIMEOUT_MS = 120_000L
         internal const val SOCKET_READ_TIMEOUT_MS = 30_000L
         internal const val PAIRING_TIMEOUT_MS = 120_000L
-        private const val TRANSFER_SWEEP_MS = 5_000L
         internal const val TRANSFER_INVALID_RESOURCE = "invalid_resource"
         internal const val TRANSFER_SIZE_LIMIT = "size_limit"
         internal const val TRANSFER_STORAGE = "storage"
