@@ -6,7 +6,7 @@ use handover_core::{
 };
 use tokio::sync::broadcast;
 
-use crate::state::{StateSnapshot, StateStore};
+use crate::state::StateStore;
 
 use super::Error;
 
@@ -91,11 +91,16 @@ impl DesktopHost {
         self.events.subscribe()
     }
 
-    pub(crate) fn snapshot(&self) -> StateSnapshot {
-        self.state
+    pub(super) fn read_state<T>(&self, read: impl FnOnce(&StateStore) -> T) -> T {
+        let guard = self
+            .state
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(&guard)
+    }
+
+    pub(super) fn tray_state(&self) -> (Vec<handover_core::Device>, usize) {
+        self.read_state(|state| (state.devices(), state.messaging().unread_count()))
     }
 
     pub(crate) fn messaging_snapshot(

@@ -5,7 +5,6 @@ mod icon;
 mod menu;
 mod sni;
 
-use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -43,23 +42,9 @@ struct SharedTray {
 }
 
 fn summarize(host: &DesktopHost) -> TraySummary {
-    let snapshot = host.snapshot();
-    let (_, conversations, read_states) = host.messaging_snapshot();
-    let mut unread = HashSet::new();
-    for state in &read_states {
-        if state.unread {
-            unread.insert(state.conversation_id.clone());
-        }
-    }
-    for conv in &conversations {
-        if conv.unread_count.is_some_and(|n| n > 0)
-            && !read_states.iter().any(|r| r.conversation_id == conv.id)
-        {
-            unread.insert(conv.id.clone());
-        }
-    }
+    let (devices, unread) = host.tray_state();
     let streams = crate::native_backend().map_or_else(Vec::new, |native| native.audio_streams());
-    let mut summary = build_summary(&snapshot.devices, &streams, unread.len());
+    let mut summary = build_summary(&devices, &streams, unread);
     summary.page = host.latest_page();
     summary
 }
@@ -176,7 +161,7 @@ pub(crate) async fn run_tray(
             event = events.recv() => match event {
                 Ok(
                     StateEvent::Device(_)
-                    | StateEvent::PagesChanged | StateEvent::ShareReceived(_) | StateEvent::Messaging(_)
+                    | StateEvent::PagesChanged | StateEvent::ShareReceived(_) | StateEvent::Messaging(handover_core::MessagingEvent::Account(_) | handover_core::MessagingEvent::Conversation(_) | handover_core::MessagingEvent::Read(_))
                     | StateEvent::AudioStream(_),
                 ) => {
                     update_tray(&host, &connection, &shared).await;

@@ -7,15 +7,13 @@ pub(crate) fn route_call(
     address: Option<String>,
     expected_generation: Option<u64>,
 ) -> ServerPayload {
-    let current = snapshot(state);
-    let call = current
-        .calls
-        .iter()
-        .find(|call| call.device_id == device_id);
+    let current = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let call = current.get_call(&device_id);
     let allowed = current
-        .devices
-        .iter()
-        .any(|d| d.id == device_id && d.connected && d.paired)
+        .get_device(&device_id)
+        .is_some_and(|d| d.connected && d.paired)
         && call.is_some_and(|call| call.controls.contains(&action))
         && match action {
             handover_core::CallAction::Place => address
@@ -34,6 +32,7 @@ pub(crate) fn route_call(
             conversation_id: None,
         };
     }
+    drop(current);
     let result = device_id.as_str().strip_prefix("native:").and_then(|id| {
         native_backend().map(|native| native.call_control(id, action.as_str(), address, generation))
     });

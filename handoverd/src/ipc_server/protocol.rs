@@ -1,12 +1,5 @@
 use super::*;
 
-pub(crate) fn snapshot(state: &Arc<RwLock<StateStore>>) -> StateSnapshot {
-    state
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .snapshot()
-}
-
 #[derive(Default)]
 pub(crate) struct MessagingSnapshot {
     pub(crate) accounts: Vec<handover_core::MessagingAccount>,
@@ -15,16 +8,27 @@ pub(crate) struct MessagingSnapshot {
     pub(crate) read: Vec<handover_core::ReadState>,
 }
 
-pub(crate) fn messaging_snapshot(state: &Arc<RwLock<StateStore>>) -> MessagingSnapshot {
+// A single read guard gives the client a consistent cut of both stores.
+pub(super) fn client_snapshot(
+    state: &Arc<RwLock<StateStore>>,
+    media: bool,
+    messages: bool,
+) -> (StateSnapshot, MessagingSnapshot) {
     let guard = state
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    MessagingSnapshot {
-        accounts: guard.messaging().snapshot_accounts(),
-        conversations: guard.messaging().snapshot_conversations(),
-        typing: guard.messaging().snapshot_typing(),
-        read: guard.messaging().snapshot_read(),
-    }
+    let messaging = if messages {
+        let store = guard.messaging();
+        MessagingSnapshot {
+            accounts: store.snapshot_accounts(),
+            conversations: store.snapshot_conversations(),
+            typing: store.snapshot_typing(),
+            read: store.snapshot_read(),
+        }
+    } else {
+        MessagingSnapshot::default()
+    };
+    (guard.snapshot_for_client(media), messaging)
 }
 
 pub(crate) fn snapshot_payload(
@@ -32,41 +36,16 @@ pub(crate) fn snapshot_payload(
     include_media: bool,
     include_messages: bool,
 ) -> ServerPayload {
-    let snapshot = snapshot(state);
-    let messaging = if include_messages {
-        messaging_snapshot(state)
-    } else {
-        Default::default()
-    };
+    let (snapshot, messaging) = client_snapshot(state, include_media, include_messages);
     ServerPayload::Snapshot {
         devices: snapshot.devices,
         calls: snapshot.calls,
         notifications: snapshot.notifications,
-        media_sessions: if include_media {
-            snapshot.media_sessions
-        } else {
-            Vec::new()
-        },
-        messaging_accounts: if include_messages {
-            messaging.accounts
-        } else {
-            Vec::new()
-        },
-        conversations: if include_messages {
-            messaging.conversations
-        } else {
-            Vec::new()
-        },
-        typing_states: if include_messages {
-            messaging.typing
-        } else {
-            Vec::new()
-        },
-        read_states: if include_messages {
-            messaging.read
-        } else {
-            Vec::new()
-        },
+        media_sessions: snapshot.media_sessions,
+        messaging_accounts: messaging.accounts,
+        conversations: messaging.conversations,
+        typing_states: messaging.typing,
+        read_states: messaging.read,
     }
 }
 

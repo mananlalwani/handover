@@ -229,7 +229,7 @@ async fn session(
     let mut events = host.subscribe();
     let mut model = Model::default();
     let outcome = async {
-        apply_notification_snapshot(&proxy, &mut model, host.snapshot().notifications, markup)
+        apply_notification_snapshot(&proxy, &mut model, host.read_state(crate::state::StateStore::notifications), markup)
             .await?;
         loop {
             tokio::select! {
@@ -247,7 +247,7 @@ async fn session(
                         apply_notification_snapshot(
                             &proxy,
                             &mut model,
-                            host.snapshot().notifications,
+                            host.read_state(crate::state::StateStore::notifications),
                             markup,
                         )
                         .await?;

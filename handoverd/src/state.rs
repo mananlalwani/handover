@@ -193,11 +193,20 @@ impl StateStore {
             .values()
             .any(|device| crate::is_native_device(&device.id) && device.connected && device.paired)
     }
+    #[cfg(test)]
     pub(crate) fn snapshot(&self) -> StateSnapshot {
+        self.snapshot_for_client(true)
+    }
+
+    pub(crate) fn snapshot_for_client(&self, media: bool) -> StateSnapshot {
         StateSnapshot {
             devices: self.devices(),
             notifications: self.notifications(),
-            media_sessions: self.media_sessions(),
+            media_sessions: if media {
+                self.media_sessions()
+            } else {
+                Vec::new()
+            },
             calls: self.calls(),
         }
     }

@@ -89,7 +89,7 @@ pub(crate) async fn run_call_media(
 
     // Seed from current call snapshot without spuriously pausing/resuming
     // if a call was already active before the desktop bridge started.
-    let _ = policy.sync_snapshot(&host.snapshot().calls);
+    let _ = policy.sync_snapshot(&host.read_state(crate::state::StateStore::calls));
 
     loop {
         tokio::select! {
@@ -103,7 +103,7 @@ pub(crate) async fn run_call_media(
                     Ok(StateEvent::Call(event)) => policy.apply(&event),
                     Ok(_) => Transition::None,
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        policy.sync_snapshot(&host.snapshot().calls)
+                        policy.sync_snapshot(&host.read_state(crate::state::StateStore::calls))
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 };

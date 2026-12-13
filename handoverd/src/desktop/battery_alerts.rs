@@ -112,7 +112,7 @@ pub(crate) async fn run_battery_alerts(
 
     let mut events = host.subscribe();
     let mut tracker = BatteryAlertTracker::default();
-    tracker.seed(&host.snapshot().devices);
+    tracker.seed(&host.read_state(crate::state::StateStore::devices));
 
     loop {
         tokio::select! {
@@ -134,7 +134,7 @@ pub(crate) async fn run_battery_alerts(
                     }
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        tracker.seed(&host.snapshot().devices);
+                        tracker.seed(&host.read_state(crate::state::StateStore::devices));
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }

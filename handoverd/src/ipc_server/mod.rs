@@ -513,37 +513,16 @@ where
     flags.shares = shares;
     flags.media = media;
     flags.messages = messages;
-    let snapshot = snapshot(state);
-    let messaging = if messages {
-        messaging_snapshot(state)
-    } else {
-        Default::default()
-    };
+    let (snapshot, messaging) = client_snapshot(state, media, messages);
     let response = ServerPayload::Subscribed {
         devices: snapshot.devices,
         calls: snapshot.calls,
         notifications: snapshot.notifications,
-        media_sessions: if media {
-            snapshot.media_sessions
-        } else {
-            Vec::new()
-        },
-        messaging_accounts: if messages {
-            messaging.accounts
-        } else {
-            Vec::new()
-        },
-        conversations: if messages {
-            messaging.conversations
-        } else {
-            Vec::new()
-        },
-        typing_states: if messages {
-            messaging.typing
-        } else {
-            Vec::new()
-        },
-        read_states: if messages { messaging.read } else { Vec::new() },
+        media_sessions: snapshot.media_sessions,
+        messaging_accounts: messaging.accounts,
+        conversations: messaging.conversations,
+        typing_states: messaging.typing,
+        read_states: messaging.read,
     };
     write_json_line(writer, &ServerMessage::new(response)).await?;
     if flags.audio {
@@ -977,7 +956,11 @@ where
 {
     let response = match method {
         Method::MessagesAccounts => ServerPayload::Accounts {
-            accounts: messaging_snapshot(state).accounts,
+            accounts: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging()
+                .snapshot_accounts(),
         },
         method @ (Method::MessagesSearch { .. }
         | Method::MessagesSearchConversation { .. }
@@ -1042,10 +1025,18 @@ where
             done: true,
         },
         Method::MessagesTypingStates => ServerPayload::TypingStates {
-            states: messaging_snapshot(state).typing,
+            states: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging()
+                .snapshot_typing(),
         },
         Method::MessagesReadStates => ServerPayload::ReadStates {
-            states: messaging_snapshot(state).read,
+            states: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messaging()
+                .snapshot_read(),
         },
         Method::MessagesSubmitDraft { draft } => {
             return messaging::handle_submit_draft(draft, writer, state, messaging, events).await;

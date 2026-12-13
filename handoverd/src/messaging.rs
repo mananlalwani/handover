@@ -161,6 +161,18 @@ impl MessagingStore {
         self.typing.values().cloned().collect()
     }
 
+    pub(crate) fn unread_count(&self) -> usize {
+        self.conversations
+            .values()
+            .filter(|conversation| {
+                self.read.get(&conversation.id).map_or_else(
+                    || conversation.unread_count.is_some_and(|n| n > 0),
+                    |state| state.unread,
+                )
+            })
+            .count()
+    }
+
     pub(crate) fn snapshot_read(&self) -> Vec<ReadState> {
         self.read.values().cloned().collect()
     }
@@ -441,17 +453,16 @@ impl MessagingStore {
                 if !self.accounts.contains_key(&conversation.id.account_id) {
                     return MessagingOutcome::unchanged();
                 }
-                let count = self
-                    .conversations
-                    .keys()
-                    .filter(|id| id.account_id == conversation.id.account_id)
-                    .count();
-                if !self.conversations.contains_key(&conversation.id)
-                    && count >= MAX_CONVERSATIONS_PER_ACCOUNT
-                {
-                    return MessagingOutcome::unchanged();
-                }
                 let change = match self.conversations.get(&conversation.id) {
+                    None if self
+                        .conversations
+                        .keys()
+                        .filter(|id| id.account_id == conversation.id.account_id)
+                        .nth(MAX_CONVERSATIONS_PER_ACCOUNT - 1)
+                        .is_some() =>
+                    {
+                        return MessagingOutcome::unchanged();
+                    }
                     None => MessagingChange::ConversationAdded(conversation.id.clone()),
                     Some(previous) if previous == &conversation => {
                         return MessagingOutcome::unchanged();
@@ -1219,5 +1230,17 @@ mod tests {
                 .changed
         );
         assert_eq!(store.snapshot_read().len(), 1);
+        let mut updated = conversation();
+        updated.unread_count = Some(9);
+        store.apply(MessagingEvent::Conversation(ConversationEvent::Updated(
+            updated,
+        )));
+        assert_eq!(store.unread_count(), 0);
+        store.apply(MessagingEvent::Read(ReadState {
+            conversation_id: conversation_id(),
+            last_read_message_id: None,
+            unread: true,
+        }));
+        assert_eq!(store.unread_count(), 1);
     }
 }

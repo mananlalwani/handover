@@ -261,22 +261,21 @@ async fn session(
         exports: BTreeMap::new(),
         commands: Arc::new(Semaphore::new(1)),
     };
-    let apply_snapshot = |registry: &mut Registry, snapshot: crate::state::StateSnapshot| {
-        registry.devices = snapshot
-            .devices
+    let apply_snapshot = |registry: &mut Registry| {
+        let (devices, sessions) = host.read_state(|s| (s.devices(), s.media_sessions()));
+        registry.devices = devices
             .into_iter()
             .take(MAX_DEVICES)
             .map(|device| (device.id.clone(), device))
             .collect();
-        registry.sessions = snapshot
-            .media_sessions
+        registry.sessions = sessions
             .into_iter()
             .take(MAX_PLAYERS)
             .map(|session| (session.id.clone(), session))
             .collect();
     };
     let outcome = async {
-        apply_snapshot(&mut registry, host.snapshot());
+        apply_snapshot(&mut registry);
         timeout(CALL_TIMEOUT, registry.refresh(serial)).await??;
         loop {
             tokio::select! {
@@ -306,7 +305,7 @@ async fn session(
                         Ok(_) => false,
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             events = host.subscribe();
-                            apply_snapshot(&mut registry, host.snapshot());
+                            apply_snapshot(&mut registry);
                             true
                         }
                         Err(broadcast::error::RecvError::Closed) => {
