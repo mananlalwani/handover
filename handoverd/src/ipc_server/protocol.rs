@@ -7,6 +7,7 @@ pub(crate) fn snapshot(state: &Arc<RwLock<StateStore>>) -> StateSnapshot {
         .snapshot()
 }
 
+#[derive(Default)]
 pub(crate) struct MessagingSnapshot {
     pub(crate) accounts: Vec<handover_core::MessagingAccount>,
     pub(crate) conversations: Vec<handover_core::Conversation>,
@@ -32,7 +33,11 @@ pub(crate) fn snapshot_payload(
     include_messages: bool,
 ) -> ServerPayload {
     let snapshot = snapshot(state);
-    let messaging = messaging_snapshot(state);
+    let messaging = if include_messages {
+        messaging_snapshot(state)
+    } else {
+        Default::default()
+    };
     ServerPayload::Snapshot {
         devices: snapshot.devices,
         calls: snapshot.calls,

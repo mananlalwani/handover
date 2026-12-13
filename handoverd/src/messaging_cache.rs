@@ -198,9 +198,7 @@ async fn persist_async(state: &Arc<RwLock<StateStore>>) -> Result<(), Box<dyn st
     let path = cache_path()?;
     tokio::task::spawn_blocking(move || {
         let mut cache = cache;
-        prune_cache(&mut cache);
-        let encoded = serde_json::to_vec(&cache)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let encoded = encode_cache(&mut cache)?;
         crate::storage::write_private_file(&path, &encoded)
     })
     .await??;
@@ -210,17 +208,15 @@ async fn persist_async(state: &Arc<RwLock<StateStore>>) -> Result<(), Box<dyn st
 /// Drop oldest messages until the cache fits the restore bound, so
 /// the daemon never writes a file it will refuse to read back.
 /// Accounts, conversations, and read states are always kept whole.
-fn prune_cache(cache: &mut MessagingCache) {
-    let mut encoded_len = serde_json::to_vec(&cache)
-        .map(|bytes| bytes.len())
-        .unwrap_or(0);
-    if encoded_len <= MAX_CACHE_BYTES as usize {
-        return;
+fn encode_cache(cache: &mut MessagingCache) -> io::Result<Vec<u8>> {
+    let mut encoded = serde_json::to_vec(&cache)?;
+    if encoded.len() <= MAX_CACHE_BYTES as usize {
+        return Ok(encoded);
     }
     cache
         .messages
         .sort_by(|a, b| (a.sent_at, &a.id.local_id).cmp(&(b.sent_at, &b.id.local_id)));
-    while encoded_len > MAX_CACHE_BYTES as usize && !cache.messages.is_empty() {
+    while encoded.len() > MAX_CACHE_BYTES as usize && !cache.messages.is_empty() {
         let drop = (cache.messages.len() / 4).max(1);
         let evicted: std::collections::BTreeSet<_> = cache
             .messages
@@ -228,11 +224,10 @@ fn prune_cache(cache: &mut MessagingCache) {
             .map(|message| message.id.conversation_id)
             .collect();
         cache.loaded_history.retain(|(id, _)| !evicted.contains(id));
-        encoded_len = serde_json::to_vec(&cache)
-            .map(|bytes| bytes.len())
-            .unwrap_or(0);
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, &cache)?;
     }
-    if encoded_len > MAX_CACHE_BYTES as usize {
+    if encoded.len() > MAX_CACHE_BYTES as usize {
         cache.contacts.clear();
         cache.loaded_history.clear();
         cache.messages.clear();
@@ -242,7 +237,10 @@ fn prune_cache(cache: &mut MessagingCache) {
         // These vectors contain user-controlled labels and can each be
         // large enough to exceed the file bound on their own. An empty
         // cache is preferable to writing a file restore must reject.
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, &cache)?;
     }
+    Ok(encoded)
 }
 
 #[cfg(test)]
@@ -488,8 +486,8 @@ mod tests {
             contacts: Vec::new(),
         };
 
-        prune_cache(&mut cache);
-        let encoded = serde_json::to_vec(&cache).unwrap();
+        let encoded = encode_cache(&mut cache).unwrap();
+        assert_eq!(encoded, serde_json::to_vec(&cache).unwrap());
         assert!(encoded.len() <= MAX_CACHE_BYTES as usize);
         assert!(cache.messages.len() < 36);
     }

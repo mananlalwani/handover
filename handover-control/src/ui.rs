@@ -372,11 +372,16 @@ impl Window {
         });
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
+            let mut turn = std::time::Instant::now();
             while let Ok(event) = events.recv().await {
                 let Some(this) = weak.upgrade() else {
                     break;
                 };
                 this.event(event);
+                if turn.elapsed() >= std::time::Duration::from_millis(8) {
+                    glib::timeout_future(std::time::Duration::from_millis(1)).await;
+                    turn = std::time::Instant::now();
+                }
             }
         });
         for (page, tab) in &this.tabs {

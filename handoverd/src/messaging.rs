@@ -186,14 +186,6 @@ impl MessagingStore {
             .and_then(|window| window.iter().find(|message| message.id == *id))
     }
 
-    pub(crate) fn sort_window(&mut self, conversation_id: &ConversationId) {
-        if let Some(window) = self.messages.get_mut(conversation_id) {
-            let mut sorted: Vec<Message> = window.drain(..).collect();
-            sorted.sort_by(|a, b| (a.sent_at, &a.id.local_id).cmp(&(b.sent_at, &b.id.local_id)));
-            *window = sorted.into_iter().collect();
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn status(&self, id: &MessageId) -> Option<&MessageStatus> {
         self.statuses.get(id)
@@ -545,25 +537,35 @@ impl MessagingStore {
             .messages
             .entry(message.id.conversation_id.clone())
             .or_default();
-        let change = match window.iter().find(|known| known.id == message.id) {
-            None => MessagingChange::MessageAdded(message.id.clone()),
-            Some(previous) if previous == &message => return MessagingOutcome::unchanged(),
-            Some(_) => MessagingChange::MessageUpdated(message.id.clone()),
-        };
-        if let Some(existing) = window.iter_mut().find(|known| known.id == message.id) {
-            *existing = message;
-        } else {
-            window.push_back(message);
-            while window.len() > MAX_STORED_PER_CONVERSATION {
-                if let Some(evicted) = window.pop_front() {
-                    self.statuses.remove(&evicted.id);
-                }
+        let change = if let Some(index) = window.iter().position(|known| known.id == message.id) {
+            if window[index] == message {
+                return MessagingOutcome::unchanged();
             }
+            if window[index].sent_at == message.sent_at {
+                let change = MessagingChange::MessageUpdated(message.id.clone());
+                window[index] = message;
+                return MessagingOutcome::changed(change);
+            }
+            window.remove(index);
+            MessagingChange::MessageUpdated(message.id.clone())
+        } else {
+            // Preserve oldest-first eviction even when a late page arrives.
+            if window.len() == MAX_STORED_PER_CONVERSATION
+                && let Some(evicted) = window.pop_front()
+            {
+                self.statuses.remove(&evicted.id);
+            }
+            MessagingChange::MessageAdded(message.id.clone())
+        };
+        let earlier = |known: &Message| {
+            (known.sent_at, &known.id.local_id) < (message.sent_at, &message.id.local_id)
+        };
+        if window.back().is_none_or(earlier) {
+            window.push_back(message);
+        } else {
+            let index = window.partition_point(earlier);
+            window.insert(index, message);
         }
-        // Keep the window oldest-first for stable paging.
-        let mut sorted: Vec<Message> = window.drain(..).collect();
-        sorted.sort_by(|a, b| (a.sent_at, &a.id.local_id).cmp(&(b.sent_at, &b.id.local_id)));
-        *window = sorted.into_iter().collect();
         MessagingOutcome::changed(change)
     }
 
@@ -922,7 +924,6 @@ mod tests {
         store.apply(MessagingEvent::Message(MessageEvent::Added(message(
             "m0", "peer", 9, "m0",
         ))));
-        store.sort_window(&conversation_id());
         store
             .conversations
             .get_mut(&conversation_id())
@@ -1086,7 +1087,6 @@ mod tests {
         }
         let keep = ["m2".to_string(), "m4".to_string()].into_iter().collect();
         let outcome = store.prune_window(&conversation_id(), &keep);
-        store.sort_window(&conversation_id());
         assert!(outcome.changed);
         assert!(outcome.changes.iter().any(
             |change| matches!(change, MessagingChange::MessageRemoved(id) if id.local_id == "m1")

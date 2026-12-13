@@ -10,6 +10,7 @@ name = "handover-google-messages-auth-probe"
 path = "src/bin/auth_probe.rs"
 
 [dependencies]
+bytes = "1.10"
 base64 = "0.22.1"
 futures-util.workspace = true
 zbus.workspace = true

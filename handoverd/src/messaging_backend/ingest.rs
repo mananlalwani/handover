@@ -613,7 +613,7 @@ async fn ingest_messages(
                 .iter()
                 .map(|message| message.id.local_id.clone())
                 .collect();
-            merge_messages(state, events, &conversation_id, normalized);
+            merge_messages(state, events, normalized);
             for id in &announced {
                 hub.note_live_message(&account, &conversation, id).await;
             }
@@ -638,29 +638,16 @@ async fn ingest_messages(
                 .iter()
                 .map(|message| message.id.local_id.clone())
                 .collect();
-            merge_messages(state, events, &conversation_id, normalized);
-            if !hub
-                .accumulate_window(&account, &conversation, generation, announced)
-                .await
-            {
-                state
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging_mut()
-                    .sort_window(&conversation_id);
-            }
+            merge_messages(state, events, normalized);
+            hub.accumulate_window(&account, &conversation, generation, announced)
+                .await;
         }
         (None, _) => {
             for message in &normalized {
                 hub.note_live_message(&account, &conversation, &message.id.local_id)
                     .await;
             }
-            merge_messages(state, events, &conversation_id, normalized);
-            state
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .messaging_mut()
-                .sort_window(&conversation_id);
+            merge_messages(state, events, normalized);
         }
     }
     if page_complete && is_page {
@@ -1028,7 +1015,6 @@ fn scrub_staged_paths(mut wire: WireMessage) -> WireMessage {
 fn merge_messages(
     state: &Arc<std::sync::RwLock<StateStore>>,
     events: &broadcast::Sender<StateEvent>,
-    conversation_id: &ConversationId,
     messages: Vec<handover_core::Message>,
 ) {
     for message in messages {
@@ -1049,11 +1035,6 @@ fn merge_messages(
             StateEvent::Messaging(MessagingEvent::Message(change)),
         );
     }
-    state
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .messaging_mut()
-        .sort_window(conversation_id);
 }
 
 /// Remove stored conversations for one account that are absent from a

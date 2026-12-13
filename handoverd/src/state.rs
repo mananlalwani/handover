@@ -176,13 +176,29 @@ impl StateStore {
         &mut self.messaging
     }
 
+    pub(crate) fn devices(&self) -> Vec<Device> {
+        self.devices.values().cloned().collect()
+    }
+    pub(crate) fn notifications(&self) -> Vec<Notification> {
+        self.notifications.values().cloned().collect()
+    }
+    pub(crate) fn media_sessions(&self) -> Vec<MediaSession> {
+        self.media_sessions.values().cloned().collect()
+    }
+    pub(crate) fn calls(&self) -> Vec<CallState> {
+        self.calls.values().cloned().collect()
+    }
+    pub(crate) fn native_connected(&self) -> bool {
+        self.devices
+            .values()
+            .any(|device| crate::is_native_device(&device.id) && device.connected && device.paired)
+    }
     pub(crate) fn snapshot(&self) -> StateSnapshot {
         StateSnapshot {
-            devices: self.devices.values().cloned().collect(),
-            notifications: self.notifications.values().cloned().collect(),
-            media_sessions: self.media_sessions.values().cloned().collect(),
-            calls: self.calls.values().cloned().collect(),
-            contacts: self.contacts(),
+            devices: self.devices(),
+            notifications: self.notifications(),
+            media_sessions: self.media_sessions(),
+            calls: self.calls(),
         }
     }
 
@@ -433,7 +449,6 @@ pub(crate) struct StateSnapshot {
     pub(crate) notifications: Vec<Notification>,
     pub(crate) media_sessions: Vec<MediaSession>,
     pub(crate) calls: Vec<CallState>,
-    pub(crate) contacts: Vec<Contact>,
 }
 
 pub(crate) struct ApplyOutcome {

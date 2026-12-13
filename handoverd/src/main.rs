@@ -440,8 +440,7 @@ fn apply_backend_event(
         let sessions = state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot()
-            .media_sessions;
+            .media_sessions();
         for session in sessions
             .into_iter()
             .filter(|session| &session.id.device_id == device_id)
@@ -453,6 +452,14 @@ fn apply_backend_event(
             );
         }
     }
+    let inhibitor_event = matches!(
+        &event,
+        StateEvent::Device(_)
+            | StateEvent::DeviceCommandResult(handover_core::DeviceCommandResult {
+                action: handover_core::DeviceCommandAction::Screensaver,
+                ..
+            })
+    );
     let call_audio_event = matches!(&event, StateEvent::Call(_) | StateEvent::Device(_));
     let messaging_event = matches!(event, StateEvent::Messaging(_) | StateEvent::Contacts(_));
     let outgoing_event = matches!(
@@ -494,7 +501,9 @@ fn apply_backend_event(
             warn!(%error, "could not persist messaging cache");
         }
     }
-    refresh_screensaver(state);
+    if inhibitor_event {
+        refresh_screensaver(state);
+    }
     if call_started {
         pause_desktop_media();
     }
@@ -506,10 +515,7 @@ pub(crate) fn refresh_screensaver(state: &Arc<RwLock<StateStore>>) {
     let native_connected = state
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .snapshot()
-        .devices
-        .iter()
-        .any(|device| is_native_device(&device.id) && device.connected && device.paired);
+        .native_connected();
     let phone_requests =
         native_backend().is_some_and(|native| !native.phone_screensaver_requests().is_empty());
     let manual = *MANUAL_SCREENSAVER

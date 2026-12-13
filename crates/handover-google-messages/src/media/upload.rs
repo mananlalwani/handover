@@ -271,7 +271,7 @@ async fn upload_at(
             reqwest::header::CONTENT_TYPE,
             "application/x-www-form-urlencoded;charset=utf-8",
         )
-        .body(file.ciphertext.to_vec())
+        .body(bytes::Bytes::from_owner(file.ciphertext))
         .send()
         .await
         .map_err(|_| MediaError::Network)?;

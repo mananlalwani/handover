@@ -52,30 +52,24 @@ pub(crate) fn enabled_from_env(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 pub(crate) struct Mirror {
-    enabled: Mutex<bool>,
+    enabled: tokio::sync::watch::Sender<bool>,
     state: Mutex<MirrorState>,
 }
 
 impl Mirror {
     pub(crate) fn new(enabled: bool) -> Self {
         Self {
-            enabled: Mutex::new(enabled),
+            enabled: tokio::sync::watch::Sender::new(enabled),
             state: Mutex::new(MirrorState::default()),
         }
     }
 
     pub(crate) fn enabled(&self) -> bool {
-        *self
-            .enabled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *self.enabled.borrow()
     }
 
     pub(crate) fn set_enabled(&self, enabled: bool) {
-        *self
-            .enabled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = enabled;
+        self.enabled.send_replace(enabled);
     }
 
     /// Record locally-applied phone content so the next poll skips it.
@@ -151,7 +145,8 @@ async fn read_mirror_bundle() -> Option<(String, Option<String>, Option<String>)
 }
 
 pub(crate) async fn run(mirror: Arc<Mirror>, state: Arc<RwLock<crate::state::StateStore>>) {
-    loop {
+    let mut enabled = mirror.enabled.subscribe();
+    while enabled.wait_for(|on| *on).await.is_ok() {
         tokio::time::sleep(POLL_INTERVAL).await;
         if !mirror.enabled() {
             continue;
@@ -165,8 +160,7 @@ pub(crate) async fn run(mirror: Arc<Mirror>, state: Arc<RwLock<crate::state::Sta
         let peers: Vec<String> = state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot()
-            .devices
+            .devices()
             .into_iter()
             .filter(|device| {
                 device.connected && device.paired && device.id.as_str().starts_with("native:")

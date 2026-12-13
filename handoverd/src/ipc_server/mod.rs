@@ -476,7 +476,11 @@ where
     flags.media = media;
     flags.messages = messages;
     let snapshot = snapshot(state);
-    let messaging = messaging_snapshot(state);
+    let messaging = if messages {
+        messaging_snapshot(state)
+    } else {
+        Default::default()
+    };
     let response = ServerPayload::Subscribed {
         devices: snapshot.devices,
         calls: snapshot.calls,
@@ -741,7 +745,10 @@ async fn handle_device_method(
             handle_device_rename(device_id, name, state, events)
         }
         Method::DevicesList => ServerPayload::Devices {
-            devices: snapshot(state).devices,
+            devices: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .devices(),
         },
         Method::DevicePing { device_id } => {
             native_device_cmd(&device_id, "device ping", |n, id| n.ping(id))
@@ -862,7 +869,10 @@ async fn handle_device_method(
             expected_generation,
         } => route_call(state, device_id, action, address, expected_generation),
         Method::NotificationsList => ServerPayload::Notifications {
-            notifications: snapshot(state).notifications,
+            notifications: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .notifications(),
         },
         Method::NotificationSend {
             device_id,
@@ -876,7 +886,10 @@ async fn handle_device_method(
             )
         }),
         Method::ContactsList => ServerPayload::Contacts {
-            contacts: snapshot(state).contacts,
+            contacts: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contacts(),
         },
         Method::ContactsSync { device_id } => with_native_peer(&device_id, |peer_id| {
             match native_backend().map(|native| native.request_contacts_sync(peer_id)) {
@@ -892,10 +905,16 @@ async fn handle_device_method(
             status: crate::call_audio::inspect().await,
         },
         Method::CallsList => ServerPayload::Calls {
-            calls: snapshot(state).calls,
+            calls: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .calls(),
         },
         Method::MediaList => ServerPayload::Media {
-            media_sessions: snapshot(state).media_sessions,
+            media_sessions: state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .media_sessions(),
         },
         Method::CustomCommands => ServerPayload::CustomCommands {
             commands: crate::custom_commands::entries(),
