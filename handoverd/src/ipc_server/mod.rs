@@ -377,7 +377,8 @@ where
             } else {
                 ServerPayload::Error {
                     code: ErrorCode::InvalidResource,
-                    message: "Page is no longer available".into(),
+                    message: "Page unavailable, already opening, or browser launcher unavailable"
+                        .into(),
                     conversation_id: None,
                 }
             }

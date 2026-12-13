@@ -110,7 +110,7 @@ Subscribe to shares before sending. Match `share_result` by both device and tran
 
 - `pages.continue` takes `device_id`, `url` and `title` (empty if unavailable). Only HTTP(S) addresses without credentials are eligible. A `share_accepted` response confirms queueing. Older phones receive an ordinary URL share.
 - In `transfers.list`, a received resource of kind `page` has an opaque `id`, `url`, `origin` and `title`. Treat all page content as private. The daemon keeps at most one per device for 15 minutes. Refresh the snapshot on `share_received` or `pages_changed` in the share subscription.
-- `pages.action` takes the current `id` and a boolean `open`. False dismisses it. True requests the default browser. Either action consumes the item. A `native_accepted` response cannot confirm that the browser loaded the page.
+- `pages.action` takes the current `id` and a boolean `open`. False dismisses it. True requests the default browser. A successful launcher exit consumes the item. Failed launches leave the original offer available until dismissal, replacement or expiry. A `native_accepted` response cannot confirm that the browser loaded the page.
 
 ## Recent transfer activity
 

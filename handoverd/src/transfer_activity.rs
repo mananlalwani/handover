@@ -37,34 +37,76 @@ fn live(entry: &TransferActivity, now: u64) -> bool {
 }
 
 pub(crate) fn page_action(
-    state: &RwLock<StateStore>,
+    state: &Arc<RwLock<StateStore>>,
     events: &broadcast::Sender<StateEvent>,
     id: &str,
     open: bool,
 ) -> bool {
-    let Some(url) = state
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .transfer_activity
-        .take_page(id)
-    else {
-        return false;
-    };
-    let _ = events.send(StateEvent::PagesChanged);
-    if open {
-        let Ok(mut child) = tokio::process::Command::new("xdg-open")
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        else {
+    if !open {
+        let removed = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .transfer_activity
+            .take_page(id)
+            .is_some();
+        if removed {
+            let _ = events.send(StateEvent::PagesChanged);
+        }
+        return removed;
+    }
+    launch_page(state, events, id, tokio::process::Command::new("xdg-open"))
+}
+
+fn launch_page(
+    state: &Arc<RwLock<StateStore>>,
+    events: &broadcast::Sender<StateEvent>,
+    id: &str,
+    mut command: tokio::process::Command,
+) -> bool {
+    let (sequence, url) = {
+        let mut store = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let log = &mut store.transfer_activity;
+        let now = now_ms();
+        let Some((sequence, url)) = log.entries.iter().find_map(|entry| {
+            let (_, key, url, _) = page(&entry.event)?;
+            (key == id && live(entry, now)).then(|| (entry.sequence, url.to_owned()))
+        }) else {
             return false;
         };
-        tokio::spawn(async move {
-            let _ = child.wait().await;
-        });
-    }
+        if log.opening.len() >= 8 || !log.opening.insert(sequence) {
+            return false;
+        }
+        (sequence, url)
+    };
+    let state = state.clone();
+    let events = events.clone();
+    let finish = move |success| {
+        let mut store = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let log = &mut store.transfer_activity;
+        log.opening.remove(&sequence);
+        // Never remove a newer offer or restore a dismissed/expired one.
+        if success {
+            log.entries.retain(|entry| entry.sequence != sequence);
+        }
+        let _ = events.send(StateEvent::PagesChanged);
+    };
+    let Ok(mut child) = command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        finish(false);
+        return false;
+    };
+    tokio::spawn(async move {
+        finish(child.wait().await.is_ok_and(|status| status.success()));
+    });
     true
 }
 
@@ -110,6 +152,7 @@ pub(crate) async fn expire_pages(
 #[derive(Default)]
 pub(crate) struct ActivityLog {
     sequence: u64,
+    opening: std::collections::HashSet<u64>,
     entries: VecDeque<TransferActivity>,
 }
 
@@ -241,6 +284,51 @@ fn download_key(event: &TransferActivityEvent) -> Option<(&DeviceId, &str)> {
 mod tests {
     use super::*;
     use handover_core::{FileDownload, FileDownloadState, ShareProgress, ShareResult, ShareStatus};
+
+    #[tokio::test]
+    async fn launcher_failure_allows_retry_and_late_exit_preserves_replacement() {
+        let state = Arc::new(RwLock::new(StateStore::default()));
+        let (events, mut rx) = broadcast::channel(8);
+        let offer = |key: &str| {
+            state
+                .write()
+                .unwrap()
+                .transfer_activity
+                .record(TransferActivityEvent::Received {
+                    share: handover_core::ReceivedShare {
+                        device_id: DeviceId::new("phone"),
+                        resource: SharedResource::Page {
+                            id: key.into(),
+                            title: String::new(),
+                            origin: "https://example.org".into(),
+                            url: "https://example.org/".into(),
+                        },
+                    },
+                })
+        };
+        let run = |key, program: &str| {
+            launch_page(&state, &events, key, tokio::process::Command::new(program))
+        };
+        assert!(offer("first"));
+        assert!(!run("first", "/missing/handover-test-opener"));
+        rx.recv().await.unwrap();
+        assert!(run("first", "false"));
+        assert!(!run("first", "true"));
+        rx.recv().await.unwrap();
+        assert!(run("first", "true"));
+        assert!(offer("next"));
+        rx.recv().await.unwrap();
+        assert!(run("next", "true"));
+        rx.recv().await.unwrap();
+        assert!(
+            state
+                .read()
+                .unwrap()
+                .transfer_activity
+                .latest_page()
+                .is_none()
+        );
+    }
 
     #[test]
     fn pages_replace_per_device_expire_and_require_the_current_key() {
