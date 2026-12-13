@@ -2893,3 +2893,71 @@ fn dev_peer_pulls_the_latest_immutable_build_over_paired_tls() {
     peer.tls.read_exact(&mut bytes).unwrap();
     assert_eq!(&bytes, b"synthetic dev apk");
 }
+
+#[test]
+fn interrupted_scan_retries_over_a_reconnected_pair_and_saves_once() {
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    let reconnect = |old: TlsPeer| {
+        drop(old);
+        loop {
+            if let StateEvent::Device(DeviceEvent::Updated(device)) =
+                harness.events.recv_timeout(Duration::from_secs(5)).unwrap()
+                && !device.connected
+            {
+                break;
+            }
+        }
+        let mut peer = connect(harness.port, &client);
+        send(
+            &mut peer,
+            serde_json::json!({"type":"hello","protocol":1,
+            "id":client.fingerprint,"name":"Scanner","trusted_server_id":harness.backend.identity(),"capture":true}),
+        );
+        for expected in [
+            "hello",
+            "paired",
+            "notifications_request",
+            "call_request",
+            "media_request",
+            "contacts_request",
+        ] {
+            assert_eq!(recv(&mut peer)["type"], expected);
+        }
+        peer
+    };
+    let mut peer = reconnect(peer);
+    let folder = tempfile::tempdir().unwrap();
+    harness
+        .backend
+        .request_capture(&client.fingerprint, folder.path().into(), true)
+        .unwrap();
+    send(&mut peer, serde_json::json!({"type":"pong","protocol":1}));
+    let request = recv(&mut peer);
+    assert_eq!(request["type"], "capture_request");
+    assert_eq!(request["scan"], true);
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    pdf.resize(256 * 1024, 0);
+    let header = serde_json::json!({"type":"capture_return","protocol":1,
+        "transfer_id":request["request_id"],"size":pdf.len()});
+    send(&mut peer, header.clone());
+    peer.tls.write_all(&pdf[..pdf.len() / 2]).unwrap();
+    peer.tls.flush().unwrap();
+    let mut peer = reconnect(peer);
+    assert_eq!(folder.path().read_dir().unwrap().count(), 0);
+    for _ in 0..2 {
+        send(&mut peer, header.clone());
+        peer.tls.write_all(&pdf).unwrap();
+        peer.tls.flush().unwrap();
+        let result = recv(&mut peer);
+        assert_eq!(result["transfer_id"], request["request_id"]);
+        assert_eq!(result["status"], "completed");
+    }
+    let mut files = folder.path().read_dir().unwrap();
+    let path = files.next().unwrap().unwrap().path();
+    assert_eq!(path.extension().unwrap(), "pdf");
+    assert_eq!(std::fs::read(path).unwrap(), pdf);
+    assert!(files.next().is_none());
+}

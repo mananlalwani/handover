@@ -101,3 +101,28 @@ fn three_offline_photos_reconcile_twice_across_restart_without_deleting_edits() 
     );
     assert_eq!(fs::read(path).unwrap(), b"user");
 }
+
+#[test]
+fn partial_photo_and_unavailable_destination_retry_without_duplicates() {
+    let root = tempfile::tempdir().unwrap();
+    let downloads = root.path().join("Downloads");
+    let photos = downloads.join("Photos");
+    let mut backend = NativeBackend::open(root.path().join("state")).unwrap();
+    backend.downloads_directory = Some(downloads.clone());
+    let bytes = vec![42u8; SHARE_BUFFER * 3];
+    let receive =
+        |mut input: &[u8]| backend.receive_photo(&mut input, "image/jpeg", bytes.len() as u64);
+    assert!(receive(&bytes[..SHARE_BUFFER + 3]).is_err());
+    assert_eq!(photos.read_dir().unwrap().count(), 0);
+    let offline = root.path().join("offline");
+    fs::rename(&downloads, &offline).unwrap();
+    fs::write(&downloads, b"unavailable").unwrap();
+    assert!(receive(&bytes).is_err());
+    assert_eq!(fs::read(&downloads).unwrap(), b"unavailable");
+    fs::remove_file(&downloads).unwrap();
+    fs::rename(offline, downloads).unwrap();
+    let path = receive(&bytes).unwrap().unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert!(receive(&bytes).unwrap().is_none());
+    assert_eq!(photos.read_dir().unwrap().count(), 1);
+}
