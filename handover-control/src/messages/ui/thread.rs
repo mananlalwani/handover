@@ -500,22 +500,14 @@ impl Window {
         }
         let mut rows = BTreeMap::new();
         let mut widget = self.thread.first_child();
-        for id in self.rendered.borrow().iter() {
+        for id in self.rendered.take() {
             let Some(row) = widget else {
                 break;
             };
             widget = row.next_sibling();
-            rows.insert(id.clone(), row);
+            rows.insert(id, row);
         }
         let model = self.model.borrow();
-        rows.retain(|id, row| {
-            if model.messages.iter().any(|message| &message.id == id) {
-                true
-            } else {
-                self.thread.remove(row);
-                false
-            }
-        });
         let message_query = {
             let query = self.find.query();
             if query.is_empty() && model.anchor.is_some() {
@@ -532,6 +524,7 @@ impl Window {
             replies: model.can(MessagingCapability::Replies),
             find_query: &message_query,
         };
+        let mut previous_stamps = self.row_stamps.take();
         let mut stamps = BTreeMap::new();
         let mut preceding: Option<gtk::Widget> = None;
 
@@ -541,30 +534,23 @@ impl Window {
                 .and_then(|index| model.messages.get(index));
             let stamp = self.build_row_stamp(&model, message, previous_message, &ctx);
             let old = rows.remove(&message.id);
-            if let Some(old) = old.as_ref().filter(|_| {
-                !self.dirty_messages.borrow().contains(&message.id)
-                    && self
-                        .row_stamps
-                        .borrow()
-                        .get(&message.id)
-                        .is_some_and(|previous| {
-                            let mut content = stamp.clone();
-                            content.delivery = previous.delivery;
-                            previous == &content
-                        })
-            }) {
-                if self
-                    .row_stamps
-                    .borrow()
-                    .get(&message.id)
-                    .is_some_and(|previous| previous.delivery != stamp.delivery)
-                {
-                    update_status_slot(old, stamp.delivery, stamp.failure);
+            if let Some(old) = old.as_ref()
+                && !self.dirty_messages.borrow().contains(&message.id)
+                && let Some(mut previous) = previous_stamps.remove(&message.id)
+            {
+                let delivery_changed = previous.delivery != stamp.delivery;
+                previous.delivery = stamp.delivery;
+                if previous == stamp {
+                    if delivery_changed {
+                        update_status_slot(old, stamp.delivery, stamp.failure);
+                    }
+                    if old.prev_sibling() != preceding {
+                        self.thread.reorder_child_after(old, preceding.as_ref());
+                    }
+                    preceding = Some(old.clone());
+                    stamps.insert(message.id.clone(), stamp);
+                    continue;
                 }
-                self.thread.reorder_child_after(old, preceding.as_ref());
-                preceding = Some(old.clone());
-                stamps.insert(message.id.clone(), stamp);
-                continue;
             }
             if let Some(old) = old {
                 self.thread.remove(&old);
@@ -573,6 +559,10 @@ impl Window {
             stamps.insert(message.id.clone(), stamp);
             self.thread.insert_child_after(&wrapper, preceding.as_ref());
             preceding = Some(wrapper.upcast());
+        }
+        // Reused and replaced rows were consumed above. Only obsolete rows remain.
+        for row in rows.into_values() {
+            self.thread.remove(&row);
         }
         *self.row_stamps.borrow_mut() = stamps;
         self.dirty_messages.borrow_mut().clear();
