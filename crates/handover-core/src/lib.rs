@@ -20,6 +20,23 @@ use thiserror::Error;
 
 pub mod messaging;
 
+/// Launch targets exposed on demand by a paired device. IDs are opaque to clients.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeviceApp {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DeviceApps {
+    Unsupported,
+    Disabled,
+    Available {
+        apps: Vec<DeviceApp>,
+        truncated: bool,
+    },
+}
+
 pub use messaging::{
     Attachment, AttachmentDraftSource, AttachmentKind, Conversation, ConversationEvent,
     ConversationId, ConversationKind, ConversationSettings, MAX_PAGE_LIMIT, MAX_TEXT_CHARS,

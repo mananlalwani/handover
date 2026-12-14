@@ -268,6 +268,8 @@ pub(crate) enum Message {
         #[serde(default)]
         launch_app: bool,
         #[serde(default)]
+        app_list: bool,
+        #[serde(default)]
         markup: bool,
         id: String,
         name: String,
@@ -680,6 +682,17 @@ pub(crate) enum Message {
         size: u64,
         mime: String,
     },
+    AppListRequest {
+        protocol: u32,
+        request_id: String,
+    },
+    AppList {
+        protocol: u32,
+        request_id: String,
+        enabled: bool,
+        truncated: bool,
+        apps: Vec<handover_core::DeviceApp>,
+    },
     LaunchApp {
         protocol: u32,
         app_id: String,
@@ -838,6 +851,8 @@ impl Message {
             | Self::CustomCommandResult { protocol, .. }
             | Self::DeviceCommandResult { protocol, .. }
             | Self::PhotoImport { protocol, .. }
+            | Self::AppListRequest { protocol, .. }
+            | Self::AppList { protocol, .. }
             | Self::LaunchApp { protocol, .. }
             | Self::LocationReview { protocol, .. }
             | Self::ComposeMail { protocol, .. }

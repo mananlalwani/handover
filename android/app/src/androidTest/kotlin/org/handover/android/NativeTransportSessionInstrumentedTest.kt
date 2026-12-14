@@ -19,6 +19,39 @@ import org.json.JSONObject
 @RunWith(AndroidJUnit4::class)
 class NativeTransportSessionInstrumentedTest {
     @Test
+    fun launcherListRequiresTheSamePairedDesktopAndExplicitConsent() {
+        val transport = NativeTransport(ApplicationProvider.getApplicationContext())
+        val prefs = transport.preferences
+        val previous = prefs.getString(NativeTransport.APP_LIST_PEER, null)
+        val frames = java.util.concurrent.LinkedBlockingQueue<JSONObject>()
+        val sink = object : ByteArrayOutputStream() {
+            override fun flush() {
+                if (size() == 0) return
+                frames.offer(requireNotNull(ControlFrameReader(BufferedInputStream(ByteArrayInputStream(toByteArray()))).read()))
+                reset()
+            }
+        }
+        val socket = SSLContext.getDefault().socketFactory.createSocket() as SSLSocket
+        try {
+            transport.attachOutput(socket, BufferedOutputStream(sink), "phone-app-fixture")
+            transport.serverFingerprint = "phone-app-fixture"
+            for (peer in listOf(null, "other", "phone-app-fixture")) {
+                prefs.edit().putString(NativeTransport.APP_LIST_PEER, peer).apply()
+                transport.sendLauncherApps("a".repeat(32))
+                val frame = requireNotNull(frames.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+                val apps = frame.getJSONArray("apps")
+                assertTrue(frame.getBoolean("enabled") == (peer == "phone-app-fixture"))
+                if (peer != "phone-app-fixture") assertTrue(apps.length() == 0)
+                else assertTrue((0 until apps.length()).any { apps.getJSONObject(it).getString("id") == transport.context.packageName })
+            }
+        } finally {
+            prefs.edit().putString(NativeTransport.APP_LIST_PEER, previous).apply()
+            transport.stop()
+            socket.close()
+        }
+    }
+
+    @Test
     fun platform_json_extensions_are_rejected_before_frame_parsing() {
         val transport = NativeTransport(ApplicationProvider.getApplicationContext())
         try {

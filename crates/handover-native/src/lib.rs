@@ -12,6 +12,7 @@ pub(crate) struct PhoneFeatures {
     compose_mail: bool,
     location_review: bool,
     launch_app: bool,
+    app_list: bool,
 }
 pub fn valid_launcher_id(value: &str) -> bool {
     value.len() <= 255
@@ -25,6 +26,10 @@ pub fn valid_launcher_id(value: &str) -> bool {
         })
 }
 
+struct AppQuery {
+    id: String,
+    reply: tokio::sync::oneshot::Sender<handover_core::DeviceApps>,
+}
 mod capture;
 pub use capture::MarkupSource;
 mod contacts;
@@ -145,6 +150,7 @@ pub(crate) struct Runtime {
     pub(crate) outbox: BTreeMap<String, Vec<Message>>,
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
+    app_queries: BTreeMap<String, AppQuery>,
     pub(crate) phone_features: BTreeMap<String, PhoneFeatures>,
     pub(crate) captures: BTreeMap<String, capture::PendingCapture>,
     pub(crate) pending_shares: BTreeMap<String, BTreeMap<String, Instant>>,
@@ -292,6 +298,7 @@ impl Session<'_> {
             }
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
+            inner.app_queries.remove(&self.peer.id);
             inner.phone_features.remove(&self.peer.id);
             self.backend
                 .remote_desktop
@@ -494,6 +501,7 @@ impl NativeBackend {
                 outbox: BTreeMap::new(),
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
+                app_queries: BTreeMap::new(),
                 phone_features: BTreeMap::new(),
                 captures: BTreeMap::new(),
                 pending_shares: BTreeMap::new(),
@@ -629,6 +637,7 @@ impl NativeBackend {
             inner.connectivity.remove(id);
         }
         inner.captures.remove(id);
+        inner.app_queries.remove(id);
         inner.phone_features.remove(id);
         inner.notif_enabled.remove(id);
         inner.notif_keys.remove(id);
@@ -728,6 +737,47 @@ impl NativeBackend {
         }
         queue.push(message);
         Ok(())
+    }
+
+    pub async fn device_apps(
+        &self,
+        peer: &str,
+    ) -> Result<handover_core::DeviceApps, NativeCommandError> {
+        let (reply, response) = tokio::sync::oneshot::channel();
+        {
+            let mut inner = self.lock_inner();
+            let features = inner
+                .phone_features
+                .get(peer)
+                .ok_or(NativeCommandError::Offline)?;
+            if !features.app_list {
+                return Ok(handover_core::DeviceApps::Unsupported);
+            }
+            if inner
+                .app_queries
+                .get(peer)
+                .is_some_and(|query| !query.reply.is_closed())
+            {
+                return Err(NativeCommandError::QueueFull);
+            }
+            let queue = inner.outbox.entry(peer.into()).or_default();
+            if queue.len() >= MAX_OUTBOX_PER_PEER {
+                return Err(NativeCommandError::QueueFull);
+            }
+            let id = new_transfer_id().map_err(|_| NativeCommandError::QueueFull)?;
+            queue.push(Message::AppListRequest {
+                protocol: WIRE_VERSION,
+                request_id: id.clone(),
+            });
+            inner
+                .app_queries
+                .insert(peer.into(), AppQuery { id, reply });
+        }
+        tokio::time::timeout(Duration::from_secs(5), response)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(NativeCommandError::Offline)
     }
 
     pub fn request_app(&self, peer: &str, app_id: String) -> Result<(), NativeCommandError> {

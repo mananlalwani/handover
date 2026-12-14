@@ -1823,6 +1823,7 @@ fn print_message(payload: ServerPayload) {
         | ServerPayload::ConversationSettings { .. }
         | ServerPayload::TransferActivity { .. }
         | ServerPayload::PagesChanged
+        | ServerPayload::DeviceApps { .. }
         | ServerPayload::ConversationSettingsUpdated { .. } => {}
     }
 }

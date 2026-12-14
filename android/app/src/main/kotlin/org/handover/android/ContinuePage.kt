@@ -36,6 +36,20 @@ internal object ContinuePage {
 
     private val launcherId = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
 
+    internal fun launcherApps(context: Context): Sequence<Pair<String, String>> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val manager = context.packageManager
+        return manager.queryIntentActivities(intent, 0).asSequence()
+            .filter { it.activityInfo.exported && it.activityInfo.enabled }
+            .distinctBy { it.activityInfo.packageName }
+            .mapNotNull { result ->
+                val id = result.activityInfo.packageName
+                if (id.length > 255 || !launcherId.matches(id)) return@mapNotNull null
+                val label = result.loadLabel(manager).toString().filterNot { it.isISOControl() }.trim()
+                id to (label.takeIf { it.isNotEmpty() && it.toByteArray().size <= 256 } ?: id)
+            }
+    }
+
     internal fun launcherIntent(context: Context, appId: String): Intent? {
         if (appId.length > 255 || !launcherId.matches(appId)) return null
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appId)

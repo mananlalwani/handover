@@ -417,7 +417,7 @@ class NativeTransport(internal val context: Context) {
             val paired = pairedOutput()
             val oldSocket = socket
             cancelConnectionAttempt()
-            preferences.edit().remove(PIN_KEY).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
+            preferences.edit().remove(PIN_KEY).remove(APP_LIST_PEER).remove(LAST_ENDPOINT_KEY).remove(MANUAL_ENDPOINT_KEY)
                 .remove("qr_endpoints").remove("saved_endpoints").remove(PENDING_CODE_KEY).apply()
             serverFingerprint = null
             ContinuePage.clear(context)
@@ -581,7 +581,7 @@ class NativeTransport(internal val context: Context) {
 
 
 
-    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("capture", true).put("markup", true).put("compose_mail", true).put("launch_app", true).put("location_review", android.os.Build.VERSION.SDK_INT >= 30).put("pages", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
+    internal fun hello() = JSONObject().put("type", "hello").put("protocol", 1).put("capture", true).put("markup", true).put("compose_mail", true).put("launch_app", true).put("app_list", true).put("location_review", android.os.Build.VERSION.SDK_INT >= 30).put("pages", true).put("files_v2", true).put("volume_control", true).put("screen_capture", true)
         .put("id", identity.deviceId).put("name", Build.MODEL ?: "Android device")
         .apply {
             serverFingerprint?.let { put("trusted_server_id", it) }
@@ -829,6 +829,7 @@ class NativeTransport(internal val context: Context) {
         const val ACTION_CONNECTION_STATE = "org.handover.android.CONNECTION_STATE"
         const val EXTRA_JSON = "json"
         internal const val TAG = "HandoverNative"
+        internal const val APP_LIST_PEER = "app_list_peer"
         internal const val PIN_KEY = "server_cert_sha256"
         internal const val PENDING_CODE_KEY = "pending_pair_code"
         private const val MANUAL_ENDPOINT_KEY = "manual_endpoint"

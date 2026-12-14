@@ -149,6 +149,7 @@ class MainActivityNavigationInstrumentedTest {
             val destinations = listOf(
                 "Notifications" to "Notifications",
                 "Contacts" to "Contacts",
+                "Phone apps" to "Phone apps",
                 "Activity" to "Activity",
                 "Remote desktop" to "Remote desktop",
                 "Presentation" to "Presentation remote",

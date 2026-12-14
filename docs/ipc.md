@@ -142,3 +142,7 @@ With `paged` enabled, an optional `device_id` selects one phone and `omit_photos
 ## Local device names
 
 `devices.rename` (`device_id`, `name`, up to 80 trimmed Unicode characters without control characters; empty clears) persists a desktop-only nickname and broadcasts `device_updated`. Works offline and does not alter the phone's identity or pairing.
+
+### Phone app discovery
+
+`apps.list` takes a `device_id` and returns `DeviceApps` with an unsupported, disabled or available result. Available lists contain opaque IDs, display names and a truncation flag. The daemon requests a fresh list for the paired session without storing it or broadcasting it to subscribers. Only one query per peer can be outstanding. It expires after five seconds. `app.launch` remains a separate request requiring approval on the phone.

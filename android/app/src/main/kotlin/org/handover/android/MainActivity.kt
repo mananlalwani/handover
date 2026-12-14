@@ -711,6 +711,7 @@ class MainActivity : android.app.Activity() {
         "Files & commands" -> buildRemoteDesktopPage()
         "Laptop audio" -> buildLaptopAudioPage()
         "System volume" -> buildVolumePage()
+        "Phone apps" -> buildPhoneAppsPage()
         "Contacts" -> buildContactsPage()
         else -> null
     }
@@ -759,6 +760,7 @@ class MainActivity : android.app.Activity() {
             navigationGroup("Phone sharing",
                 menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
                 menuButton("Contacts", "Share contacts with your desktop") { openFeature("Contacts") },
+                menuButton("Phone apps", "Choose whether Linux can browse your apps") { openFeature("Phone apps") },
                 menuButton("Photo import", "Automatically copy a folder to Linux") { photoImportDialog() },
                 menuButton("Phone microphone", "Use this phone as a microphone on Linux") { startActivity(Intent(this@MainActivity, MicrophoneActivity::class.java)) },
                 menuButton("Phone webcam", "Share the rear camera and optional microphone with Linux") { startActivity(Intent(this@MainActivity, WebcamActivity::class.java)) },

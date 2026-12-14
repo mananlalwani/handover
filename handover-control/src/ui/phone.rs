@@ -57,32 +57,15 @@ impl Window {
         }
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.add_css_class("settings-row");
-        let entry = gtk::Entry::builder()
-            .placeholder_text("Android package name, e.g. org.example.app")
-            .hexpand(true)
-            .max_length(255)
-            .build();
-        let launch = gtk::Button::with_label("Ask to open app");
-        row.set_sensitive(ready);
-        launch.set_sensitive(false);
-        let button = launch.downgrade();
-        entry.connect_changed(move |value| {
-            if let Some(button) = button.upgrade() {
-                button.set_sensitive(!value.text().trim().is_empty());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        let device = id.clone();
-        row.append(&entry);
-        launch.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.request(Request::LaunchApp(
-                    device.clone(),
-                    entry.text().trim().to_owned(),
-                ));
-            }
-        });
-        row.append(&launch);
+        let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        labels.set_hexpand(true);
+        labels.append(&text("Phone apps", "row-title"));
+        labels.append(&text(
+            "Choose an app to open on your phone",
+            "card-subtitle",
+        ));
+        row.append(&labels);
+        row.append(&self.button("Browse apps", ready, Request::Apps(id.clone())));
         panel.append(&row);
         panel
     }
@@ -225,5 +208,91 @@ impl Window {
         ));
         panel.append(&text("This computer's audio observations do not confirm the phone association or microphone/speaker routing.", "card-subtitle"));
         self.remembered_expander("call-audio", "Call audio on this computer", &panel)
+    }
+}
+
+impl Window {
+    pub(super) fn app_picker(self: &Rc<Self>, device: DeviceId, result: DeviceApps) {
+        let dialog = gtk::Window::builder()
+            .title("Open on phone")
+            .transient_for(&self.window)
+            .destroy_with_parent(true)
+            .modal(true)
+            .default_width(420)
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        content.set_margin_top(16);
+        content.set_margin_bottom(16);
+        content.set_margin_start(16);
+        content.set_margin_end(16);
+        dialog.set_child(Some(&content));
+        let weak = Rc::downgrade(self);
+        let popup = dialog.downgrade();
+        let launch = move |id: String| {
+            if let Some(dialog) = popup.upgrade() {
+                dialog.close();
+            }
+            if let Some(this) = weak.upgrade()
+                && this.model.borrow().ready(&device)
+            {
+                this.request(Request::LaunchApp(device.clone(), id));
+            }
+        };
+        match result {
+            DeviceApps::Disabled => content.append(&text(
+                "On your phone, open Handover → Phone apps and turn on Share app list with paired desktop. Then browse again.",
+                "body-copy")),
+            DeviceApps::Unsupported => content.append(&text("Update Handover on your phone to browse apps by name.", "body-copy")),
+            DeviceApps::Available { mut apps, truncated } => {
+                apps.sort_by_cached_key(|app| app.name.to_lowercase());
+                content.append(&text("Choose an app, then confirm on your phone.", "card-subtitle"));
+                let search = gtk::SearchEntry::builder().placeholder_text("Search apps").build();
+                content.append(&search);
+                let list = gtk::ListBox::new();
+                list.add_css_class("boxed-list");
+                list.set_selection_mode(gtk::SelectionMode::None);
+                list.set_placeholder(Some(&gtk::Label::new(Some("No matching apps"))));
+                let mut terms = Vec::new();
+                for app in &apps {
+                    let row = adw::ActionRow::new();
+                    row.set_use_markup(false);
+                    row.set_title(&app.name);
+                    row.set_title_lines(1);
+                    row.set_tooltip_text(Some(&app.id));
+                    row.set_activatable(true);
+                    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+                    list.append(&row);
+                    terms.push(format!("{} {}", app.name, app.id).to_lowercase());
+                }
+                let query = Rc::new(RefCell::new(String::new()));
+                let filter = query.clone();
+                list.set_filter_func(move |row| terms.get(row.index() as usize).is_some_and(|term| term.contains(filter.borrow().as_str())));
+                let target = list.clone();
+                search.connect_search_changed(move |entry| {
+                    *query.borrow_mut() = entry.text().trim().to_lowercase();
+                    target.invalidate_filter();
+                });
+                let choose = launch.clone();
+                list.connect_row_activated(move |_, row| {
+                    if let Some(app) = apps.get(row.index() as usize) { choose(app.id.clone()); }
+                });
+                content.append(&gtk::ScrolledWindow::builder().child(&list).min_content_height(300).vexpand(true).build());
+                if truncated { content.append(&text("Only part of the phone’s app list is available.", "card-subtitle")); }
+                GtkWindowExt::set_focus(&dialog, Some(&search));
+            }
+        }
+        let manual = gtk::Expander::new(Some("Open by package ID"));
+        let entry = gtk::Entry::builder()
+            .placeholder_text("Package ID · Press Enter to request")
+            .max_length(255)
+            .build();
+        entry.connect_activate(move |entry| {
+            if !entry.text().trim().is_empty() {
+                launch(entry.text().trim().to_owned());
+            }
+        });
+        manual.set_child(Some(&entry));
+        content.append(&manual);
+        dialog.present();
     }
 }

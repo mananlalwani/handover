@@ -387,6 +387,15 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
                             Method::AudioControls if !read_audio_available.load(Ordering::SeqCst)=>ServerPayload::Error {code:handover_ipc::ErrorCode::BackendUnavailable,message:"fixture unavailable".into(),conversation_id:None},
                             Method::AudioControls=>{let snapshot=audio.lock().unwrap().clone();if slow.swap(false,Ordering::SeqCst){audio_gate.notified().await;}ServerPayload::AudioControls {snapshot}},
                             Method::AudioList=>ServerPayload::AudioStreams {streams:vec![audio_stream.lock().unwrap().clone()]},
+                            Method::AppsList {device_id} => {
+                                assert_eq!(device_id, device(true).id);
+                                ServerPayload::DeviceApps { result: DeviceApps::Available {
+                                    apps: vec![
+                                        DeviceApp { id: "org.example.notes".into(), name: "Notes & lists".into() },
+                                        DeviceApp { id: "org.example.maps".into(), name: "Maps".into() },
+                                    ], truncated:false,
+                                }}
+                            },
                             Method::CustomCommands=>ServerPayload::CustomCommands {commands:vec![CustomCommandEntry {name:"fixture-command".into(),argv:vec!["/bin/true".into()]}]},
                             Method::CallsAudio=>ServerPayload::CallAudio {status:CallAudioStatus {observed:true,gateway_ready:true,duplex_running:false}},
                             Method::DeviceVolumes=>ServerPayload::DeviceVolumes {states:volumes.lock().unwrap().clone()},
@@ -617,10 +626,40 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         "Take photo…",
         "Scan document…",
         "View phone screen",
+        "Browse apps",
         "Send link",
     ] {
         assert!(button(&ui.body, action).is_sensitive());
     }
+    button(&ui.body, "Browse apps").emit_clicked();
+    spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());
+    let picker = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.title().as_deref() == Some("Open on phone"))
+        .unwrap();
+    let search = descendants(&picker)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    let rows: Vec<_> = descendants(&picker)
+        .into_iter()
+        .filter_map(|w| w.downcast::<adw::ActionRow>().ok())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    search.set_text("nOtEs");
+    spin(|| !rows[0].is_child_visible() && rows[1].is_child_visible());
+    assert!(received.try_recv().is_err());
+    rows[1].emit_by_name::<()>("activate", &[]);
+    spin(|| ui.pending.borrow().is_empty() && !ui.scheduled.get());
+    assert_eq!(
+        received.try_recv().unwrap(),
+        Method::LaunchApp {
+            device_id: device_id.clone(),
+            app_id: "org.example.notes".into(),
+        }
+    );
+    assert!(!picker.is_visible());
     ui.navigate(Page::Connection);
     spin(|| !ui.scheduled.get());
     assert_eq!(

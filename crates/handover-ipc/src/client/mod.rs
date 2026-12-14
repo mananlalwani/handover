@@ -272,6 +272,17 @@ impl Client {
             .await
     }
 
+    pub async fn device_apps(
+        &mut self,
+        device_id: DeviceId,
+    ) -> Result<handover_core::DeviceApps, IpcError> {
+        self.request_map(Method::AppsList { device_id }, |p| match p {
+            ServerPayload::DeviceApps { result } => Some(result),
+            _ => None,
+        })
+        .await
+    }
+
     pub async fn launch_app(
         &mut self,
         device_id: DeviceId,

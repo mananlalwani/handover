@@ -19,6 +19,40 @@ use crate::{
 impl SessionLoop<'_> {
     pub(super) fn handle_inbound(&mut self, message: Message) -> Result<bool, NativeError> {
         match message {
+            Message::AppList {
+                protocol: WIRE_VERSION,
+                request_id,
+                enabled,
+                truncated,
+                apps,
+            } => {
+                self.last_received = Instant::now();
+                let mut inner = self.backend.lock_inner();
+                if inner
+                    .app_queries
+                    .get(&self.id)
+                    .is_some_and(|query| query.id == request_id)
+                    && let Some(query) = inner.app_queries.remove(&self.id)
+                {
+                    let result = if !enabled {
+                        handover_core::DeviceApps::Disabled
+                    } else {
+                        if apps.len() > 512
+                            || apps.iter().any(|app| {
+                                !crate::valid_launcher_id(&app.id)
+                                    || app.name.trim().is_empty()
+                                    || app.name.len() > 256
+                                    || app.name.chars().any(char::is_control)
+                            })
+                        {
+                            return Err(NativeError::InvalidFrame);
+                        }
+                        handover_core::DeviceApps::Available { apps, truncated }
+                    };
+                    let _ = query.reply.send(result);
+                }
+                Ok(true)
+            }
             Message::Webcam {
                 protocol: WIRE_VERSION,
                 part,

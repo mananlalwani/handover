@@ -67,6 +67,7 @@ impl NativeBackend {
             compose_mail,
             location_review,
             launch_app,
+            app_list,
             markup,
             screen_capture,
         } = hello
@@ -98,6 +99,7 @@ impl NativeBackend {
                 compose_mail: false,
                 location_review: false,
                 launch_app: false,
+                app_list: false,
                 photo_import: self.downloads_directory.is_some(),
                 cast_audio: crate::microphone::cast_available(),
                 microphone: crate::microphone::available(),
@@ -153,6 +155,7 @@ impl NativeBackend {
                 compose_mail,
                 location_review,
                 launch_app,
+                app_list,
             },
         )?;
         event(StateEvent::Device(DeviceEvent::Added(added)));

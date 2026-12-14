@@ -980,6 +980,14 @@ impl Window {
                         self.request(Request::Transfers);
                         self.transient_notice("Download queued. Progress is shown in Files.");
                     }
+                    Ok(Reply::Apps(device, result)) => {
+                        if self.page.get() == Page::Overview
+                            && self.selected.borrow().as_ref() == Some(&device)
+                            && self.model.borrow().ready(&device)
+                        {
+                            self.app_picker(device, result);
+                        }
+                    }
                     Ok(Reply::RemoteDesktop(_session)) => {
                         self.transient_notice("Screen view requested. Review the notification on your phone. Close the viewer to stop sharing.");
                     }

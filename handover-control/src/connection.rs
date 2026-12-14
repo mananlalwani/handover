@@ -30,6 +30,7 @@ pub enum Request {
     SendLink(DeviceId, String),
     Clipboard(DeviceId, String),
     SendCurrentClipboard(DeviceId),
+    Apps(DeviceId),
     LaunchApp(DeviceId, String),
     Location(DeviceId),
     Capture(DeviceId, String, bool),
@@ -79,6 +80,7 @@ impl Request {
     }
 }
 pub enum Reply {
+    Apps(DeviceId, DeviceApps),
     RemoteDesktop(RemoteDesktopSession),
     Pairing(
         Vec<NativePeer>,
@@ -291,6 +293,7 @@ async fn execute(
             Ok(Reply::Share(client.send_file_url_tracked(id, url).await?))
         }
         Request::SendLink(id, url) => Ok(Reply::Share(client.send_url_tracked(id, url).await?)),
+        Request::Apps(id) => Ok(Reply::Apps(id.clone(), client.device_apps(id).await?)),
         Request::LaunchApp(id, app_id) => {
             client.launch_app(id, app_id).await?;
             Ok(Reply::Accepted)
@@ -334,7 +337,7 @@ async fn execute(
 }
 
 async fn run_request(path: &std::path::Path, request: Request) -> Result<Reply, Failure> {
-    let mutation = request.read_key().is_none();
+    let mutation = request.read_key().is_none() && !matches!(request, Request::Apps(_));
     let timeout_seconds = match &request {
         Request::DownloadMany(..) => 60,
         Request::ConfigureCallAudio(..) => 30,

@@ -781,6 +781,17 @@ async fn handle_device_method(
                 n.keep_awake(id, inhibit)
             })
         }
+        Method::AppsList { device_id } => {
+            let (Some(peer), Some(native)) =
+                (device_id.as_str().strip_prefix("native:"), native_backend())
+            else {
+                return err(ErrorCode::BackendUnavailable, "App list unavailable");
+            };
+            match native.device_apps(peer).await {
+                Ok(result) => ServerPayload::DeviceApps { result },
+                Err(error) => err(ErrorCode::BackendRejected, error.to_string()),
+            }
+        }
         Method::LaunchApp { device_id, app_id } => {
             if !handover_native::valid_launcher_id(&app_id) {
                 return err(

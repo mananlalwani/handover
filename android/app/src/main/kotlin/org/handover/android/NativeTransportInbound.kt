@@ -434,6 +434,7 @@ private fun NativeTransport.handleShareInbound(
     input: BufferedInputStream,
 ) {
     when (type) {
+        "app_list_request" -> sendLauncherApps(message.optString("request_id"))
         "launch_app" -> {
             val session = pairedOutput() ?: return
             val appId = message.opt("app_id") as? String ?: return

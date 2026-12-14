@@ -72,6 +72,8 @@ pub enum Method {
     Hello,
     #[serde(rename = "transfers.list")]
     TransfersList,
+    #[serde(rename = "apps.list")]
+    AppsList { device_id: DeviceId },
     #[serde(rename = "app.launch")]
     LaunchApp { device_id: DeviceId, app_id: String },
     #[serde(rename = "location.request")]
@@ -647,6 +649,9 @@ pub enum ServerPayload {
         info: Option<NativePairingInfo>,
     },
     NativeAccepted,
+    DeviceApps {
+        result: handover_core::DeviceApps,
+    },
     Filesystem {
         result: handover_core::FilesystemResult,
     },

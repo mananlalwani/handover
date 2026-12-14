@@ -250,7 +250,7 @@ fn exchange_openings_with_features(
     let commit = hex::encode(Sha256::digest(nonce));
     send(
         peer,
-        serde_json::json!({"type":"hello","protocol":1,"id":client.fingerprint,"name":"Test Phone","pair_commit":commit,"file_downloads":downloads,"files_v2":files_v2,"volume_control":volume_control}),
+        serde_json::json!({"type":"hello","protocol":1,"id":client.fingerprint,"name":"Test Phone","pair_commit":commit,"file_downloads":downloads,"files_v2":files_v2,"volume_control":volume_control,"app_list":true}),
     );
     let hello = recv(peer);
     assert_eq!(hello["type"], "hello");
@@ -2959,4 +2959,43 @@ fn interrupted_scan_retries_over_a_reconnected_pair_and_saves_once() {
     assert_eq!(path.extension().unwrap(), "pdf");
     assert_eq!(std::fs::read(path).unwrap(), pdf);
     assert!(files.next().is_none());
+}
+
+#[test]
+fn app_list_replies_are_correlated_and_never_launch_an_app() {
+    let harness = harness();
+    let client = test_identity();
+    let mut peer = connect(harness.port, &client);
+    pair_client(&harness, &client, &mut peer);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let backend = harness.backend.clone();
+    let id = client.fingerprint.clone();
+    let result = runtime.spawn(async move { backend.device_apps(&id).await });
+    let request = loop {
+        let message = recv(&mut peer);
+        if message["type"] != "audio_status" {
+            break message;
+        }
+    };
+    assert_eq!(request["type"], "app_list_request");
+    for request_id in [serde_json::json!("stale"), request["request_id"].clone()] {
+        send(
+            &mut peer,
+            serde_json::json!({
+                "type":"app_list", "protocol":1, "request_id":request_id,
+                "enabled":request_id != "stale", "truncated":false,
+                "apps":[{"id":"org.example.notes","name":"Notes"}]
+            }),
+        );
+    }
+    assert_eq!(
+        runtime.block_on(result).unwrap().unwrap(),
+        handover_core::DeviceApps::Available {
+            apps: vec![handover_core::DeviceApp {
+                id: "org.example.notes".into(),
+                name: "Notes".into()
+            }],
+            truncated: false
+        }
+    );
 }
