@@ -14,6 +14,7 @@ import android.os.IBinder
 /** Owns the native transport while the user has enabled Handover connectivity. */
 class HandoverForegroundService : Service() {
     private var laptopAudioId: String? = null
+    private val connectionNotice = ConnectionNotice()
     private lateinit var batteryObserver: BatteryObserver
     private lateinit var mediaObserver: MediaObserver
     private lateinit var transport: NativeTransport
@@ -23,7 +24,7 @@ class HandoverForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannel(this)
         updateAudioNotification(null)
         transport = NativeTransport(applicationContext)
         connectivityManager = getSystemService(ConnectivityManager::class.java)
@@ -112,28 +113,26 @@ class HandoverForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun createNotificationChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Handover connection", NotificationManager.IMPORTANCE_LOW))
-    }
-
     private fun updateAudioNotification(id: String?) {
         laptopAudioId = id
-        val connected = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        val types = if (id == null) connected else connected or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification(), types)
-        else startForeground(NOTIFICATION_ID, notification())
+        val state = if (id == null) null else activeTransport?.laptopAudioStatus()?.optString("state")
+        connectionNotice.update(id != null, state) { title ->
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val connected = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                val types = if (id == null) connected else connected or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                startForeground(NOTIFICATION_ID, notification(title), types)
+            } else {
+                startForeground(NOTIFICATION_ID, notification(title))
+            }
+        }
     }
 
-    private fun notification(): Notification = Notification.Builder(this, CHANNEL_ID)
-        .setContentTitle(if (laptopAudioId == null) "Handover is ready" else when (activeTransport?.laptopAudioStatus()?.optString("state")) {
-            "suspended" -> "Laptop audio interrupted"
-            "reconnecting" -> "Reconnecting laptop audio"
-            else -> "Playing laptop audio"
-        })
+    private fun notification(title: String): Notification = Notification.Builder(this, CHANNEL_ID)
+        .setContentTitle(title)
         .setContentText(if (laptopAudioId != null) "Using the phone media output" else "Waiting for a trusted desktop connection")
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setOngoing(laptopAudioId != null)
         .addAction(Notification.Action.Builder(
             null,
             "Send clipboard",
@@ -254,6 +253,43 @@ class HandoverForegroundService : Service() {
         const val EXTRA_URL = "url"
         const val EXTRA_URI = "uri"
         private const val CHANNEL_ID = "handover_connection"
+
+        private fun createNotificationChannel(context: android.content.Context) {
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Handover connection", NotificationManager.IMPORTANCE_LOW),
+            )
+        }
+
+        internal fun connectionNotificationSettings(context: android.content.Context): Intent {
+            createNotificationChannel(context)
+            return Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+        }
         private const val NOTIFICATION_ID = 1
+    }
+}
+
+/** Only publish changes to the visible status or foreground service type. */
+internal class ConnectionNotice {
+    private enum class Status(val title: String) {
+        READY("Handover is ready"),
+        INTERRUPTED("Laptop audio interrupted"),
+        RECONNECTING("Reconnecting laptop audio"),
+        PLAYING("Playing laptop audio"),
+    }
+
+    private var posted: Status? = null
+
+    fun update(active: Boolean, state: String?, publish: (String) -> Unit) {
+        val next = when {
+            !active -> Status.READY
+            state == "suspended" -> Status.INTERRUPTED
+            state == "reconnecting" -> Status.RECONNECTING
+            else -> Status.PLAYING
+        }
+        if (next == posted) return
+        publish(next.title)
+        posted = next
     }
 }

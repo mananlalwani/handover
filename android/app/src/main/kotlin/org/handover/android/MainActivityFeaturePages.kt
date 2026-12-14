@@ -128,7 +128,11 @@ internal fun MainActivity.buildPermissionsPage(): View {
     return featurePage(
         "Permissions", "Enable only the capabilities you want Handover to provide.",
         panel(sectionTitle("Notifications"), notificationAccess, appNotificationAccess,
-            actionButton("Choose apps to forward") { openNotificationForwarding() }),
+            actionButton("Choose apps to forward") { openNotificationForwarding() },
+            actionButton("Connection notification settings") {
+                startActivity(HandoverForegroundService.connectionNotificationSettings(this))
+            },
+            description("This notification also shows laptop audio controls. Turning it off hides those controls.")),
         panel(sectionTitle("Calls"), callAccess),
         panel(sectionTitle("Device actions"), deviceAdminAccess),
         panel(sectionTitle("Connectivity & background"), localNetworkAccess,
