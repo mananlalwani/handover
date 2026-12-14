@@ -1,7 +1,7 @@
 # Maintainer: Handover contributors
 
 pkgname=handover
-pkgver=0.5.3
+pkgver=0.6.0
 pkgrel=1
 pkgdesc='Android and Linux continuity daemon and CLI'
 arch=('x86_64' 'aarch64')
@@ -21,7 +21,7 @@ optdepends=(
 )
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('9366fe9b84faac92d50b139fd290f8cc217d678a4fd3731d16712f7494b7a529')
+sha256sums=('bb78a0319e3633c2bc930ea5d6160ee16da917e8d271b5ba5e8ca76dd1c6408e')
 
 prepare() {
   cd "$pkgname-$pkgver"
