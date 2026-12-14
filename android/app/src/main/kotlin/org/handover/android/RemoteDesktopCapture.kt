@@ -36,6 +36,20 @@ internal object RemoteDesktopCapture {
     )
 
     private val main = Handler(Looper.getMainLooper())
+    val listeners = java.util.concurrent.CopyOnWriteArraySet<Runnable>()
+
+    private fun changed() {
+        main.post { listeners.forEach { it.run() } }
+    }
+
+    @Synchronized
+    fun reviewId(): String? = request?.sessionId?.takeIf { !claimed && consent == null }
+
+    fun reviewIntent(context: Context, id: String) =
+        Intent(context, RemoteDesktopConsentActivity::class.java)
+            .setData(Uri.parse("handover-internal://capture/$id"))
+            .putExtra("session_id", id)
+
     private var request: Request? = null
     private var consent: Intent? = null
     private var claimed = false
@@ -52,13 +66,12 @@ internal object RemoteDesktopCapture {
         claimed = false
         mediaReady = false
         controlAllowed = false
+        changed()
         main.postDelayed({ expire(value) }, 60_000)
         return PendingIntent.getActivity(
             context,
             0,
-            Intent(context, RemoteDesktopConsentActivity::class.java)
-                .setData(Uri.parse("handover-internal://capture/${value.sessionId}"))
-                .putExtra("session_id", value.sessionId),
+            reviewIntent(context, value.sessionId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT,
         )
     }
@@ -81,6 +94,7 @@ internal object RemoteDesktopCapture {
         if (pending(id) == null || consent != null) return false
         if (!audio) request = request?.copy(audio = null)
         consent = grant
+        changed()
         controlAllowed = control && RemotePhoneInputService.active != null
         return true
     }
@@ -142,6 +156,7 @@ internal object RemoteDesktopCapture {
         val value = request?.takeIf { it.sessionId == id } ?: return
         value.audio?.stop()
         request = null
+        changed()
         consent = null
         claimed = false
         controlAllowed = false
@@ -179,6 +194,9 @@ internal object RemoteDesktopCapture {
 /** Non-exported UI: only the user can grant the Android capture permission. */
 class RemoteDesktopConsentActivity : Activity() {
     private var sessionId = ""
+    private val dismissStale = Runnable {
+        if (RemoteDesktopCapture.reviewId() != sessionId) finish()
+    }
     private var enableControl: Button? = null
     private var control: CheckBox? = null
     private var audio: CheckBox? = null
@@ -186,7 +204,7 @@ class RemoteDesktopConsentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sessionId = intent.getStringExtra("session_id").orEmpty()
-        val request = RemoteDesktopCapture.pending(sessionId)
+        val request = RemoteDesktopCapture.pending(sessionId)?.takeIf { RemoteDesktopCapture.reviewId() == sessionId }
         if (request == null) {
             finish()
             return
@@ -210,9 +228,9 @@ class RemoteDesktopConsentActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 34) {
             sections += panel(
                 sectionTitle("View only"),
-                description("Choose a single app or your screen. Control and audio stay off."),
+                description("Share one app or the full screen without sound or remote control."),
                 primary(Button(this).apply {
-                    text = "Choose an app or screen · view only"
+                    text = "Choose what to share"
                     setOnClickListener {
                         val manager = getSystemService(MediaProjectionManager::class.java)
                         startActivityForResult(manager.createScreenCaptureIntent(), 82)
@@ -220,9 +238,9 @@ class RemoteDesktopConsentActivity : Activity() {
                 }),
             )
         }
-        val input = option("Allow gestures, navigation and keyboard input")
+        val input = option("Allow remote control")
         control = input
-        val options = mutableListOf<View>(sectionTitle("Entire screen"), input)
+        val options = mutableListOf<View>(sectionTitle("Entire screen"), description("Everything visible on your screen will be shared. Control allows taps, swipes and typing."), input)
         if (request.audio != null) {
             val sound = option("Include media and game audio from all apps that allow it")
             audio = sound
@@ -234,11 +252,10 @@ class RemoteDesktopConsentActivity : Activity() {
             }
             options += sound
         }
-        val setup = action("Enable phone control in Android settings") {
+        val setup = action("Set up remote control") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         enableControl = setup
-        options += setup
         options += primary(Button(this).apply {
             text = "Share entire screen"
             setOnClickListener {
@@ -251,6 +268,7 @@ class RemoteDesktopConsentActivity : Activity() {
                 startActivityForResult(capture, 81)
             }
         })
+        options += setup
         sections += panel(*options.toTypedArray())
         sections += action("Cancel") {
             RemoteDesktopCapture.cancel(sessionId)
@@ -274,13 +292,25 @@ class RemoteDesktopConsentActivity : Activity() {
             }
         })
         sections += panel(expand, keyboard, select)
-        showTool("Share phone screen", "Share with ${request.peerName}. Stop sharing from the notification.", *sections.toTypedArray())
+        showTool("Share phone screen", "${request.peerName} wants to see your screen.", *sections.toTypedArray())
+    }
+
+    override fun onStart() {
+        super.onStart()
+        RemoteDesktopCapture.listeners.add(dismissStale)
+        dismissStale.run()
+    }
+
+    override fun onStop() {
+        RemoteDesktopCapture.listeners.remove(dismissStale)
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         val enabled = RemotePhoneInputService.active != null
         enableControl?.visibility = if (enabled) View.GONE else View.VISIBLE
+        control?.visibility = if (enabled) View.VISIBLE else View.GONE
         control?.isEnabled = enabled
         if (!enabled) control?.isChecked = false
     }

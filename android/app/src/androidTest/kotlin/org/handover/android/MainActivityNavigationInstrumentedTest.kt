@@ -136,6 +136,43 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun phoneScreenShowsRequestsWhileOpenAndRemovesThemOnDecline() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val request = RemoteDesktopCapture.Request("screen-home", "Test desktop", { _, _ -> }, {}, {})
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            try {
+                scenario.onActivity { activity ->
+                    val entry = views(activity.pageHost).filterIsInstance<TextView>().first { it.text == "Phone screen" }
+                    (entry.parent as View).performClick()
+                    val labels = views(activity.pageHost).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                    assertTrue("Accessibility settings" in labels && "Select keyboard" in labels)
+                    assertTrue("Review request" !in labels)
+                    checkNotNull(RemoteDesktopCapture.register(activity, request))
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val controls = views(activity.pageHost).filterIsInstance<TextView>()
+                    assertTrue(controls.any { it.text == "Review request" && it.isShown })
+                    views(activity.pageHost).first { it.contentDescription == "Back to Handover" }.performClick()
+                    assertTrue(views(activity.pageHost).filterIsInstance<TextView>().any {
+                        it.text == "Review screen sharing request" && it.isShown
+                    })
+                    val entry = views(activity.pageHost).filterIsInstance<TextView>().first { it.text == "Phone screen" }
+                    (entry.parent as View).performClick()
+                    views(activity.pageHost).filterIsInstance<TextView>().single { it.text == "Decline" }.performClick()
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertTrue(RemoteDesktopCapture.currentId() == null)
+                    assertTrue(views(activity.pageHost).filterIsInstance<TextView>().none { it.text == "Review request" })
+                }
+            } finally {
+                RemoteDesktopCapture.finish(request.sessionId, "closed")
+            }
+        }
+    }
+
+    @Test
     fun everyHomeDestinationOpensAndReturnsWithoutLosingHomePosition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -150,6 +187,7 @@ class MainActivityNavigationInstrumentedTest {
                 "Notifications" to "Notifications",
                 "Contacts" to "Contacts",
                 "Phone apps" to "Phone apps",
+                "Phone screen" to "Phone screen",
                 "Activity" to "Activity",
                 "Remote desktop" to "Remote desktop",
                 "Presentation" to "Presentation remote",

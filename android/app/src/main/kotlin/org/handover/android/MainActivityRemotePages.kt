@@ -177,3 +177,65 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
         ),
     )
 }
+
+internal fun MainActivity.buildPhoneScreenPage(): View {
+    val session = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    screenSection = session
+    return featurePage(
+        "Phone screen",
+        "View this phone on your paired Linux computer.",
+        session,
+        panel(
+            sectionTitle("Remote control"),
+            description("Enable Handover remote control in Android accessibility settings to allow taps and swipes. You approve control separately each time you share."),
+            actionButton("Accessibility settings") {
+                startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            },
+        ),
+        panel(
+            sectionTitle("Keyboard"),
+            description("To type from Linux, enable Handover remote keyboard, then select it as your keyboard."),
+            actionButton("Set up remote keyboard") {
+                startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS))
+            },
+            actionButton("Select keyboard") {
+                getSystemService(android.view.inputmethod.InputMethodManager::class.java).showInputMethodPicker()
+            },
+        ),
+    )
+}
+
+internal fun MainActivity.refreshScreenSection() {
+    val section = screenSection ?: return
+    section.removeAllViews()
+    val id = RemoteDesktopCapture.currentId()
+    val manager = getSystemService(android.app.NotificationManager::class.java)
+    val card = when {
+        id != null && RemoteDesktopCapture.reviewId() == id -> panel(
+            sectionTitle("Screen sharing request"),
+            description("Your paired desktop wants to see your screen."),
+            actionButton("Review request", primary = true) {
+                startActivity(RemoteDesktopCapture.reviewIntent(this, id))
+            },
+            actionButton("Decline") { RemoteDesktopCapture.cancel(id) },
+        )
+        id != null -> panel(
+            sectionTitle("Screen sharing"),
+            description("You approved a screen sharing session with your paired desktop."),
+            actionButton("Stop sharing", primary = true) { RemoteDesktopCapture.cancel(id) },
+        )
+        !manager.areNotificationsEnabled() -> panel(
+            sectionTitle("Allow sharing requests"),
+            description("Enable Handover notifications to receive screen sharing requests from Linux."),
+            actionButton("Notification settings", primary = true) {
+                startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+            },
+        )
+        else -> panel(
+            sectionTitle("Start from Linux"),
+            description("In Handover Control, open Phone and choose View phone screen. Keep this phone unlocked. Review the request here or from the notification."),
+        )
+    }
+    section.addView(card, LinearLayout.LayoutParams(-1, -2))
+}

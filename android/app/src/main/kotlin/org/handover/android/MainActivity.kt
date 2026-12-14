@@ -160,6 +160,14 @@ class MainActivity : android.app.Activity() {
         getSystemService(android.app.admin.DevicePolicyManager::class.java)
             .isAdminActive(deviceAdminComponent())
 
+    private lateinit var screenShortcut: Button
+    internal var screenSection: LinearLayout? = null
+    private val screenChanged = Runnable {
+        val id = RemoteDesktopCapture.currentId()
+        screenShortcut.visibility = if (id == null) View.GONE else View.VISIBLE
+        screenShortcut.text = if (RemoteDesktopCapture.reviewId() != null) "Review screen sharing request" else "Manage screen sharing"
+        refreshScreenSection()
+    }
     private lateinit var captureButton: Button
     private lateinit var continueCard: LinearLayout
     private val expirePage = Runnable { refreshPage() }
@@ -576,6 +584,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onStart() {
         super.onStart()
+        RemoteDesktopCapture.listeners.add(screenChanged)
         HandoverForegroundService.audioStatusListeners.add(audioStatusListener)
         val filter = IntentFilter().apply {
             addAction(NativeTransport.ACTION_PAIR_REQUEST)
@@ -616,6 +625,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onResume() {
         super.onResume()
+        screenChanged.run()
         refreshSharedFolderStatus()
         refreshStatus()
         HandoverForegroundService.refreshCallsIfRunning()
@@ -640,6 +650,7 @@ class MainActivity : android.app.Activity() {
 
     override fun onStop() {
         transferFailureToast?.cancel()
+        RemoteDesktopCapture.listeners.remove(screenChanged)
         HandoverForegroundService.audioStatusListeners.remove(audioStatusListener)
         unregisterReceiver(pairReceiver)
         super.onStop()
@@ -711,6 +722,7 @@ class MainActivity : android.app.Activity() {
         "Files & commands" -> buildRemoteDesktopPage()
         "Laptop audio" -> buildLaptopAudioPage()
         "System volume" -> buildVolumePage()
+        "Phone screen" -> buildPhoneScreenPage()
         "Phone apps" -> buildPhoneAppsPage()
         "Contacts" -> buildContactsPage()
         else -> null
@@ -718,6 +730,7 @@ class MainActivity : android.app.Activity() {
 
     private fun openFeature(title: String) {
         showPage(requireNotNull(feature(title)))
+        if (title == "Phone screen") refreshScreenSection()
         if (title == "Files & commands") refreshSharedFolderStatus()
         refreshStatus()
     }
@@ -736,6 +749,12 @@ class MainActivity : android.app.Activity() {
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(2), 0, dp(16))
         })
+        screenShortcut = actionButton("Phone screen", primary = true) {
+            val id = RemoteDesktopCapture.reviewId()
+            if (id != null) startActivity(RemoteDesktopCapture.reviewIntent(this@MainActivity, id))
+            else openFeature("Phone screen")
+        }.apply { visibility = View.GONE }
+        addView(screenShortcut, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         continueCard = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(continueCard)
         captureButton = actionButton("Capture") {}
@@ -760,6 +779,7 @@ class MainActivity : android.app.Activity() {
             navigationGroup("Phone sharing",
                 menuButton("Notifications", "Choose which apps notify your laptop") { openNotificationForwarding() },
                 menuButton("Contacts", "Share contacts with your desktop") { openFeature("Contacts") },
+                menuButton("Phone screen", "Share your screen with Linux and set up remote control or keyboard input") { openFeature("Phone screen") },
                 menuButton("Phone apps", "Choose whether Linux can browse your apps") { openFeature("Phone apps") },
                 menuButton("Photo import", "Automatically copy a folder to Linux") { photoImportDialog() },
                 menuButton("Phone microphone", "Use this phone as a microphone on Linux") { startActivity(Intent(this@MainActivity, MicrophoneActivity::class.java)) },
