@@ -42,6 +42,31 @@ class ReleaseNotesTest(unittest.TestCase):
             self.assertIn(r"\<literal\> \[label\]", body)
             self.assertIn(f"/compare/v0.4.4...{head}", body)
 
+    def test_rewritten_history_requires_a_matching_source_tree(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(NOTES, "ROOT", Path(directory)):
+            git = NOTES.git
+            git("init", "-b", "main")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            git("commit", "--allow-empty", "-m", "original")
+            git("tag", "v0.5.3")
+            git("switch", "--orphan", "new")
+            git("commit", "--allow-empty", "-m", "rewritten")
+            base = git("rev-parse", "HEAD")
+            (Path(directory) / "file").write_text("new content")
+            git("add", "file")
+            git("commit", "-m", "new work")
+            body = NOTES.generate("v0.6.0")
+            self.assertIn(f"/compare/{base}...", body)
+            self.assertIn("new work", body)
+            self.assertNotIn("rewritten", body)
+            git("switch", "--orphan", "different")
+            (Path(directory) / "other").write_text("unrelated")
+            git("add", "other")
+            git("commit", "-m", "different")
+            with self.assertRaises(ValueError):
+                NOTES.generate("v0.6.0")
+
     def test_non_version_tag_is_rejected_before_git(self):
         with self.assertRaises(ValueError):
             NOTES.generate("../not-a-version")

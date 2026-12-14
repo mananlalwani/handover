@@ -27,14 +27,31 @@ def generate(tag, revision="HEAD"):
         if (candidate := VERSION.fullmatch(name))
         and tuple(map(int, candidate.groups())) < version
     ]
-    if not previous:
-        raise ValueError("No preceding release tag is reachable from this revision")
-    baseline = max(previous)[1]
+    if previous:
+        baseline = max(previous)[1]
+        label = baseline
+    else:
+        # Older releases predate the main history rewrite. Only accept a
+        # byte-identical snapshot on the first-parent line as a comparison base.
+        trees = {}
+        for line in git("log", "--first-parent", "--format=%H %T", commit).splitlines():
+            sha, tree = line.split()
+            trees[tree] = sha
+        for name in git("tag", "--list", "v*", "--sort=-version:refname").splitlines():
+            candidate = VERSION.fullmatch(name)
+            if candidate and tuple(map(int, candidate.groups())) < version:
+                tree = git("rev-parse", f"{name}^{{tree}}")
+                if tree in trees:
+                    baseline = trees[tree]
+                    label = f"the {name} source snapshot"
+                    break
+        else:
+            raise ValueError("No preceding release tag or matching release tree is reachable")
     body = f"# Handover {tag[1:]}"
     commits = git("log", "--reverse", "--format=%H%x09%s", f"{baseline}..{commit}").splitlines()
     if not commits:
         raise ValueError("No commits since the preceding release")
-    lines = [body, "", f"## All commits since {baseline}", ""]
+    lines = [body, "", f"## All commits since {label}", ""]
     for entry in commits:
         sha, _, subject = entry.partition("\t")
         subject = subject or "(no commit subject)"
