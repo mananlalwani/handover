@@ -24,6 +24,28 @@ class MainActivityNavigationInstrumentedTest {
     }
 
     @Test
+    fun sharingToolsUseFeatureNavigationAndScrollableControls() {
+        fun <T : android.app.Activity> checkPage(type: Class<T>, title: String, action: String) {
+            ActivityScenario.launch(type).use { scenario ->
+                scenario.onActivity { activity ->
+                    val content = views(activity.window.decorView).filterIsInstance<android.widget.ScrollView>().single()
+                    val labels = views(content).filterIsInstance<TextView>().toList()
+                    val heading = labels.single { it.text == title }
+                    assertTrue(androidx.core.view.ViewCompat.isAccessibilityHeading(heading))
+                    assertEquals(activity.palette.onSurface, heading.currentTextColor)
+                    val button = labels.single { it.text == action }
+                    assertTrue(button.minimumHeight >= activity.dp(48))
+                    labels.single { it.contentDescription == "Back to Handover" }.performClick()
+                    assertTrue(activity.isFinishing)
+                }
+            }
+        }
+        checkPage(MicrophoneActivity::class.java, "Phone microphone", "Start microphone")
+        checkPage(WebcamActivity::class.java, "Phone webcam", "Start webcam")
+        checkPage(GuestActivity::class.java, "Send to guest", "Scan guest invitation")
+    }
+
+    @Test
     fun laptopAudioKeepsControlsUntilTheSnapshotChanges() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

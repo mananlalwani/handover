@@ -13,7 +13,9 @@ import java.util.concurrent.Executors
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Base64
+import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,19 +33,35 @@ class WebcamActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         microphone = MicrophoneControls(this)
-        preview = SurfaceView(this)
-        status = TextView(this).apply { text = "Share the rear camera while this screen is open." }
+        preview = SurfaceView(this).apply { visibility = View.GONE }
+        preview.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                if (preview.visibility == View.VISIBLE && camera == null) start()
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                if (camera != null) stop("Webcam stopped")
+            }
+        })
+        status = description("Leaving this screen stops video sharing.")
         toggle = Button(this).apply {
             text = "Start webcam"
             setOnClickListener { if (camera == null) start() else stop("Webcam stopped") }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(status)
-            addView(toggle)
-            addView(microphone)
-        })
+        val video = panel(sectionTitle("Rear camera"), status, primary(toggle))
+        video.addView(preview, LinearLayout.LayoutParams(-1, dp(160)))
+        val controls = LinearLayout(this).apply {
+            if (resources.configuration.screenWidthDp >= 600) {
+                addView(video, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(microphone.panel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+            } else {
+                orientation = LinearLayout.VERTICAL
+                addView(video)
+                addView(microphone.panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+        }
+        showTool("Phone webcam", "Use the rear camera on Linux, with or without microphone audio.", controls)
     }
 
     override fun onPause() {
@@ -65,6 +83,8 @@ class WebcamActivity : Activity() {
             runCatching { device.stopPreview() }
             device.release()
         }
+        preview.visibility = View.GONE
+        toggle.isEnabled = true
         preview.keepScreenOn = false
         toggle.text = "Start webcam"
         status.text = reason
@@ -74,14 +94,20 @@ class WebcamActivity : Activity() {
         val transport = HandoverForegroundService.webcamTransport()
         val session = transport?.pairedOutput()
         if (transport == null || session == null) {
-            status.text = "Connect to a desktop with webcam support enabled."
+            stop("Connect to a desktop with webcam support enabled.")
             return
         }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            status.text = "Allow camera access and tap Start again."
+            stop("Allow camera access and tap Start again.")
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
             return
         }
+        if (!preview.holder.surface.isValid) {
+            toggle.isEnabled = false
+            preview.visibility = View.VISIBLE
+            return
+        }
+        toggle.isEnabled = true
         val live = AtomicBoolean(true)
         val pending = AtomicBoolean()
         var next = 0L
@@ -165,6 +191,9 @@ class WebcamActivity : Activity() {
                 }
             }
             device.startPreview()
+            preview.layoutParams = LinearLayout.LayoutParams(-1, preview.width * height / width).apply {
+                topMargin = dp(12)
+            }
             preview.keepScreenOn = true
             toggle.text = "Stop webcam"
             status.text = "Sharing $width × $height. Select Handover-Webcam on Linux."

@@ -21,7 +21,6 @@ import android.provider.MediaStore
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.content.FileProvider
 import java.io.File
 import org.json.JSONObject
@@ -180,31 +179,28 @@ class CaptureActivity : Activity() {
     private fun render() {
         if (PhoneCapture.current(this) !== request) return finish()
         val pages = request.pages
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 96, 32, 96)
+        val layout = panel(sectionTitle("Review before sending"), description(request.status))
+        fun button(label: String, prominent: Boolean = false, action: () -> Unit) {
+            val button = Button(this).apply { text = label; setOnClickListener { action() } }
+            layout.addView(if (prominent) primary(button) else secondary(button),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        fun button(label: String, action: () -> Unit) {
-            layout.addView(Button(this).apply { text = label; setOnClickListener { action() } })
-        }
-        layout.addView(TextView(this).apply {
-            textSize = 18f
-            text = "${request.label} · ${request.peer.take(8)}\n${request.status}"
-        })
+        fun showReview() = showTool(request.label, "Linux · ${request.peer.take(8)}", layout)
+        val previewHeight = dp((resources.configuration.screenHeightDp / 2).coerceIn(200, 480))
         val markup = request.markup
         if (markup != null) {
             val editor = MarkupView(this, markup)
-            layout.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
+            layout.addView(editor, LinearLayout.LayoutParams(-1, previewHeight))
             editor.isEnabled = !request.sending && request.prepared == null
             if (editor.isEnabled) {
                 val tools = LinearLayout(this)
                 fun tool(label: String, action: () -> Unit) {
-                    tools.addView(Button(this).apply {
+                    tools.addView(secondary(Button(this)).apply {
                         text = label
                         isAllCaps = false
                         setPadding(0, 0, 0, 0)
                         setOnClickListener { action() }
-                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (tools.childCount > 0) marginStart = dp(4) })
                 }
                 tool("Undo") { markup.strokes.removeLastOrNull(); editor.invalidate() }
                 tool("Crop") {
@@ -216,30 +212,30 @@ class CaptureActivity : Activity() {
                 layout.addView(tools)
             }
             if (!request.sending) {
-                button("Send PNG copy") { editor.isEnabled = false; submit() }
+                button("Send PNG copy", true) { editor.isEnabled = false; submit() }
                 button("Cancel") { PhoneCapture.cancel(this, request); finish() }
             }
-            setContentView(layout)
+            showReview()
             return
         }
         val preview = ImageView(this)
-        layout.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         pages.lastOrNull()?.let { file ->
+            layout.addView(preview, LinearLayout.LayoutParams(-1, previewHeight))
             runCatching { captureBitmap(file, 1024) }.onSuccess(preview::setImageBitmap)
         }
         if (!request.sending) {
             if (request.prepared == null) {
                 if (pages.isEmpty() || request.scan && pages.size < 12) {
-                    button(if (pages.isEmpty()) "Open camera" else "Add page") { take() }
+                    button(if (pages.isEmpty()) "Open camera" else "Add page", pages.isEmpty()) { take() }
                 }
                 if (pages.isNotEmpty()) button("Remove last page") { pages.removeAt(pages.lastIndex).delete(); render() }
             }
             if (pages.isNotEmpty()) {
-                button(if (request.scan) "Send PDF (${pages.size} pages)" else "Send photo") { submit() }
+                button(if (request.scan) "Send PDF (${pages.size} pages)" else "Send photo", true) { submit() }
             }
             button("Cancel") { PhoneCapture.cancel(this, request); finish() }
         }
-        setContentView(layout)
+        showReview()
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {

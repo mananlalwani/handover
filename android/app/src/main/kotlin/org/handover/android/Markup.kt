@@ -91,6 +91,7 @@ internal class MarkupView(context: Context, private val model: Markup) : View(co
         val y = point[1].coerceIn(0f, model.image.height.toFloat())
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 cropPreview = null
                 start.set(x, y)
                 if (!cropping && model.strokes.size < 512) stroke = Path().apply { moveTo(x, y) }

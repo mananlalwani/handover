@@ -836,33 +836,7 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun setupWindowAndInsets(savedInstanceState: Bundle?) {
-        val p = palette
-        @Suppress("DEPRECATION")
-        window.statusBarColor = p.surface
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = p.surface
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !p.isDark
-            isAppearanceLightNavigationBars = !p.isDark
-        }
-        pageScroll = ScrollView(this).apply {
-            clipToPadding = false
-            setBackgroundColor(p.surface)
-            addView(pageHost)
-        }
-        val content = android.widget.FrameLayout(this).apply {
-            setBackgroundColor(p.surface)
-            addView(pageScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
-        }
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
-            val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
-            insets
-        }
-        setContentView(content)
+        pageScroll = installPage(pageHost)
         if (savedInstanceState != null) {
             pageScroll?.post { pageScroll?.scrollTo(0, restoredPageScrollY) }
         }

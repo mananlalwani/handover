@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
@@ -76,7 +75,7 @@ class GuestActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        status = TextView(this).apply { text = "Scan a guest invitation on the receiving computer." }
+        status = description("Scan the QR code on the receiving computer, then choose a file to send.")
         scan = Button(this).apply {
             text = "Scan guest invitation"
             setOnClickListener {
@@ -89,15 +88,14 @@ class GuestActivity : Activity() {
                 startActivityForResult(options.createScanIntent(this@GuestActivity), 1)
             }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            addView(status)
-            addView(scan)
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                hotspot = GuestHotspot(this@GuestActivity, this)
-            }
-        })
+        val invitation = panel(sectionTitle("Guest invitation"), status, primary(scan))
+        val sections = mutableListOf(invitation)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val network = GuestHotspot(this)
+            hotspot = network
+            sections.add(network.panel)
+        }
+        showTool("Send to guest", "Send one file to a nearby computer without pairing.", *sections.toTypedArray())
     }
 
     override fun onDestroy() {

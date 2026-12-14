@@ -9,11 +9,11 @@ import android.os.Looper
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.TextView
 
 @android.annotation.TargetApi(33)
-internal class GuestHotspot(private val activity: Activity, layout: LinearLayout) {
-    private val info = TextView(activity)
+internal class GuestHotspot(private val activity: Activity) {
+    val panel: LinearLayout
+    private val info = activity.description("")
     private val toggle = Button(activity)
     private val handler = Handler(Looper.getMainLooper())
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
@@ -23,8 +23,7 @@ internal class GuestHotspot(private val activity: Activity, layout: LinearLayout
     init {
         // Keep temporary network credentials out of screenshots and Recents.
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        layout.addView(info)
-        layout.addView(toggle)
+        panel = activity.panel(activity.sectionTitle("Temporary Wi-Fi"), info, activity.secondary(toggle))
         stop("No router? Start a temporary Wi-Fi network without internet. Joining can interrupt the computer’s current connection.")
         toggle.setOnClickListener {
             if (reservation != null) stop("Local network stopped.") else start()

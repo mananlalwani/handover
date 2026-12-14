@@ -15,7 +15,6 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import java.time.Instant
 import java.util.UUID
@@ -88,24 +87,22 @@ class LocationReviewActivity : Activity() {
         super.onCreate(savedInstanceState)
         review = LocationRequest.current(intent.action) ?: return finish()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 96, 32, 64)
-            addView(TextView(context).apply {
-                text = "Linux · ${review.session.fingerprint.take(8)} requests one approximate location. Opening the link on Linux shares coordinates with OpenStreetMap."
-            })
-            info = TextView(context)
-            addView(info)
-            addView(Button(context).apply {
-                text = "Get approximate location"
-                setOnClickListener {
-                    if (allowed()) locate() else requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), 1)
-                }
-            })
-            send = Button(context).apply { text = "Send map link"; isEnabled = false }
-            addView(send)
-            addView(Button(context).apply { text = "Cancel"; setOnClickListener { finish() } })
+        info = description("")
+        val locate = primary(Button(this).apply {
+            text = "Get approximate location"
+            setOnClickListener {
+                if (allowed()) locate() else requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            }
         })
+        send = secondary(Button(this).apply { text = "Send map link"; isEnabled = false })
+        val cancel = secondary(Button(this).apply { text = "Cancel"; setOnClickListener { finish() } })
+        showTool(
+            "Location request",
+            "Linux · ${review.session.fingerprint.take(8)} requests one approximate location.",
+            panel(sectionTitle("Review location"),
+                description("Opening the link on Linux shares coordinates with OpenStreetMap."),
+                info, locate, send, cancel),
+        )
     }
 
     private fun allowed() = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED

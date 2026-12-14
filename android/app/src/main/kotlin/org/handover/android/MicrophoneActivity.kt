@@ -21,7 +21,7 @@ class MicrophoneActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         microphone = MicrophoneControls(this)
-        setContentView(microphone)
+        showTool("Phone microphone", "Use this phone as a microphone on Linux.", microphone.panel)
     }
 
     override fun onPause() {
@@ -30,7 +30,8 @@ class MicrophoneActivity : Activity() {
     }
 }
 
-internal class MicrophoneControls(private val activity: Activity) : LinearLayout(activity) {
+internal class MicrophoneControls(private val activity: Activity) {
+    val panel: LinearLayout
     private val status: TextView
     private val start: Button
     private val mute: Button
@@ -40,28 +41,26 @@ internal class MicrophoneControls(private val activity: Activity) : LinearLayout
     private val audio by lazy { activity.getSystemService(AudioManager::class.java) }
 
     init {
-        status = TextView(activity).apply {
-            text = "Send microphone audio to your paired desktop while this screen is open."
-        }
+        status = activity.description("Leaving this screen stops audio sharing.")
         start = Button(activity).apply {
             text = "Start microphone"
             setOnClickListener { if (running) stopCapture() else if (!busy) begin() }
         }
         mute = Button(activity).apply {
             text = "Mute"
+            visibility = android.view.View.GONE
             isEnabled = false
             setOnClickListener {
                 muted = !muted
                 text = if (muted) "Unmute" else "Mute"
             }
         }
-        orientation = VERTICAL
-        gravity = android.view.Gravity.CENTER
-        addView(status)
-        addView(LinearLayout(activity).apply {
-            addView(start)
-            addView(mute)
-        })
+        panel = activity.panel(
+            activity.sectionTitle("Microphone"),
+            status,
+            activity.primary(start),
+            activity.secondary(mute),
+        )
     }
 
     fun stopCapture() {
@@ -91,9 +90,10 @@ internal class MicrophoneControls(private val activity: Activity) : LinearLayout
         running = true
         muted = false
         start.text = "Stop"
+        mute.visibility = android.view.View.VISIBLE
         mute.isEnabled = true
         status.text = "Starting microphone…"
-        keepScreenOn = true
+        panel.keepScreenOn = true
         Thread({
             try {
                 capture(transport, session)
@@ -103,10 +103,11 @@ internal class MicrophoneControls(private val activity: Activity) : LinearLayout
                 running = false
                 transport.sendTo(session, message())
                 activity.runOnUiThread {
-                    keepScreenOn = false
+                    panel.keepScreenOn = false
                     start.text = "Start microphone"
                     start.isEnabled = true
                     busy = false
+                    mute.visibility = android.view.View.GONE
                     mute.text = "Mute"
                     mute.isEnabled = false
                     status.text = "Microphone stopped. Check connection, permissions and call status before restarting."
