@@ -38,8 +38,8 @@ impl MessageArchive {
         apply_limit(&db, limit)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),
-            timeline_index: Default::default(),
-            media_index: Default::default(),
+            timeline_index: std::sync::Once::new(),
+            media_index: std::sync::Once::new(),
         }))
     }
     pub(crate) async fn settings(
