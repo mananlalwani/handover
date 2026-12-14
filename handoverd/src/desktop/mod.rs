@@ -34,10 +34,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 /// Spawns the in-process desktop notification and MPRIS bridge unless disabled
 /// via `HANDOVER_DISABLE_DESKTOP=1`. If no D-Bus session bus is reachable, the
 /// task retries quietly until shutdown without affecting the daemon.
-pub(crate) fn spawn(
-    host: DesktopHost,
-    mut shutdown: watch::Receiver<bool>,
-) -> tokio::task::JoinHandle<()> {
+pub(crate) fn spawn(host: DesktopHost, quit: watch::Sender<bool>) -> tokio::task::JoinHandle<()> {
+    let mut shutdown = quit.subscribe();
     tokio::spawn(async move {
         if disabled_from_env(std::env::var_os("HANDOVER_DISABLE_DESKTOP").as_deref()) {
             return;
@@ -112,7 +110,7 @@ pub(crate) fn spawn(
                     run(run_host, run_conn, run_rx),
                     run_media(media_host, address, media_rx),
                     run_messages(msg_host, msg_conn, msg_rx),
-                    run_tray(tray_host, tray_conn, tray_rx),
+                    run_tray(tray_host, tray_conn, tray_rx, quit.clone()),
                     run_call_media(call_host, call_conn, call_rx),
                     run_battery_alerts(battery_host, battery_conn, session_rx),
                 );

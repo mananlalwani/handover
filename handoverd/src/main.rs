@@ -246,11 +246,11 @@ async fn main() {
     let messaging_hub = MessagingHub::new();
     spawn_supervisor(Arc::clone(&state), events.clone(), messaging_hub.clone());
     let server = server.with_messaging(messaging_hub.clone());
-    let (desktop_shutdown, desktop_shutdown_rx) = tokio::sync::watch::channel(false);
+    let (desktop_shutdown, mut desktop_shutdown_rx) = tokio::sync::watch::channel(false);
     let desktop_task = Some(desktop::spawn(
         desktop::DesktopHost::new(Arc::clone(&state), events.clone())
             .with_messaging(messaging_hub.clone()),
-        desktop_shutdown_rx,
+        desktop_shutdown.clone(),
     ));
     tokio::select! {
         result = server.run() => {
@@ -258,6 +258,7 @@ async fn main() {
                 warn!(%error, "IPC server stopped");
             }
         }
+        _ = desktop_shutdown_rx.wait_for(|quit| *quit) => {}
         result = shutdown_signal() => {
             if let Err(error) = result {
                 warn!(%error, "failed to listen for shutdown signal");

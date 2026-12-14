@@ -8,6 +8,7 @@ Follow [README.md](../README.md#install) to install Handover and pair your phone
 - **Handover** (`handover-control` / `handover-gui`): pairing, notifications, file transfers, phone folders, calls, contacts, remote desktop, laptop audio, and clipboard history. Use `handover-gui --send` to share a file or URL.
 - **Handover Messages** (`handover-messages` / `handover-control --messages`): SMS/RCS conversations, search (`Ctrl+K` / `Ctrl+F`), drafts, reactions, quoted replies, attachments (up to 10 files, 50 MiB each), and local archive browsing.
 - **CLI** (`handoverctl`): run `handoverctl --help` or `man handoverctl` for all commands.
+- **Quit Handover** in the Linux tray stops the background service, including active connections and audio. Start it again with `systemctl --user start handoverd.service`. Quitting leaves autostart enabled for the next login.
 
 ## Google Messages
 

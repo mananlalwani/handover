@@ -124,6 +124,7 @@ pub(crate) async fn run_tray(
     host: DesktopHost,
     connection: Connection,
     mut shutdown: watch::Receiver<bool>,
+    quit: watch::Sender<bool>,
 ) {
     let shared = Arc::new(RwLock::new(SharedTray {
         revision: 1,
@@ -146,6 +147,7 @@ pub(crate) async fn run_tray(
         .at(
             MENU_PATH,
             TrayMenu {
+                quit,
                 host: host.clone(),
                 shared: Arc::clone(&shared),
             },
@@ -302,7 +304,7 @@ mod tests {
         assert!(one.audio_streaming);
 
         let children = menu::build_menu_children(&one);
-        assert_eq!(children.len(), 8);
+        assert_eq!(children.len(), 10);
 
         let pixmap = icon::render_tray_icon(true, false);
         assert_eq!(pixmap.len(), 1);

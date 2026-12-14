@@ -20,7 +20,10 @@ const MENU_SEND_CLIPBOARD: i32 = 6;
 const MENU_TOGGLE_AUDIO: i32 = 7;
 const MENU_RING_PHONE: i32 = 8;
 
-const MENU_ORDER: [i32; 8] = [
+const MENU_QUIT_SEPARATOR: i32 = 9;
+const MENU_QUIT: i32 = 10;
+
+const MENU_ORDER: [i32; 10] = [
     MENU_STATUS,
     MENU_OPEN_HANDOVER,
     MENU_OPEN_MESSAGES,
@@ -29,11 +32,14 @@ const MENU_ORDER: [i32; 8] = [
     MENU_SEND_CLIPBOARD,
     MENU_TOGGLE_AUDIO,
     MENU_RING_PHONE,
+    MENU_QUIT_SEPARATOR,
+    MENU_QUIT,
 ];
 
 type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
 pub(super) struct TrayMenu {
+    pub(super) quit: tokio::sync::watch::Sender<bool>,
     pub(super) host: DesktopHost,
     pub(super) shared: Arc<RwLock<SharedTray>>,
 }
@@ -128,7 +134,8 @@ fn props_for(id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
             menu_item_props(&label, true)
         }
         MENU_SEND_FILE => menu_item_props("Send File or Link…", true),
-        MENU_SEPARATOR => menu_separator_props(),
+        MENU_SEPARATOR | MENU_QUIT_SEPARATOR => menu_separator_props(),
+        MENU_QUIT => menu_item_props("Quit Handover", true),
         MENU_SEND_CLIPBOARD => {
             let label = match &summary.connected_device_name {
                 Some(name) => format!("Send Clipboard to {name}"),
@@ -297,6 +304,9 @@ impl TrayMenu {
             return;
         }
         match id {
+            MENU_QUIT => {
+                let _ = self.quit.send(true);
+            }
             MENU_OPEN_HANDOVER => launch_ui(&[]),
             MENU_OPEN_MESSAGES => launch_ui(&["--messages"]),
             MENU_SEND_FILE => launch_ui(&["--send"]),
@@ -342,5 +352,36 @@ impl TrayMenu {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quit_is_available_offline_and_only_responds_to_clicks() {
+        let (quit, mut shutdown) = tokio::sync::watch::channel(false);
+        let (events, _) = tokio::sync::broadcast::channel(8);
+        let menu = TrayMenu {
+            quit,
+            host: DesktopHost::new(Arc::default(), events),
+            shared: Arc::new(RwLock::new(SharedTray {
+                revision: 1,
+                summary: None,
+            })),
+        };
+        assert_eq!(MENU_ORDER.last(), Some(&MENU_QUIT));
+        assert_eq!(
+            menu.get_property(MENU_QUIT, "label"),
+            to_owned_value(Value::from("Quit Handover"))
+        );
+        assert!(bool::try_from(menu.get_property(MENU_QUIT, "enabled")).unwrap());
+        menu.event(MENU_QUIT, "hovered", Value::from(0), 0);
+        assert!(!shutdown.has_changed().unwrap());
+        menu.event(MENU_QUIT, "clicked", Value::from(0), 0);
+        assert!(*shutdown.borrow_and_update());
+        menu.event_group(vec![(MENU_QUIT, "clicked".into(), OwnedValue::from(0), 0)]);
+        assert!(shutdown.has_changed().unwrap());
     }
 }
