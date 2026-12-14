@@ -290,6 +290,7 @@ class NotificationForwardingInstrumentedTest {
             val forwarded = requireNotNull(HandoverNotificationService.snapshot(context, posted))
             val action = forwarded.actions.single()
             assertEquals("Mark read", action.label)
+            assertEquals(forwarded.actions, requireNotNull(HandoverNotificationService.snapshot(context, posted)).actions)
             assertEquals(intent, NotificationOpens.resolveAction(posted, action.id))
             assertNull(NotificationOpens.resolveAction(posted, "1"))
             val replacement = Notification.Action.Builder(icon, "Delete", intent).build()
@@ -353,13 +354,20 @@ class NotificationForwardingInstrumentedTest {
 
             shell("input keyevent KEYCODE_SLEEP")
             awaitCondition("Emulator did not lock") { keyguard.isKeyguardLocked }
-            assertEquals(posted.actions, requireNotNull(snapshot()).actions)
+            // A delayed onNotificationPosted can invalidate the first snapshot's IDs.
+            // Exercise the current action so a stale ID alone cannot satisfy this check.
+            val locked = requireNotNull(snapshot())
+            assertEquals(posted.key, locked.key)
+            val lockedReply = locked.actions.single()
+            assertEquals("Reply", lockedReply.label)
+            assertFalse(HandoverNotificationService.invokeAction(locked.key, lockedReply.id))
             assertFalse(HandoverNotificationService.invokeAction(posted.key, reply.id))
             assertFalse(HandoverNotificationService.reply(posted.key, "while locked"))
 
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
             awaitCondition("Emulator did not unlock") { !keyguard.isKeyguardLocked }
+            assertTrue(HandoverNotificationService.invokeAction(locked.key, lockedReply.id))
             assertTrue(HandoverNotificationService.reply(posted.key, "after unlock"))
         } finally {
             shell("input keyevent KEYCODE_WAKEUP")
