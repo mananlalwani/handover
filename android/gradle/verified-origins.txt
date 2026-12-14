@@ -538,6 +538,7 @@ a0f7f315c9f60b53458cc1e034a7c55e17619ce7db51db43efb7d3cdacbb5c6c  https://repo.m
 5c876ef7e1ee07dd30721c43b46ead8eda23ce2b22260e70f933cbe004e80607  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/atomicfu/0.22.0/atomicfu-0.22.0.module
 2da073727f3ab5e5584e74c12e11519c908ae2dfaf6aeb25ded42b6682297882  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/atomicfu-jvm/0.22.0/atomicfu-jvm-0.22.0.jar
 35070f923ce69f87c6f90e5305720e2704409b69a2374492ac45be70075ee49a  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/atomicfu-jvm/0.22.0/atomicfu-jvm-0.22.0.module
+ab2614855fba66aa8a42514dbe3d5a884315ffe1ed63f5932e710a8006245ce1  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.6.4/kotlinx-coroutines-bom-1.6.4.pom
 4e5d1900e6379ef3f5970d04a8f30529adc82f859e8cc107c21ce8149ef666c4  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.7.3/kotlinx-coroutines-bom-1.7.3.pom
 1239e9dbe1397cd5971342956b2511bc3ace7b641842e4372a088dcfa8b9ad55  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.8.0/kotlinx-coroutines-bom-1.8.0.pom
 bea5511e9001f2c593ab5080df131b219ab5e2085cc5979ce583eacd4946fd78  https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.9.0/kotlinx-coroutines-bom-1.9.0.pom
@@ -561,6 +562,7 @@ de23b114b3e4119a8fe6eb17bed5a3852816698bace67071579d6d927ebb080a  https://repo.m
 4a3ffc4a4edcfec2cb5d619922706a9407161798571939f854dfda73e4e17cc8  https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.11.0-M2/junit-bom-5.11.0-M2.pom
 8a5e98d131de7d7aadb1ee88bfd86d66e62a7c2e2a4074a3b2498b03d236eb64  https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.14.4/junit-bom-5.14.4.module
 5706e8f29a0a07f56efbbea4a0670793414194bb8d24d8143ba1e787a2f32856  https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.14.4/junit-bom-5.14.4.pom
+ab137ba5a8e32c9b066bf9126a1c76dd5614b724ba5c0b02549772b5e9f4cf1f  https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.9.2/junit-bom-5.9.2.module
 2ed07d65845131f5336a86476c9a4056b59d0b58b9815ab3679bb0f36f35f705  https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.9.2/junit-bom-5.9.2.pom
 20522549056e9e50aa35ef0b445a2e47a53d06be0b0a9467d704e2483ffb049a  https://repo.maven.apache.org/maven2/org/jvnet/staxex/stax-ex/1.8.1/stax-ex-1.8.1.jar
 8fc84f36ce6da6ce8c893b6538199a7f69a69a0706d9b17a3ee6a3a09452eed6  https://repo.maven.apache.org/maven2/org/jvnet/staxex/stax-ex/1.8.1/stax-ex-1.8.1.pom
