@@ -115,6 +115,20 @@ class NotificationForwardingInstrumentedTest {
     }
 
     @Test
+    fun pickerReusesUnchangedIconsAndInvalidatesUpdatedPackages() {
+        val settings = NotificationForwarding(context)
+        val apps = settings.apps()
+        val current = apps.single { it.packageName == context.packageName }
+        val reopened = settings.apps(apps).single { it.packageName == context.packageName }
+        assertTrue(current === reopened)
+        val obsolete = current.copy(source = "old install")
+        val refreshed = settings.apps(listOf(obsolete)).single { it.packageName == context.packageName }
+        assertFalse(refreshed === obsolete)
+        assertEquals(current.source, refreshed.source)
+        assertEquals(current.label, refreshed.label)
+    }
+
+    @Test
     fun bulkChoicesApplyToAllAppsWhileSearchingAndSurviveReload() {
         val preferences = context.getSharedPreferences("notification_forwarding", Context.MODE_PRIVATE)
         val previous = preferences.getStringSet("blocked_packages", emptySet()).orEmpty().toSet()
@@ -147,10 +161,17 @@ class NotificationForwardingInstrumentedTest {
                     }
                 }
                 openPicker()
+                var detached = false
                 scenario.onActivity { activity ->
                     val toggle = views(activity.window.decorView).filterIsInstance<Switch>()
                         .first { it.tag == context.packageName }
                     val row = toggle.parent as View
+                    row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) = Unit
+                        override fun onViewDetachedFromWindow(v: View) { detached = true }
+                    })
+                    views(activity.window.decorView).filterIsInstance<EditText>()
+                        .first { it.hint.toString() == "Search apps" }.setText(context.packageName.uppercase())
                     assertNotNull(views(row).filterIsInstance<ImageView>().single().drawable)
                     val label = views(row).filterIsInstance<TextView>().first { it.text.toString() == context.applicationInfo.loadLabel(context.packageManager).toString() }
                     val packageLabel = views(row).filterIsInstance<TextView>()
@@ -159,6 +180,11 @@ class NotificationForwardingInstrumentedTest {
                     assertTrue(label.typeface.isBold)
                 }
                 click("Block all")
+                scenario.onActivity { activity ->
+                    assertFalse("Equivalent searches and bulk updates keep the row attached", detached)
+                    assertFalse(views(activity.window.decorView).filterIsInstance<Switch>()
+                        .first { it.tag == context.packageName }.isChecked)
+                }
                 assertTrue("Bulk block includes apps outside the search", apps.all { !settings.isAllowed(it.packageName) })
                 assertTrue("Future apps keep the documented default", settings.isAllowed("org.handover.uninstalled.fixture"))
                 scenario.recreate()

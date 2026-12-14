@@ -40,22 +40,31 @@ internal class NotificationForwarding(context: Context) {
     fun blockedPackages(): Set<String> =
         preferences.getStringSet("blocked_packages", emptySet()).orEmpty()
 
-    data class App(val packageName: String, val label: String, val icon: Drawable)
+    data class App(val packageName: String, val label: String, val source: String?, val icon: Drawable)
 
     /** Launcher apps plus notification senders, including apps without a launcher. */
-    fun apps(): List<App> {
+    fun apps(previous: List<App> = emptyList()): List<App> {
+        val old = previous.associateBy { it.packageName }
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val packages = pm.queryIntentActivities(launcher, 0).map { it.activityInfo.packageName }.toMutableSet()
+        val launchers = pm.queryIntentActivities(launcher, 0).associate {
+            it.activityInfo.packageName to it.activityInfo.applicationInfo
+        }
+        val packages = launchers.keys.toMutableSet()
         packages += preferences.getStringSet("known_packages", emptySet()).orEmpty()
         packages += blockedPackages()
         packages += HandoverNotificationService.activePackages()
         return packages.map { packageName ->
-            val label = runCatching {
-                pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-            }.getOrDefault(packageName)
-            val icon = runCatching { pm.getApplicationIcon(packageName) }.getOrElse { pm.defaultActivityIcon }
-            App(packageName, label, icon)
+            val info = launchers[packageName] ?: runCatching { pm.getApplicationInfo(packageName, 0) }.getOrNull()
+            val label = info?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+            val name = label ?: packageName
+            val existing = old[packageName]
+            if (existing != null && existing.source == info?.sourceDir && existing.label == name) {
+                existing
+            } else {
+                val icon = info?.let { runCatching { pm.getApplicationIcon(it) }.getOrNull() }
+                App(packageName, name, info?.sourceDir, icon ?: pm.defaultActivityIcon)
+            }
         }.sortedWith(compareBy<App> { it.label.lowercase() }.thenBy { it.packageName })
     }
 }

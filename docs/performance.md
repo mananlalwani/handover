@@ -55,3 +55,19 @@ Run `adb -s "$SERIAL" shell dumpsys gfxinfo org.handover.android framestats`.
 Inspect the app thread and the `Handover.home` and `Handover.notificationRows`
 sections in Perfetto. The emulator is useful for catching regressions, but its
 frame times and memory use should not be extrapolated to physical phones.
+
+### Notification picker
+
+On an unpaired emulator, open Notifications, wait for the app rows, go back and
+repeat five times without restarting the process. In the Android trace compare
+`Handover.notificationApps` on the worker thread for the first and later visits.
+It measures package discovery, label lookup, sorting and any required icon loads.
+It excludes page layout and painting. The first visit loads icons while later
+visits can reuse them.
+
+For a cold comparison, restart the app for each visit and alternate builds.
+Measure from the first touch event on Notifications to the end of the first
+`Handover.notificationRows` span, then to the end of the last span. These measure
+row construction. Inspect the corresponding frame timeline separately to see
+when the results reached the display. Keep the launcher apps, notification
+senders and search text the same across runs.

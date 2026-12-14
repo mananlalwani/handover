@@ -1,6 +1,5 @@
 package org.handover.android
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
@@ -12,11 +11,18 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import java.util.concurrent.CompletableFuture
 
 internal fun MainActivity.openNotificationForwarding() {
     reopenNotifications?.let { it(); return }
     val activity = this
     val settings = NotificationForwarding(this)
+    // Overlap package discovery with page construction, only after the user opens it.
+    fun scan(previous: List<NotificationForwarding.App>) = CompletableFuture.supplyAsync {
+        android.os.Trace.beginSection("Handover.notificationApps")
+        try { runCatching { settings.apps(previous) } } finally { android.os.Trace.endSection() }
+    }
+    val initialScan = scan(emptyList())
     val ink = palette.onSurface
     val muted = palette.onSurfaceVariant
     val search = EditText(this).apply {
@@ -71,6 +77,8 @@ internal fun MainActivity.openNotificationForwarding() {
     var binding = false
     var generation = 0
     var complete = false
+    var displayed = emptyList<NotificationForwarding.App>()
+    val switches = mutableListOf<Switch>()
     fun updateSummary() {
         val blocked = settings.blockedPackages()
         val allowed = apps.count { it.packageName !in blocked }
@@ -83,10 +91,19 @@ internal fun MainActivity.openNotificationForwarding() {
         val filtered = apps.filter {
             it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
         }
-        rows.removeAllViews()
         updateSummary()
         matches.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
         matches.text = "${filtered.size} matching apps"
+        more.visibility = if (filtered.size > limit) View.VISIBLE else View.GONE
+        val visible = filtered.take(limit)
+        if (complete && visible == displayed) return
+        // Keep the common prefix mounted, including all previous rows on Show more.
+        var keep = 0
+        while (keep < minOf(switches.size, visible.size) && displayed[keep] == visible[keep]) keep++
+        val children = (keep * 2 - 1).coerceAtLeast(0) // one divider between rows
+        if (rows.childCount > children) rows.removeViews(children, rows.childCount - children)
+        switches.subList(keep, switches.size).clear()
+        displayed = visible
         if (filtered.isEmpty()) {
             rows.addView(TextView(activity).apply {
                 text = "No matching apps."
@@ -96,20 +113,21 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         complete = false
         val current = ++generation
-        val end = minOf(filtered.size, limit)
+        val end = visible.size
         fun appendBatch(start: Int) {
             if (current != generation || pageHost.getChildAt(0) !== page) return
             val stop = minOf(start + 8, end)
             android.os.Trace.beginSection("Handover.notificationRows")
             try {
                 for (index in start until stop) {
-                    val app = filtered[index]
+                    val app = visible[index]
                     if (index > 0) rows.addView(View(activity).apply {
                         setBackgroundColor(palette.divider)
                     }, LinearLayout.LayoutParams(-1, activity.dp(1)).apply { marginStart = activity.dp(56) })
                     cached.get(app.packageName)?.let { (row, toggle) ->
                         binding = true
                         try { toggle.isChecked = settings.isAllowed(app.packageName) } finally { binding = false }
+                        switches.add(toggle)
                         rows.addView(row)
                     } ?: run {
                         val toggle = Switch(activity).apply {
@@ -157,6 +175,7 @@ internal fun MainActivity.openNotificationForwarding() {
                             isFocusable = false
                             setOnClickListener { toggle.performClick() }
                         }
+                        switches.add(toggle)
                         cached.put(app.packageName, row to toggle)
                         rows.addView(row, LinearLayout.LayoutParams(-1, -2))
                     }
@@ -164,11 +183,20 @@ internal fun MainActivity.openNotificationForwarding() {
             } finally { android.os.Trace.endSection() }
             if (stop < end) rows.postOnAnimation { appendBatch(stop) } else complete = true
         }
-        appendBatch(0)
-        more.visibility = if (filtered.size > limit) View.VISIBLE else View.GONE
+        appendBatch(keep)
     }
-    allowAll.setOnClickListener { settings.setAllowed(apps.map { it.packageName }, true); render() }
-    blockAll.setOnClickListener { settings.setAllowed(apps.map { it.packageName }, false); render() }
+    fun setAll(allowed: Boolean) {
+        settings.setAllowed(apps.map { it.packageName }, allowed)
+        binding = true
+        try {
+            switches.forEach { it.isChecked = allowed }
+        } finally {
+            binding = false
+        }
+        updateSummary()
+    }
+    allowAll.setOnClickListener { setAll(true) }
+    blockAll.setOnClickListener { setAll(false) }
     more.setOnClickListener { limit += 100; render() }
     search.addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -179,7 +207,7 @@ internal fun MainActivity.openNotificationForwarding() {
         override fun afterTextChanged(s: Editable?) = Unit
     })
     var loading = false
-    fun open() {
+    fun open(initial: CompletableFuture<Result<List<NotificationForwarding.App>>>? = null) {
         access.text = if (HandoverNotificationService.isEnabled(activity)) {
             "Notification access is on. Changes are saved automatically."
         } else {
@@ -194,17 +222,14 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         if (loading) return
         loading = true
-        Thread {
-            val result = runCatching { settings.apps() }
+        (initial ?: scan(apps)).thenAccept { result ->
             runOnUiThread {
                 loading = false
                 if (isFinishing || isDestroyed || pageHost.getChildAt(0) !== page) return@runOnUiThread
                 result.onSuccess { fresh ->
                     // Always recheck installed apps and senders on reopen, but keep an
                     // unchanged list attached instead of inflating all its views again.
-                    if (apps.isNotEmpty() && apps.size == fresh.size && apps.indices.all { i ->
-                            apps[i].packageName == fresh[i].packageName && apps[i].label == fresh[i].label
-                        }) {
+                    if (apps.isNotEmpty() && apps == fresh) {
                         updateSummary()
                     } else {
                         cached.evictAll()
@@ -213,8 +238,8 @@ internal fun MainActivity.openNotificationForwarding() {
                     }
                 }.onFailure { summary.text = "Could not load apps. Reopen Notifications to try again." }
             }
-        }.start()
+        }
     }
-    reopenNotifications = ::open
-    open()
+    reopenNotifications = { open() }
+    open(initialScan)
 }
