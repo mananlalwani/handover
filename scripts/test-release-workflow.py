@@ -69,7 +69,11 @@ class AndroidPublicationTest(unittest.TestCase):
         signer = "Signer #1 certificate SHA-256 digest: " + verifier["CERTIFICATE"]
         package = "package: name='org.handover.android' versionCode='69' versionName='0.5.3'"
         check(signer, package, "0.5.3", 69)
-        for certs in ("", "Signer #1 certificate SHA-256 digest: " + "0" * 64,
+        modern = signer.replace("Signer #1", "V2 Signer:")
+        check(modern, package, "0.5.3", 69)
+        for certs in ("", modern + "\n" + signer, modern.replace(verifier["CERTIFICATE"], "0" * 64),
+                      signer + "\n" + modern.replace("V2", "Unknown"),
+                      "Signer #1 certificate SHA-256 digest: " + "0" * 64,
                       signer + "\n" + signer.replace("#1", "#2")):
             with self.assertRaises(ValueError):
                 check(certs, package, "0.5.3", 69)

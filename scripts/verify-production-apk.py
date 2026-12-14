@@ -12,8 +12,12 @@ CERTIFICATE = "39ea07656f55c15d3fb5cbfd99e28fc6886a9a11c73cf7fee3b2c1b8ffea2234"
 
 
 def check_identity(certs, badging, version, code):
-    digests = re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\S+)$", certs, re.M)
-    if [value.lower() for value in digests] != [CERTIFICATE]:
+    # Build Tools 37 labels certificates by signature scheme. Count all
+    # certificate lines first so an unknown second signer cannot be ignored.
+    lines = [line for line in certs.splitlines() if "certificate SHA-256 digest:" in line]
+    if len(lines) != 1 or not re.fullmatch(
+        rf"(?:Signer #1|V[23] Signer:) certificate SHA-256 digest: {CERTIFICATE}", lines[0], re.I
+    ):
         raise ValueError("Expected exactly one production signing certificate")
     package, = (line for line in badging.splitlines() if line.startswith("package:"))
     fields = dict(re.findall(r"(\w+)='([^']*)'", package))
