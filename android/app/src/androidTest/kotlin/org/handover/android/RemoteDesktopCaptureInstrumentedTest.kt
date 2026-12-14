@@ -10,6 +10,37 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RemoteDesktopCaptureInstrumentedTest {
+    @Test fun captureChoicesAreVisibleBeforeKeyboardSetupAndCancelGrantsNothing() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val request = RemoteDesktopCapture.Request("consent-ui", "Test desktop", { _, _ -> }, {}, {})
+        assertNotNull(RemoteDesktopCapture.register(context, request))
+        try {
+            val intent = Intent(context, RemoteDesktopConsentActivity::class.java).putExtra("session_id", request.sessionId)
+            androidx.test.core.app.ActivityScenario.launch<RemoteDesktopConsentActivity>(intent).use { scenario ->
+                scenario.onActivity { activity ->
+                    fun views(view: android.view.View): List<android.view.View> = buildList {
+                        add(view)
+                        if (view is android.view.ViewGroup) {
+                            for (index in 0 until view.childCount) addAll(views(view.getChildAt(index)))
+                        }
+                    }
+                    val all = views(activity.window.decorView)
+                    fun button(label: String) = all.filterIsInstance<android.widget.Button>().single { it.text == label }
+                    assertTrue(button("Share entire screen").isShown)
+                    assertFalse(button("Select keyboard").isShown)
+                    assertTrue(all.filterIsInstance<android.widget.CheckBox>().none { it.isChecked })
+                    button("Keyboard settings").performClick()
+                    assertTrue(button("Select keyboard").isShown)
+                    button("Cancel").performClick()
+                }
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertNull(RemoteDesktopCapture.currentId())
+        } finally {
+            RemoteDesktopCapture.finish(request.sessionId, "closed")
+        }
+    }
+
     @Test fun consentIsSingleUseAndStaleSessionsCannotClaimOrStopReplacement() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val states = mutableListOf<String>()

@@ -134,7 +134,11 @@ async fn send_drop(
 }
 
 fn install_drop(picture: &gtk::Picture, session: String) -> gtk::Label {
-    let label = gtk::Label::new(Some("Drop one file here to send it to the phone"));
+    let label = gtk::Label::new(None);
+    label.set_visible(false);
+    label.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
+    label.add_css_class("caption");
+    label.set_margin_bottom(6);
     label.set_wrap(true);
     let target = gtk::DropTarget::new(
         gtk::gdk::FileList::static_type(),
@@ -200,6 +204,43 @@ fn install_drop(picture: &gtk::Picture, session: String) -> gtk::Label {
     label
 }
 
+fn toggle_fullscreen(window: &adw::ApplicationWindow) {
+    if window.is_fullscreen() {
+        window.unfullscreen();
+    } else {
+        window.fullscreen();
+    }
+}
+
+fn install_scroll(picture: &gtk::Picture, output: std::sync::mpsc::SyncSender<String>) {
+    use gtk::EventControllerScrollFlags as Flags;
+    let scroll = gtk::EventControllerScroll::new(Flags::VERTICAL | Flags::DISCRETE);
+    let last = std::cell::Cell::new(None::<std::time::Instant>);
+    // Some backends omit pointer coordinates from wheel events.
+    let pointer = std::rc::Rc::new(std::cell::Cell::new(None));
+    let motion = gtk::EventControllerMotion::new();
+    let current = pointer.clone();
+    motion.connect_enter(move |_, x, y| current.set(Some((x, y))));
+    let current = pointer.clone();
+    motion.connect_motion(move |_, x, y| current.set(Some((x, y))));
+    let current = pointer.clone();
+    motion.connect_leave(move |_| current.set(None));
+    picture.add_controller(motion);
+    let weak = picture.downgrade();
+    scroll.connect_scroll(move |_, _, dy| {
+        let position = pointer.get().and_then(|(x, y)| point(&weak.upgrade()?, x, y));
+        let Some((x, y)) = position else { return gtk::glib::Propagation::Proceed; };
+        if dy != 0.0 && last.get().is_none_or(|t| t.elapsed().as_millis() >= 150) {
+            let start = y.clamp(0.25, 0.75);
+            let end = start - dy.signum() * 0.22;
+            let command = serde_json::json!({"action":"swipe", "x":x, "y":start, "end_x":x, "end_y":end, "duration_ms":140});
+            if output.try_send(command.to_string()).is_ok() { last.set(Some(std::time::Instant::now())); }
+        }
+        gtk::glib::Propagation::Stop
+    });
+    picture.add_controller(scroll);
+}
+
 pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("org.handover.PhoneViewer")
@@ -208,16 +249,67 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
     app.connect_activate(move |app| {
         let window = adw::ApplicationWindow::builder().application(app).title("Phone screen")
             .default_width(400).default_height(760).build();
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let status = gtk::Label::new(Some(if control { "Control approved on phone" } else { "View only" }));
-        content.append(&status);
+        let toolbar = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        let title = adw::WindowTitle::new("Phone screen", if control { "Control approved" } else { "View only" });
+        header.set_title_widget(Some(&title));
+        let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+        stop.set_tooltip_text(Some("Stop sharing"));
+        let weak = window.downgrade();
+        stop.connect_clicked(move |_| {
+            if let Some(window) = weak.upgrade() { window.close(); }
+        });
+        header.pack_start(&stop);
+        let fullscreen = gtk::Button::from_icon_name("view-fullscreen-symbolic");
+        fullscreen.set_tooltip_text(Some("Full screen (F11)"));
+        let weak = window.downgrade();
+        fullscreen.connect_clicked(move |_| {
+            if let Some(window) = weak.upgrade() { toggle_fullscreen(&window); }
+        });
+        header.pack_end(&fullscreen);
+        toolbar.add_top_bar(&header);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let picture = gtk::Picture::new();
         picture.set_content_fit(gtk::ContentFit::Contain);
-        picture.set_focusable(true);
+        picture.set_can_shrink(true);
+        picture.set_focusable(control);
         picture.set_hexpand(true);
         picture.set_vexpand(true);
         content.append(&picture);
-        if let Some(id)=session.clone(){content.append(&install_drop(&picture,id));}
+        if let Some(id) = session.clone() {
+            content.append(&install_drop(&picture,id));
+        }
+        toolbar.set_content(Some(&content));
+        let bars = toolbar.downgrade();
+        window.connect_fullscreened_notify(move |window| {
+            if let Some(bars) = bars.upgrade() {
+                let full = window.is_fullscreen();
+                bars.set_reveal_top_bars(!full);
+                bars.set_reveal_bottom_bars(!full);
+                fullscreen.set_icon_name(if full { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+                fullscreen.set_tooltip_text(Some(if full { "Leave full screen (F11)" } else { "Full screen (F11)" }));
+            }
+        });
+        let motion = gtk::EventControllerMotion::new();
+        let bars = toolbar.downgrade();
+        let weak = window.downgrade();
+        motion.connect_motion(move |_, _, y| {
+            if let Some(window) = weak.upgrade() && window.is_fullscreen() && let Some(bars) = bars.upgrade() {
+                bars.set_reveal_top_bars(y <= 4.0 || (bars.reveals_top_bars() && y < 64.0));
+            }
+        });
+        window.add_controller(motion);
+        let shortcuts = gtk::EventControllerKey::new();
+        shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = window.downgrade();
+        shortcuts.connect_key_pressed(move |_, key, _, _| {
+            if let Some(window) = weak.upgrade() && (key == gtk::gdk::Key::F11 || (window.is_fullscreen() && key == gtk::gdk::Key::Escape)) {
+                toggle_fullscreen(&window);
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        window.add_controller(shortcuts);
         let (commands, receiver) = std::sync::mpsc::sync_channel::<String>(8);
         std::thread::spawn(move || {
             let mut output = std::io::stdout().lock();
@@ -227,7 +319,17 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
         });
         if control {
             let fingers = gtk::CheckButton::with_label("Use two fingers for swipes");
-            content.append(&fingers);
+            let options = gtk::Box::new(gtk::Orientation::Vertical, 10);
+            options.set_margin_top(10);
+            options.set_margin_bottom(10);
+            options.set_margin_start(10);
+            options.set_margin_end(10);
+            options.append(&fingers);
+            let popover = gtk::Popover::new();
+            popover.set_child(Some(&options));
+            let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Gestures and keyboard").popover(&popover).build();
+            header.pack_end(&more);
+            install_scroll(&picture, commands.clone());
             let drag = gtk::GestureDrag::new();
             let origin = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
             let geometry = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
@@ -290,8 +392,8 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
                 gtk::glib::Propagation::Stop
             });
             picture.add_controller(keys);
-            let hint = gtk::Label::new(Some("Click to tap · Drag to swipe · Right-click to hold"));
-            content.append(&hint);
+            let hint = gtk::Label::new(Some("Click to tap · Right-click to hold\nDrag to swipe · Wheel to scroll"));
+            options.append(&hint);
             let zoom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             for (label, scale) in [("Pinch in", 0.5), ("Pinch out", 2.0)] {
                 let button = gtk::Button::with_label(label);
@@ -299,8 +401,9 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
                 button.connect_clicked(move |_| { let _ = output.try_send(format!(r#"{{"action":"pinch","x":0.5,"y":0.5,"scale":{scale}}}"#)); });
                 zoom.append(&button);
             }
-            content.append(&zoom);
-            let text = gtk::Entry::builder().placeholder_text("Text · Select Handover remote keyboard on phone").build();
+            options.append(&zoom);
+            let text = gtk::Entry::builder().placeholder_text("Type text and press Enter").build();
+            options.append(&gtk::Label::new(Some("Select Handover keyboard on phone")));
             let output = commands.clone();
             text.connect_activate(move |entry| {
                 let value = entry.text();
@@ -309,7 +412,7 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
                     entry.set_text("");
                 }
             });
-            content.append(&text);
+            options.append(&text);
             let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             for (label, action) in [("Back", "back"), ("Home", "home"), ("Recents", "recents")] {
                 let button = gtk::Button::with_label(label);
@@ -317,18 +420,16 @@ pub(crate) fn run(control: bool, session: Option<String>) -> gtk::glib::ExitCode
                 button.connect_clicked(move |_| { let _ = output.try_send(format!(r#"{{"action":"{action}"}}"#)); });
                 actions.append(&button);
             }
-            content.append(&actions);
+            actions.add_css_class("toolbar");
+            actions.set_homogeneous(true);
+            toolbar.add_bottom_bar(&actions);
         }
-        let stop = gtk::Button::with_label("Stop sharing");
-        let weak = window.downgrade();
-        stop.connect_clicked(move |_| { if let Some(window) = weak.upgrade() { window.close(); } });
-        content.append(&stop);
-        window.set_content(Some(&content));
+        window.set_content(Some(&toolbar));
         let (frames, receiver) = async_channel::bounded(1);
         std::thread::spawn(move || {
             let mut input = std::io::stdin().lock();
             while let Ok(bytes) = png_frame(&mut input) {
-                if frames.send_blocking(bytes).is_err() {
+                if frames.force_send(bytes).is_err() {
                     break;
                 }
             }

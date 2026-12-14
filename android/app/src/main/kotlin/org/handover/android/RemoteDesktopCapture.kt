@@ -21,9 +21,7 @@ import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.view.View
 
 /** In-process consent handoff. Capture grants are single-use and never persisted. */
 internal object RemoteDesktopCapture {
@@ -181,6 +179,7 @@ internal object RemoteDesktopCapture {
 /** Non-exported UI: only the user can grant the Android capture permission. */
 class RemoteDesktopConsentActivity : Activity() {
     private var sessionId = ""
+    private var enableControl: Button? = null
     private var control: CheckBox? = null
     private var audio: CheckBox? = null
 
@@ -192,94 +191,98 @@ class RemoteDesktopConsentActivity : Activity() {
             finish()
             return
         }
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 48, 24, 24)
+        fun option(label: String) = CheckBox(this).apply {
+            text = label
+            textSize = 15f
+            minHeight = dp(48)
+            setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(palette.disabledText, palette.onSurface),
+            ))
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.primary)
         }
-        layout.addView(
-            TextView(this).apply {
-                text = "Share your screen with ${request.peerName}. You can stop sharing from the notification."
-                textSize = 18f
-            },
-        )
-        control = CheckBox(this).apply {
-            text = "Allow gestures, navigation, and keyboard input"
-            isEnabled = RemotePhoneInputService.active != null
-        }
-        layout.addView(control)
-        if (request.audio != null) {
-            audio = CheckBox(this).apply {
-                text = "Include eligible media and game audio from all apps when sharing the entire screen. Apps may block audio."
-                setOnCheckedChangeListener { box, enabled ->
-                    if (enabled && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        box.isChecked = false
-                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
+        fun action(label: String, click: () -> Unit) = secondary(Button(this).apply {
+            text = label
+            setOnClickListener { click() }
+        })
+
+        val sections = mutableListOf<View>()
+        if (Build.VERSION.SDK_INT >= 34) {
+            sections += panel(
+                sectionTitle("View only"),
+                description("Choose a single app or your screen. Control and audio stay off."),
+                primary(Button(this).apply {
+                    text = "Choose an app or screen · view only"
+                    setOnClickListener {
+                        val manager = getSystemService(MediaProjectionManager::class.java)
+                        startActivityForResult(manager.createScreenCaptureIntent(), 82)
                     }
+                }),
+            )
+        }
+        val input = option("Allow gestures, navigation and keyboard input")
+        control = input
+        val options = mutableListOf<View>(sectionTitle("Entire screen"), input)
+        if (request.audio != null) {
+            val sound = option("Include media and game audio from all apps that allow it")
+            audio = sound
+            sound.setOnCheckedChangeListener { box, enabled ->
+                if (enabled && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    box.isChecked = false
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
                 }
             }
-            layout.addView(audio)
+            options += sound
         }
-        layout.addView(
-            Button(this).apply {
-                text = "Enable phone control in Android settings"
-                setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            },
-        )
-        layout.addView(
-            Button(this).apply {
-                text = "Set up remote keyboard for text and shortcuts"
-                setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-            },
-        )
-        layout.addView(
-            Button(this).apply {
-                text = "Select keyboard"
-                setOnClickListener {
-                    getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-                }
-            },
-        )
-        if (Build.VERSION.SDK_INT >= 34) {
-            layout.addView(Button(this).apply {
-                text = "Choose an app or screen · view only"
-                setOnClickListener {
-                    val manager = getSystemService(MediaProjectionManager::class.java)
-                    startActivityForResult(manager.createScreenCaptureIntent(), 82)
-                }
-            })
+        val setup = action("Enable phone control in Android settings") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        layout.addView(
-            Button(this).apply {
-                text = "Share entire screen"
-                setOnClickListener {
-                    val manager = getSystemService(MediaProjectionManager::class.java)
-                    val intent = if (Build.VERSION.SDK_INT >= 34) {
-                        manager.createScreenCaptureIntent(
-                            MediaProjectionConfig.createConfigForDefaultDisplay(),
-                        )
-                    } else {
-                        manager.createScreenCaptureIntent()
-                    }
-                    startActivityForResult(intent, 81)
+        enableControl = setup
+        options += setup
+        options += primary(Button(this).apply {
+            text = "Share entire screen"
+            setOnClickListener {
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                val capture = if (Build.VERSION.SDK_INT >= 34) {
+                    manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                } else {
+                    manager.createScreenCaptureIntent()
                 }
-            },
-        )
-        layout.addView(
-            Button(this).apply {
-                text = "Cancel"
-                setOnClickListener {
-                    RemoteDesktopCapture.cancel(sessionId)
-                    finish()
-                }
-            },
-        )
-        setContentView(ScrollView(this).apply { addView(layout) })
+                startActivityForResult(capture, 81)
+            }
+        })
+        sections += panel(*options.toTypedArray())
+        sections += action("Cancel") {
+            RemoteDesktopCapture.cancel(sessionId)
+            finish()
+        }
+        val keyboard = action("Set up remote keyboard") {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        }
+        val select = action("Select keyboard") {
+            getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+        }
+        keyboard.visibility = View.GONE
+        select.visibility = View.GONE
+        val expand = secondary(Button(this).apply {
+            text = "Keyboard settings"
+            setOnClickListener {
+                val open = keyboard.visibility == View.GONE
+                keyboard.visibility = if (open) View.VISIBLE else View.GONE
+                select.visibility = keyboard.visibility
+                text = if (open) "Hide keyboard settings" else "Keyboard settings"
+            }
+        })
+        sections += panel(expand, keyboard, select)
+        showTool("Share phone screen", "Share with ${request.peerName}. Stop sharing from the notification.", *sections.toTypedArray())
     }
 
     override fun onResume() {
         super.onResume()
-        control?.isEnabled = RemotePhoneInputService.active != null
-        if (RemotePhoneInputService.active == null) control?.isChecked = false
+        val enabled = RemotePhoneInputService.active != null
+        enableControl?.visibility = if (enabled) View.GONE else View.VISIBLE
+        control?.isEnabled = enabled
+        if (!enabled) control?.isChecked = false
     }
 
     @Deprecated("Activity result API used consistently with the existing native activity")

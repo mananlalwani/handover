@@ -163,7 +163,7 @@ async fn run(
     result
 }
 // Ignore late duplicates and wraparound. A gap requests recovery on the
-// next two-second tick, bounding feedback even on a lossy link.
+// next half-second tick, bounding feedback even on a lossy link.
 #[derive(Default)]
 struct VideoContinuity {
     started: bool,
@@ -186,7 +186,7 @@ impl VideoContinuity {
 
     fn request_frame(&mut self) -> bool {
         self.quiet_ticks += 1;
-        if !self.started || self.latest.is_none() || self.gap || self.quiet_ticks >= 5 {
+        if !self.started || self.latest.is_none() || self.gap || self.quiet_ticks >= 20 {
             self.started = true;
             self.gap = false;
             self.quiet_ticks = 0;
@@ -309,7 +309,7 @@ async fn receive(
         }
     });
     let mut continuity = VideoContinuity::default();
-    let mut keyframes = tokio::time::interval(Duration::from_secs(2));
+    let mut keyframes = tokio::time::interval(Duration::from_millis(500));
     keyframes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let ssrc = track
         .ssrcs()
@@ -360,6 +360,13 @@ async fn receive(
 
 fn viewer_decoder_arguments() -> Vec<&'static str> {
     let mut args = decoder_arguments("fdsink");
+    // Release stale *decoded* frames if PNG encoding or the viewer falls behind.
+    // Dropping RTP fragments instead breaks VP8 reference frames.
+    let convert = args.iter().position(|arg| *arg == "videoconvert").unwrap();
+    args.splice(
+        convert..convert,
+        ["queue", "max-size-buffers=1", "leaky=downstream", "!"],
+    );
     let sink = args.iter().position(|arg| *arg == "fdsink").unwrap();
     args.splice(sink..sink, ["pngenc", "compression-level=1", "!"]);
     args.push("fd=1");
@@ -378,11 +385,13 @@ fn decoder_arguments(sink: &str) -> Vec<&str> {
         "!",
         "rtpjitterbuffer",
         "latency=60",
-        "drop-on-latency=true",
+        "do-lost=true",
         "!",
         "rtpvp8depay",
+        "wait-for-keyframe=true",
         "!",
         "vp8dec",
+        "discard-corrupted-frames=true",
         "!",
         "videoconvert",
         "!",
@@ -405,7 +414,7 @@ mod tests {
         assert!(!video.request_frame());
         video.observe(4);
         assert!(video.request_frame());
-        for _ in 0..4 {
+        for _ in 0..19 {
             assert!(!video.request_frame());
         }
         assert!(video.request_frame());
@@ -510,5 +519,80 @@ mod tests {
                 .iter()
                 .all(|pixel| pixel[0] < 30 && pixel[1] < 30 && pixel[2] > 200)
         );
+    }
+    #[test]
+    #[ignore = "requires ffmpeg with libvpx and GStreamer RTP/VP8 plugins"]
+    fn fragmented_video_survives_bursts_and_resumes_only_at_a_keyframe() {
+        use std::io::Write;
+        use std::process::Command;
+        let video = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=160x240:r=15",
+                "-frames:v",
+                "12",
+                "-c:v",
+                "libvpx",
+                "-deadline",
+                "realtime",
+                "-g",
+                "6",
+                "-f",
+                "ivf",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(video.status.success());
+        let mut data = &video.stdout[32..];
+        let mut packets = Vec::new();
+        let mut sequence = 65532u16;
+        for frame in 0..12u32 {
+            let size = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+            let encoded = &data[12..12 + size];
+            assert_eq!(encoded[0] & 1 == 0, frame % 6 == 0);
+            let chunks = encoded.chunks(160);
+            let count = chunks.len();
+            assert!(count > 2);
+            for (index, bytes) in chunks.enumerate() {
+                let mut packet = Vec::new();
+                packet.extend_from_slice(&((bytes.len() + 13) as u16).to_be_bytes());
+                packet.extend_from_slice(&[0x80, if index + 1 == count { 0xe0 } else { 96 }]);
+                packet.extend_from_slice(&sequence.to_be_bytes());
+                packet.extend_from_slice(&(frame * 6000).to_be_bytes());
+                packet.extend_from_slice(&42u32.to_be_bytes());
+                packet.push(if index == 0 { 0x10 } else { 0 });
+                packet.extend_from_slice(bytes);
+                packets.push((frame, index, packet));
+                sequence = sequence.wrapping_add(1);
+            }
+            data = &data[12 + size..];
+        }
+        // Reorder two fragments inside the jitter window and optionally lose
+        // the middle of frame two. Frames two through five must then be withheld.
+        packets.swap(1, 2);
+        let dir = tempfile::tempdir().unwrap();
+        for (loss, expected) in [(false, 12), (true, 8)] {
+            let file = dir.path().join("frames.rgb");
+            let mut child = Command::new("gst-launch-1.0")
+                .args(decoder_arguments("filesink"))
+                .arg(format!("location={}", file.display()))
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            for (frame, index, packet) in &packets {
+                if !loss || (*frame, *index) != (2, 1) {
+                    input.write_all(packet).unwrap();
+                }
+            }
+            drop(input);
+            assert!(child.wait().unwrap().success());
+            assert_eq!(file.metadata().unwrap().len(), expected * 160 * 240 * 3);
+        }
     }
 }
