@@ -453,62 +453,89 @@ class RemoteDesktopCaptureService : Service() {
             } else {
                 startForeground(1803, notification)
             }
-            rtc = RemoteDesktopRtcSession.sender(
-                this,
-                id,
-                grant,
-                onLocalDescription = { type, sdp ->
-                    main.post {
-                        if (!stopped && RemoteDesktopCapture.currentId() == id) {
-                            request.onDescription(type, sdp)
-                        }
-                    }
-                },
-                onState = { state ->
-                    main.post {
-                        if (state !in setOf("connecting", "connected")) {
-                            shutdown(state)
-                        } else if (!stopped) {
-                            if (state == "connected") {
-                                if (!mediaConnected && request.audio != null && Build.VERSION.SDK_INT >= 29) {
-                                    request.audio.start(this, rtc?.projection()) {
-                                        main.post {
-                                            if (!stopped) manager.notify(1803, Notification.Builder(this, "remote_screen")
-                                                .setSmallIcon(R.drawable.ic_handover)
-                                                .setContentTitle("Sharing screen. Playback audio unavailable.")
-                                                .setOngoing(true)
-                                                .addAction(Notification.Action.Builder(null, "Stop sharing", stop).build())
-                                                .build())
-                                        }
-                                    }
-                                }
-                                mediaConnected = true
-                                RemoteDesktopCapture.connected(id)
-                            }
-                            request.onState(state)
-                        }
-                    }
-                },
-                onRemoteInput = { bytes ->
-                    if (!stopped && RemoteDesktopCapture.currentId() == id) {
-                        request.onInput(bytes)
-                    }
-                },
-            )
+            var previewEnabled = request.preview
+            var pendingAnswer: String? = null
             val bound = RemoteDesktopCapture.bind(
                 id,
                 stop = { shutdown("closed") },
-                receiveAnswer = { sdp -> rtc?.setRemoteDescription("answer", sdp) },
-                setPreview = { enabled -> rtc?.setVideoEnabled(enabled) },
+                receiveAnswer = { sdp ->
+                    val current = rtc
+                    if (current != null) current.setRemoteDescription("answer", sdp)
+                    else pendingAnswer = sdp
+                },
+                setPreview = { enabled ->
+                    previewEnabled = enabled
+                    rtc?.setVideoEnabled(enabled)
+                },
             )
             if (!bound) {
                 shutdown("closed")
                 return START_NOT_STICKY
             }
             request.onState("connecting")
-            rtc?.setVideoEnabled(request.preview)
-            rtc?.createOffer()
             main.postDelayed({ if (!stopped && !mediaConnected) shutdown("timed-out") }, 30_000)
+            RemoteDesktopRtcSession.initExecutor.execute {
+                val created = try {
+                    RemoteDesktopRtcSession.sender(
+                        this,
+                        id,
+                        grant,
+                        onLocalDescription = { type, sdp ->
+                            main.post {
+                                if (!stopped && RemoteDesktopCapture.currentId() == id) {
+                                    request.onDescription(type, sdp)
+                                }
+                            }
+                        },
+                        onState = { state ->
+                            main.post {
+                                if (state !in setOf("connecting", "connected")) {
+                                    shutdown(state)
+                                } else if (!stopped) {
+                                    if (state == "connected") {
+                                        if (!mediaConnected && request.audio != null && Build.VERSION.SDK_INT >= 29) {
+                                            request.audio.start(this, rtc?.projection()) {
+                                                main.post {
+                                                    if (!stopped) manager.notify(1803, Notification.Builder(this, "remote_screen")
+                                                        .setSmallIcon(R.drawable.ic_handover)
+                                                        .setContentTitle("Sharing screen. Playback audio unavailable.")
+                                                        .setOngoing(true)
+                                                        .addAction(Notification.Action.Builder(null, "Stop sharing", stop).build())
+                                                        .build())
+                                                }
+                                            }
+                                        }
+                                        mediaConnected = true
+                                        RemoteDesktopCapture.connected(id)
+                                    }
+                                    request.onState(state)
+                                }
+                            }
+                        },
+                        onRemoteInput = { bytes ->
+                            if (!stopped && RemoteDesktopCapture.currentId() == id) {
+                                request.onInput(bytes)
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    main.post { shutdown("capture-start-failed") }
+                    return@execute
+                }
+                main.post {
+                    if (stopped || sessionId != id) {
+                        RemoteDesktopRtcSession.initExecutor.execute { created.stop() }
+                        return@post
+                    }
+                    rtc = created
+                    created.setVideoEnabled(previewEnabled)
+                    created.createOffer()
+                    pendingAnswer?.let { sdp ->
+                        pendingAnswer = null
+                        created.setRemoteDescription("answer", sdp)
+                    }
+                }
+            }
         } catch (_: Exception) {
             shutdown("capture-start-failed")
         }

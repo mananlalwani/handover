@@ -14,6 +14,8 @@ struct Setup {
     choose: gtk::Button,
     connect: gtk::Button,
     status: gtk::Label,
+    spinner: gtk::Spinner,
+    verification_card: gtk::Box,
     verification: gtk::Label,
     browsers: RefCell<Vec<PathBuf>>,
     browser: RefCell<Option<PathBuf>>,
@@ -22,6 +24,7 @@ struct Setup {
     inventory: Cell<bool>,
     closing: Cell<bool>,
     completed: Cell<bool>,
+    saved: Cell<bool>,
 }
 
 pub fn present(parent: &impl IsA<gtk::Window>) {
@@ -73,7 +76,7 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
     instructions.set_max_width_chars(48);
     instructions.add_css_class("dim-label");
     content.append(&instructions);
-    let picker = gtk::DropDown::from_strings(&["Looking for installed browsers…"]);
+    let picker = gtk::DropDown::from_strings(&[]);
     let choose = gtk::Button::with_label("Choose browser executable…");
     let browsers = gtk::ListBox::new();
     browsers.set_selection_mode(gtk::SelectionMode::None);
@@ -93,15 +96,31 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
     choose.add_css_class("flat");
     choose.set_halign(gtk::Align::Center);
     content.append(&choose);
-    let status = gtk::Label::new(Some("Looking for installed browsers…"));
+    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    status_row.set_halign(gtk::Align::Center);
+    let spinner = gtk::Spinner::new();
+    spinner.set_valign(gtk::Align::Center);
+    status_row.append(&spinner);
+    let status = gtk::Label::new(None);
     status.set_wrap(true);
-    status.set_xalign(0.0);
-    content.append(&status);
+    status.set_justify(gtk::Justification::Center);
+    status.set_max_width_chars(48);
+    status_row.append(&status);
+    content.append(&status_row);
+    let verification_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    verification_card.add_css_class("card");
+    verification_card.set_halign(gtk::Align::Center);
+    verification_card.set_visible(false);
     let verification = gtk::Label::new(None);
     verification.set_wrap(true);
+    verification.set_justify(gtk::Justification::Center);
+    verification.set_margin_top(12);
+    verification.set_margin_bottom(12);
+    verification.set_margin_start(16);
+    verification.set_margin_end(16);
     verification.add_css_class("title-1");
-    verification.set_visible(false);
-    content.append(&verification);
+    verification_card.append(&verification);
+    content.append(&verification_card);
     let privacy = gtk::Label::new(Some(
         "Your normal browser profile stays separate. Authentication is saved in your desktop credential store. Messaging pauses during setup.",
     ));
@@ -119,12 +138,15 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
     content.append(&connect);
     toolbar.set_content(Some(&content));
     window.set_content(Some(&toolbar));
+    crate::messages::ui::close_on_escape(window.upcast_ref());
     let setup = Rc::new(Setup {
         window,
         picker,
         choose,
         connect,
         status,
+        spinner,
+        verification_card,
         verification,
         browsers: RefCell::new(vec![]),
         browser: RefCell::new(None),
@@ -133,6 +155,7 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
         inventory: Cell::new(true),
         closing: Cell::new(false),
         completed: Cell::new(false),
+        saved: Cell::new(false),
     });
     let weak = Rc::downgrade(&setup);
     setup.picker.connect_selected_notify(move |picker| {
@@ -159,10 +182,17 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
                         if let (Some(setup), Ok(file)) = (weak.upgrade(), result)
                             && let Some(path) = file.path()
                         {
-                            *setup.browser.borrow_mut() = Some(path);
-                            setup
-                                .status
-                                .set_label("Browser selected. Continue to sign in.");
+                            let name = file.basename().unwrap_or_else(|| path.clone());
+                            let model = setup
+                                .picker
+                                .model()
+                                .and_downcast::<gtk::StringList>()
+                                .expect("browser picker uses a string list");
+                            setup.browsers.borrow_mut().push(path);
+                            let index = model.n_items();
+                            model.append(&name.to_string_lossy());
+                            setup.picker.set_selected(index);
+                            setup.set_status("Browser selected. Continue to sign in.", None, false);
                             setup.controls();
                         }
                     },
@@ -172,6 +202,10 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
     let weak = Rc::downgrade(&setup);
     setup.connect.connect_clicked(move |_| {
         if let Some(setup) = weak.upgrade() {
+            if setup.saved.get() {
+                setup.window.close();
+                return;
+            }
             let browser = setup.browser.borrow().clone();
             if let Some(browser) = browser {
                 setup.start(vec!["--browser".into(), browser.into_os_string()], false);
@@ -183,7 +217,7 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
         if let Some(setup) = weak.upgrade() {
             if let Some(process) = setup.process.borrow().as_ref() {
                 setup.closing.set(true);
-                setup.status.set_label("Finishing cancellation…");
+                setup.set_status("Finishing cancellation…", None, true);
                 process.send_signal(libc::SIGTERM);
                 let weak = Rc::downgrade(&setup);
                 glib::timeout_add_local_once(std::time::Duration::from_secs(30), move || {
@@ -210,12 +244,26 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
 }
 
 impl Setup {
+    fn set_status(&self, text: &str, class: Option<&str>, spinning: bool) {
+        self.status.set_label(text);
+        self.status.remove_css_class("error");
+        self.status.remove_css_class("success");
+        if let Some(class) = class {
+            self.status.add_css_class(class);
+        }
+        self.spinner.set_visible(spinning);
+        self.spinner.set_spinning(spinning);
+    }
+
     fn controls(&self) {
         let running = self.process.borrow().is_some();
-        self.picker.set_sensitive(!running);
-        self.choose.set_sensitive(!running);
+        let saved = self.saved.get();
+        self.picker.set_sensitive(!running && !saved);
+        self.choose.set_sensitive(!running && !saved);
         self.connect
-            .set_sensitive(!running && self.browser.borrow().is_some());
+            .set_label(if saved { "Done" } else { "Continue in browser" });
+        self.connect
+            .set_sensitive(!running && (saved || self.browser.borrow().is_some()));
     }
     fn start(self: &Rc<Self>, args: Vec<std::ffi::OsString>, inventory: bool) {
         if self.process.borrow().is_some() {
@@ -224,7 +272,7 @@ impl Setup {
         self.inventory.set(inventory);
         self.completed.set(false);
         self.buffer.borrow_mut().clear();
-        self.verification.set_visible(false);
+        self.verification_card.set_visible(false);
         self.verification.set_label("");
         let program = std::env::current_exe()
             .ok()
@@ -242,8 +290,10 @@ impl Setup {
         ) {
             Ok(process) => process,
             Err(_) => {
-                self.status.set_label(
+                self.set_status(
                     "Install Handover's optional Google Messages setup component to continue.",
+                    Some("error"),
+                    false,
                 );
                 return;
             }
@@ -251,15 +301,38 @@ impl Setup {
         let stream = process.stdout_pipe().unwrap();
         *self.process.borrow_mut() = Some(process.clone());
         self.controls();
+        self.set_status(
+            if inventory {
+                "Looking for installed browsers…"
+            } else {
+                "Opening browser…"
+            },
+            None,
+            true,
+        );
         self.read(stream);
         let setup = self.clone();
-        process.wait_check_async(None::<&gio::Cancellable>,move|result|{
-            setup.process.borrow_mut().take();setup.controls();
+        process.wait_check_async(None::<&gio::Cancellable>, move |result| {
+            setup.process.borrow_mut().take();
+            setup.controls();
             setup.verification.set_label("");
-            setup.verification.set_visible(false);
-            if !setup.inventory.get()&&!setup.completed.get(){setup.status.set_label("Setup ended before completion could be confirmed.");}
-            else if setup.inventory.get()&&result.is_err(){setup.status.set_label("Browser discovery failed. Install the optional setup component or choose a browser executable.");}
-            if setup.closing.get(){setup.window.destroy();}
+            setup.verification_card.set_visible(false);
+            if !setup.inventory.get() && !setup.completed.get() {
+                setup.set_status(
+                    "Setup ended before completion could be confirmed.",
+                    Some("error"),
+                    false,
+                );
+            } else if setup.inventory.get() && result.is_err() {
+                setup.set_status(
+                    "Browser discovery failed. Install the optional setup component or choose a browser executable.",
+                    Some("error"),
+                    false,
+                );
+            }
+            if setup.closing.get() {
+                setup.window.destroy();
+            }
         });
     }
     fn read(self: &Rc<Self>, stream: gio::InputStream) {
@@ -306,8 +379,11 @@ impl Setup {
         );
     }
     fn invalid(&self) {
-        self.status
-            .set_label("Setup returned an invalid status. Please try again.");
+        self.set_status(
+            "Setup returned an invalid status. Please try again.",
+            Some("error"),
+            false,
+        );
         if let Some(process) = self.process.borrow().as_ref() {
             process.send_signal(libc::SIGTERM);
         }
@@ -350,11 +426,15 @@ impl Setup {
             self.picker.set_model(Some(&gtk::StringList::new(
                 &names.iter().map(String::as_str).collect::<Vec<_>>(),
             )));
-            self.status.set_label(if names.is_empty() {
-                "Choose an installed Chromium browser executable."
-            } else {
-                "Choose a browser, then continue."
-            });
+            self.set_status(
+                if names.is_empty() {
+                    "Choose an installed Chromium browser executable."
+                } else {
+                    "Choose a browser, then continue."
+                },
+                None,
+                false,
+            );
             true
         } else {
             let Some(status) = value
@@ -372,16 +452,22 @@ impl Setup {
                 return false;
             };
             self.completed.set(matches!(status, "saved" | "failed"));
-            self.status.set_label(if status == "saved" {
-                "Setup saved. Handover is reconnecting the account."
-            } else {
-                message
-            });
+            self.saved.set(status == "saved");
+            self.controls();
+            match status {
+                "saved" => self.set_status(
+                    "Setup saved. Handover is reconnecting the account.",
+                    Some("success"),
+                    false,
+                ),
+                "failed" => self.set_status(message, Some("error"), false),
+                _ => self.set_status(message, None, true),
+            }
             let symbol = value
                 .get("verification")
                 .and_then(|value| value.as_str())
                 .filter(|symbol| symbol.chars().count() <= 32);
-            self.verification.set_visible(
+            self.verification_card.set_visible(
                 status == "progress" && symbol.is_some_and(|symbol| !symbol.is_empty()),
             );
             self.verification.set_label(&if status == "progress" {

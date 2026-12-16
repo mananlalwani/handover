@@ -277,55 +277,63 @@ pub(crate) async fn run_expiry(
     state: Arc<RwLock<StateStore>>,
     events: broadcast::Sender<StateEvent>,
 ) {
+    async fn wait_for_outgoing_event(receiver: &mut broadcast::Receiver<StateEvent>) -> bool {
+        loop {
+            match receiver.recv().await {
+                Ok(StateEvent::Messaging(
+                    handover_core::MessagingEvent::Outgoing(_)
+                    | handover_core::MessagingEvent::OutgoingRemoved(_)
+                    | handover_core::MessagingEvent::Account(
+                        handover_core::MessagingAccountEvent::Removed(_),
+                    ),
+                ))
+                | Err(broadcast::error::RecvError::Lagged(_)) => return true,
+                Ok(_) => continue,
+                Err(broadcast::error::RecvError::Closed) => return false,
+            }
+        }
+    }
+
     let mut receiver = events.subscribe();
     loop {
-        let records = state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .messaging()
-            .snapshot_outgoing();
-        let deadline = records
-            .iter()
-            .filter(|operation| {
-                matches!(
+        let current = now();
+        let (deadline, expired_ids) = {
+            let guard = state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let records = guard.messaging().snapshot_outgoing();
+            let mut min_deadline: Option<u64> = None;
+            let mut expired = Vec::new();
+            for operation in records {
+                if matches!(
                     operation.outcome,
                     OutgoingOutcome::Submitting
                         | OutgoingOutcome::Provider(MessageStatus::Accepted)
-                )
-            })
-            .map(|operation| operation.created_at.saturating_add(10 * 60))
-            .min();
-        if let Some(deadline) = deadline {
-            if deadline <= now() {
-                for operation in records {
-                    if operation.created_at.saturating_add(10 * 60) <= now()
-                        && matches!(
-                            operation.outcome,
-                            OutgoingOutcome::Submitting
-                                | OutgoingOutcome::Provider(MessageStatus::Accepted)
-                        )
-                    {
-                        update(
-                            &state,
-                            &events,
-                            &operation.id,
-                            OutgoingOutcome::Unknown,
-                            None,
-                        );
+                ) {
+                    let due = operation.created_at.saturating_add(10 * 60);
+                    if due <= current {
+                        expired.push(operation.id);
+                    } else {
+                        min_deadline = Some(min_deadline.map_or(due, |d| d.min(due)));
                     }
                 }
-                continue;
             }
+            (min_deadline, expired)
+        };
+        if !expired_ids.is_empty() {
+            for id in expired_ids {
+                update(&state, &events, &id, OutgoingOutcome::Unknown, None);
+            }
+            continue;
+        }
+        if let Some(deadline) = deadline {
             tokio::select! {
                 _ = tokio::time::sleep(std::time::Duration::from_secs(deadline.saturating_sub(now()))) => {}
-                result = receiver.recv() => {
-                    if matches!(result, Err(broadcast::error::RecvError::Closed)) { return; }
+                keep_going = wait_for_outgoing_event(&mut receiver) => {
+                    if !keep_going { return; }
                 }
             }
-        } else if matches!(
-            receiver.recv().await,
-            Err(broadcast::error::RecvError::Closed)
-        ) {
+        } else if !wait_for_outgoing_event(&mut receiver).await {
             return;
         }
     }

@@ -57,6 +57,7 @@ impl Window {
         tabs.add_css_class("section-tabs");
         for (label, page) in [("Transfers", Page::Sharing), ("On phone", Page::PhoneFiles)] {
             let button = gtk::Button::with_label(label);
+            super::tools::set_choice_state(&button, self.page.get() == page);
             if self.page.get() == page {
                 button.add_css_class("selected");
             }
@@ -262,44 +263,27 @@ impl Window {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or(&download.source_path);
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let name = text(basename, "body-copy");
             name.set_hexpand(true);
             name.set_wrap(false);
             name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            row.append(&name);
-            let state = match &download.state {
-                FileDownloadState::Queued => "Queued",
-                FileDownloadState::Preparing { .. } => "Checking source",
-                FileDownloadState::Receiving => "Receiving",
-                FileDownloadState::Verifying => "Verifying",
-                FileDownloadState::Paused { reason } => super::download_failure(*reason),
-                FileDownloadState::Cancelled => "Cancelled",
-                FileDownloadState::Completed { .. } => "Saved",
-                FileDownloadState::Failed { reason } => super::download_failure(*reason),
+            heading.append(&name);
+            let state: String = match &download.state {
+                FileDownloadState::Queued => "Queued".into(),
+                FileDownloadState::Preparing { .. } => "Checking source".into(),
+                FileDownloadState::Receiving => "Receiving".into(),
+                FileDownloadState::Verifying => "Verifying".into(),
+                FileDownloadState::Paused { reason } => {
+                    format!("Paused · {}", super::download_failure(*reason))
+                }
+                FileDownloadState::Cancelled => "Cancelled".into(),
+                FileDownloadState::Completed { .. } => "Saved".into(),
+                FileDownloadState::Failed { reason } => super::download_failure(*reason).into(),
             };
-            let state_label = text(
-                state,
-                if matches!(&download.state, FileDownloadState::Failed { .. }) {
-                    "transfer-error"
-                } else {
-                    "card-subtitle"
-                },
-            );
-            state_label.set_wrap(false);
-            row.append(&state_label);
-            let progress = Self::transfer_progress(download);
-            if !progress.is_empty() {
-                row.append(&text(&progress, "card-subtitle"));
-            }
-            if let FileDownloadState::Paused { .. } = &download.state {
-                row.append(&text(
-                    "Paused. Resume when the phone is connected.",
-                    "card-subtitle",
-                ));
-            }
             if matches!(&download.state, FileDownloadState::Completed { .. }) {
-                row.append(&Self::reveal(download));
+                heading.append(&Self::reveal(download));
             }
             if download.controls.contains(&DownloadControl::Cancel) {
                 let cancel = gtk::Button::with_label("Cancel");
@@ -316,7 +300,7 @@ impl Window {
                         ));
                     }
                 });
-                row.append(&cancel);
+                heading.append(&cancel);
             }
             if download.controls.contains(&DownloadControl::Resume) {
                 let resume = gtk::Button::with_label("Resume");
@@ -333,8 +317,23 @@ impl Window {
                         ));
                     }
                 });
-                row.append(&resume);
+                heading.append(&resume);
             }
+            row.append(&heading);
+            let progress = Self::transfer_progress(download);
+            let status = if progress.is_empty() {
+                state
+            } else {
+                format!("{state} · {progress}")
+            };
+            row.append(&text(
+                &status,
+                if matches!(&download.state, FileDownloadState::Failed { .. }) {
+                    "transfer-error"
+                } else {
+                    "card-subtitle"
+                },
+            ));
             recent.append(&row);
         }
         self.body.append(&recent);
@@ -402,17 +401,6 @@ impl Window {
             }
         });
         toolbar.append(&path);
-        let open = gtk::Button::with_label("Open folder");
-        open.set_sensitive(ready);
-        let weak = Rc::downgrade(self);
-        let target = id.clone();
-        open.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                let path = this.folder_path.borrow().clone();
-                this.browse_folder(target.clone(), path, None);
-            }
-        });
-        toolbar.append(&open);
         let refresh = gtk::Button::with_label("Refresh");
         refresh.set_sensitive(ready);
         let weak = Rc::downgrade(self);
@@ -423,9 +411,17 @@ impl Window {
                 this.browse_folder(target.clone(), path, None);
             }
         });
+        let weak_refresh = refresh.downgrade();
+        path.connect_activate(move |_| {
+            if let Some(refresh) = weak_refresh.upgrade()
+                && refresh.is_sensitive()
+            {
+                refresh.emit_clicked();
+            }
+        });
         toolbar.append(&refresh);
         self.body.append(&toolbar);
-        let shortcuts = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let shortcuts = super::tools::wrapping_buttons(6);
         let current_folder = self.folder_path.borrow().clone();
         for (label, target_path) in [
             ("Root", "."),
@@ -436,6 +432,7 @@ impl Window {
         ] {
             let button = gtk::Button::with_label(label);
             button.add_css_class("pill");
+            super::tools::set_choice_state(&button, current_folder == target_path);
             if current_folder == target_path {
                 button.add_css_class("selected-choice");
             }
@@ -512,6 +509,46 @@ impl Window {
             ));
         } else if !entries.is_empty() {
             let path_now = self.folder_path.borrow().clone();
+            if path_now != "." {
+                let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                crumbs.add_css_class("breadcrumb-bar");
+                let root_btn = gtk::Button::with_label("Phone");
+                root_btn.add_css_class("flat");
+                root_btn.add_css_class("breadcrumb-item");
+                root_btn.set_sensitive(ready);
+                {
+                    let weak = Rc::downgrade(self);
+                    let id = id.clone();
+                    root_btn.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.browse_folder(id.clone(), ".".into(), None);
+                        }
+                    });
+                }
+                crumbs.append(&root_btn);
+                let mut acc = String::new();
+                for part in path_now.split('/').filter(|p| !p.is_empty() && *p != ".") {
+                    if !acc.is_empty() {
+                        acc.push('/');
+                    }
+                    acc.push_str(part);
+                    crumbs.append(&toolbar_text("/", "card-subtitle"));
+                    let btn = gtk::Button::with_label(part);
+                    btn.add_css_class("flat");
+                    btn.add_css_class("breadcrumb-item");
+                    let target = acc.clone();
+                    btn.set_sensitive(ready && target != path_now);
+                    let weak = Rc::downgrade(self);
+                    let id = id.clone();
+                    btn.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.browse_folder(id.clone(), target.clone(), None);
+                        }
+                    });
+                    crumbs.append(&btn);
+                }
+                self.body.append(&crumbs);
+            }
             let query = self.search.text().trim().to_lowercase();
             let filtered: Vec<_> = entries
                 .iter()
@@ -532,7 +569,6 @@ impl Window {
             header.append(&summary_label);
             if management && can_download && !filtered.is_empty() {
                 let select_all = gtk::Button::with_label("Select shown");
-                select_all.add_css_class("secondary");
                 let weak = Rc::downgrade(self);
                 let batch: Vec<(String, FileDownloadKind)> = filtered
                     .iter()
@@ -594,10 +630,14 @@ impl Window {
                         row.append(&gtk::Image::from_icon_name(if entry.directory {
                             "folder-symbolic"
                         } else {
-                            "text-x-generic-symbolic"
+                            file_icon_name(&entry.name)
                         }));
                         if let Some((summary, clear, download)) = selection_controls.clone() {
                             let check = gtk::CheckButton::new();
+                            check.update_property(&[gtk::accessible::Property::Label(&format!(
+                                "Select {}",
+                                entry.name
+                            ))]);
                             check.set_active(this.file_selection.borrow().contains_key(&source));
                             check.set_sensitive(
                                 this.file_selection.borrow().contains_key(&source)
@@ -646,6 +686,7 @@ impl Window {
                             && entry.name != ".."
                         {
                             let button = gtk::Button::with_label("Open");
+                            button.set_valign(gtk::Align::Center);
                             button.set_sensitive(ready);
                             let weak = Rc::downgrade(this);
                             let target = id.clone();
@@ -656,6 +697,20 @@ impl Window {
                                 }
                             });
                             row.append(&button);
+                            let dbl = gtk::GestureClick::new();
+                            dbl.set_button(1);
+                            let weak = Rc::downgrade(this);
+                            let target = id.clone();
+                            let child = source.clone();
+                            dbl.connect_pressed(move |_, n_press, _, _| {
+                                if n_press == 2
+                                    && ready
+                                    && let Some(this) = weak.upgrade()
+                                {
+                                    this.browse_folder(target.clone(), child.clone(), None);
+                                }
+                            });
+                            row.add_controller(dbl);
                         }
                         if !entry.directory
                             && can_download
@@ -666,6 +721,7 @@ impl Window {
                             let action = actions.get(&source).copied().unwrap_or(Some("Download"));
                             if let Some(action) = action {
                                 let download = gtk::Button::with_label(action);
+                                download.set_valign(gtk::Align::Center);
                                 download.set_sensitive(ready);
                                 let weak = Rc::downgrade(this);
                                 let target = id.clone();
@@ -688,6 +744,7 @@ impl Window {
             }
             if self.folder_cursor.borrow().is_some() {
                 let more = gtk::Button::with_label("Load more");
+                more.set_halign(gtk::Align::Start);
                 more.set_sensitive(ready);
                 let weak = Rc::downgrade(self);
                 let target = id.clone();
@@ -719,5 +776,24 @@ impl Window {
         }
         drop(model);
         self.download_rows(&id, ready, actions);
+    }
+}
+
+fn file_icon_name(name: &str) -> &'static str {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "heic" | "heif" | "bmp" | "svg") => {
+            "image-x-generic-symbolic"
+        }
+        Some("mp4" | "mkv" | "mov" | "webm" | "avi" | "3gp") => "video-x-generic-symbolic",
+        Some("mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac") => "audio-x-generic-symbolic",
+        Some("pdf") => "application-pdf-symbolic",
+        Some("zip" | "tar" | "gz" | "xz" | "zst" | "7z" | "rar" | "apk") => {
+            "package-x-generic-symbolic"
+        }
+        _ => "text-x-generic-symbolic",
     }
 }

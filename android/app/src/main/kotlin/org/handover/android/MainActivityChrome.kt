@@ -1,5 +1,6 @@
 package org.handover.android
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -9,11 +10,13 @@ import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
-internal fun android.app.Activity.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+internal fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
 internal fun android.app.Activity.description(value: String) = TextView(this).apply {
     text = value
@@ -54,8 +57,7 @@ internal fun android.app.Activity.sectionTitle(text: String) = TextView(this).ap
     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
 }
 
-private fun android.app.Activity.actionButton(button: Button, prominent: Boolean) = button.apply {
-    val p = palette
+private fun Context.actionButton(button: Button, fillColor: Int, textColor: Int) = button.apply {
     isAllCaps = false
     textSize = 15f
     setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -68,19 +70,60 @@ private fun android.app.Activity.actionButton(button: Button, prominent: Boolean
     stateListAnimator = null
     elevation = 0f
     backgroundTintList = null
-    background = RippleDrawable(ColorStateList.valueOf(p.ripple), GradientDrawable().apply {
-        setColor(if (prominent) p.primary else p.secondaryContainer)
+    val fill = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
+    val mask = GradientDrawable().apply {
         cornerRadius = dp(14).toFloat()
-    }, null)
+        setColor(Color.WHITE)
+    }
+    background = RippleDrawable(ColorStateList.valueOf(palette.ripple), fill, mask)
+    setHandoverStyle(fillColor, textColor)
+}
+
+internal fun Button.setHandoverStyle(fillColor: Int, textColor: Int) {
+    val fill = (background as? RippleDrawable)?.getDrawable(0) as? GradientDrawable
+    fill?.setColor(fillColor)
     setTextColor(ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(p.disabledText, if (prominent) p.onPrimary else p.onSecondaryContainer),
+        intArrayOf(context.palette.disabledText, textColor),
     ))
 }
 
-internal fun android.app.Activity.primary(button: Button) = actionButton(button, true)
+internal fun android.app.Activity.primary(button: Button) =
+    palette.let { actionButton(button, it.primary, it.onPrimary) }
 
-internal fun android.app.Activity.secondary(button: Button) = actionButton(button, false)
+internal fun android.app.Activity.secondary(button: Button) =
+    palette.let { actionButton(button, it.secondaryContainer, it.onSecondaryContainer) }
+
+internal fun Context.buttonRow(vararg buttons: View): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    buttons.forEachIndexed { index, button ->
+        addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            if (index > 0) marginStart = dp(8)
+        })
+    }
+}
+
+internal fun Context.styledEditText(hintText: String = ""): EditText = EditText(this).apply {
+    val p = palette
+    hint = hintText
+    setTextColor(p.onSurface)
+    setHintTextColor(p.onSurfaceVariant)
+    backgroundTintList = null
+    background = GradientDrawable().apply {
+        setColor(p.surface)
+        setStroke(dp(1), p.outline)
+        cornerRadius = dp(14).toFloat()
+    }
+    minHeight = dp(48)
+    setPadding(dp(12), dp(10), dp(12), dp(10))
+}
+
+internal fun Context.backButton(label: String = "‹ Back", onBack: () -> Unit): Button =
+    actionButton(Button(this), Color.TRANSPARENT, palette.onSecondaryContainer).apply {
+        text = label
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        setOnClickListener { onBack() }
+    }
 
 internal fun MainActivity.refreshPermissionButtons() {
     val p = palette
@@ -97,10 +140,10 @@ internal fun MainActivity.refreshPermissionButtons() {
             else -> Triple(label, "Allowed", "Off")
         }
         button.text = "$name: ${if (enabled) allowed else denied}"
-        button.backgroundTintList = ColorStateList.valueOf(
+        button.setHandoverStyle(
             if (enabled) p.successContainer else p.secondaryContainer,
+            if (enabled) p.onSuccessContainer else p.onSecondaryContainer,
         )
-        button.setTextColor(if (enabled) p.onSuccessContainer else p.onSecondaryContainer)
     }
 }
 
@@ -119,29 +162,86 @@ internal fun MainActivity.menuButton(title: String, description: String, action:
     val activity = this
     val p = palette
     return LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         setPadding(activity.dp(16), activity.dp(14), activity.dp(16), activity.dp(14))
         minimumHeight = activity.dp(64)
         tag = "$title $description"
         isClickable = true
         isFocusable = true
         foreground = RippleDrawable(ColorStateList.valueOf(p.ripple), null, null)
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply {
+                text = title
+                textSize = 16f
+                setTextColor(p.onSurface)
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            addView(TextView(activity).apply {
+                text = description
+                textSize = 13f
+                setTextColor(p.onSurfaceVariant)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(ImageView(activity).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            imageTintList = ColorStateList.valueOf(p.onSurfaceVariant)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.dp(8) })
+        setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            action()
+        }
+    }
+}
+
+internal fun MainActivity.quickTile(
+    title: String,
+    subtitle: String,
+    primary: Boolean = false,
+    action: () -> Unit,
+): LinearLayout {
+    val activity = this
+    val p = palette
+    val bgColor = if (primary) p.primary else p.surfaceCard
+    val titleColor = if (primary) p.onPrimary else p.onSurface
+    val subColor = if (primary) Color.argb(205, Color.red(p.onPrimary), Color.green(p.onPrimary), Color.blue(p.onPrimary)) else p.onSurfaceVariant
+    val fill = GradientDrawable().apply {
+        setColor(bgColor)
+        cornerRadius = activity.dp(18).toFloat()
+        if (!primary) setStroke(activity.dp(1), p.outline)
+    }
+    val mask = GradientDrawable().apply {
+        cornerRadius = activity.dp(18).toFloat()
+        setColor(Color.WHITE)
+    }
+    return LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(activity.dp(16), activity.dp(14), activity.dp(16), activity.dp(14))
+        minimumHeight = activity.dp(82)
+        background = RippleDrawable(ColorStateList.valueOf(p.ripple), fill, mask)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "$title. $subtitle"
         addView(TextView(activity).apply {
             text = title
-            textSize = 16f
-            setTextColor(p.onSurface)
-            setTypeface(typeface, Typeface.BOLD)
-            val chevron = activity.getDrawable(R.drawable.ic_chevron_right)?.mutate()?.apply {
-                setTint(p.onSurfaceVariant)
-            }
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null)
+            textSize = 15f
+            setTextColor(titleColor)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            maxLines = 1
         })
         addView(TextView(activity).apply {
-            text = description
-            textSize = 13f
-            setTextColor(p.onSurfaceVariant)
+            text = subtitle
+            textSize = 12.5f
+            setTextColor(subColor)
+            maxLines = 1
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
-        setOnClickListener { action() }
+        setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            action()
+        }
     }
 }
 

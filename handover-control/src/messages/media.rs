@@ -38,18 +38,28 @@ pub fn is_image(attachment: &Attachment) -> bool {
         return false;
     };
     // A filename selects the preview UI only. Decoding still validates bytes.
-    gdk_pixbuf::Pixbuf::formats().iter().any(|format| {
-        !format.is_disabled()
-            && !format.is_scalable()
-            && format
-                .mime_types()
-                .iter()
-                .any(|mime| mime.starts_with("image/"))
-            && format
-                .extensions()
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(extension))
-    })
+    static RASTER_EXTENSIONS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    let known = RASTER_EXTENSIONS.get_or_init(|| {
+        gdk_pixbuf::Pixbuf::formats()
+            .into_iter()
+            .filter(|format| {
+                !format.is_disabled()
+                    && !format.is_scalable()
+                    && format
+                        .mime_types()
+                        .iter()
+                        .any(|mime| mime.starts_with("image/"))
+            })
+            .flat_map(|format| {
+                format
+                    .extensions()
+                    .into_iter()
+                    .map(|ext| ext.to_ascii_lowercase())
+            })
+            .collect()
+    });
+    known.contains(&extension.to_ascii_lowercase())
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -112,17 +122,33 @@ impl Target {
                     canvas.set_texture(texture);
                 }
                 if let Some(label) = label.upgrade() {
-                    label.set_visible(texture.is_none());
-                    label.set_label(if failed {
+                    let want_visible = texture.is_none();
+                    if label.is_visible() != want_visible {
+                        label.set_visible(want_visible);
+                    }
+                    let want_text = if failed {
                         "Image unavailable"
                     } else {
                         "Loading image…"
-                    });
+                    };
+                    if label.label().as_str() != want_text {
+                        label.set_label(want_text);
+                    }
                 }
             }
             Self::Avatar(avatar) => {
                 if let Some(avatar) = avatar.upgrade() {
-                    avatar.set_custom_image(texture);
+                    let current = avatar.custom_image();
+                    let unchanged = match (current.as_ref(), texture) {
+                        (None, None) => true,
+                        (Some(existing), Some(next)) => {
+                            existing.as_ptr() as *const () == next.as_ptr() as *const ()
+                        }
+                        _ => false,
+                    };
+                    if !unchanged {
+                        avatar.set_custom_image(texture);
+                    }
                 }
             }
         }
@@ -448,6 +474,9 @@ impl Media {
         let overlay = gtk::Overlay::new();
         let picture =
             crate::messages::image_canvas::ImageCanvas::thumbnail(dimensions.0, dimensions.1);
+        if gallery.len() > 1 {
+            picture.set_corner_radius(4.0);
+        }
         overlay.set_child(Some(&picture));
         let status = gtk::Label::new(Some(if attachment.staged_path.is_some() {
             "Loading image…"

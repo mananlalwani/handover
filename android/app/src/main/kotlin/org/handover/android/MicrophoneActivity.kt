@@ -9,19 +9,28 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.util.Base64
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
+private const val MICROPHONE_PERMISSION_REQUEST = 2
+
 class MicrophoneActivity : Activity() {
     private lateinit var microphone: MicrophoneControls
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyHandoverTheme()
         super.onCreate(savedInstanceState)
         microphone = MicrophoneControls(this)
         showTool("Phone microphone", "Use this phone as a microphone on Linux.", microphone.panel)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        microphone.onRequestPermissionsResult(code, results)
     }
 
     override fun onPause() {
@@ -41,7 +50,9 @@ internal class MicrophoneControls(private val activity: Activity) {
     private val audio by lazy { activity.getSystemService(AudioManager::class.java) }
 
     init {
-        status = activity.description("Leaving this screen stops audio sharing.")
+        status = activity.description("Leaving this screen stops audio sharing.").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         start = Button(activity).apply {
             text = "Start microphone"
             setOnClickListener { if (running) stopCapture() else if (!busy) begin() }
@@ -71,8 +82,19 @@ internal class MicrophoneControls(private val activity: Activity) {
     }
 
 
-    private fun permitted() = activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED && audio.mode == AudioManager.MODE_NORMAL
+    fun onRequestPermissionsResult(code: Int, results: IntArray) {
+        if (code != MICROPHONE_PERMISSION_REQUEST) return
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (!busy) begin()
+        } else {
+            status.text = "Microphone permission denied."
+        }
+    }
+
+    private fun hasRecordPermission() = activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+    private fun permitted(modeMonitor: AudioModeMonitor) = hasRecordPermission() && modeMonitor.isNormalMode()
 
     private fun begin() {
         val transport = HandoverForegroundService.microphoneTransport()
@@ -82,8 +104,8 @@ internal class MicrophoneControls(private val activity: Activity) {
             return
         }
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            status.text = "Allow microphone access and tap Start again."
-            activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            status.text = "Allow microphone access to start sharing."
+            activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE_PERMISSION_REQUEST)
             return
         }
         busy = true
@@ -120,40 +142,42 @@ internal class MicrophoneControls(private val activity: Activity) {
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun capture(transport: NativeTransport, session: NativeTransport.OutputSession) {
-        if (!running || !permitted() || !transport.ownsOutput(session)) return
-        val channel = AudioFormat.CHANNEL_IN_MONO
-        val format = AudioFormat.ENCODING_PCM_16BIT
-        val size = AudioRecord.getMinBufferSize(48000, channel, format)
-        if (size <= 0) return
-        val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, 48000, channel, format, maxOf(size, 7680))
-        val pending = AtomicBoolean()
-        val frame = ByteArray(1920)
-        val silence = Base64.encodeToString(frame, Base64.NO_WRAP)
-        try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
-            activity.runOnUiThread { status.text = "Recording for the paired desktop. Select Handover Phone Microphone on Linux." }
-            while (running && permitted() && transport.ownsOutput(session)) {
-                if (recorder.read(frame, 0, frame.size) != frame.size || !running || !permitted()) break
-                if (!pending.compareAndSet(false, true)) continue
-                val packet = message().put("pcm", if (muted) silence else Base64.encodeToString(frame, Base64.NO_WRAP))
-                if (!transport.enqueue {
-                    try {
-                        transport.withPairedOutput(session) {
-                            if (running && permitted()) {
-                                if (muted) packet.put("pcm", silence)
-                                transport.write(it, packet)
+        AudioModeMonitor(audio).use { modeMonitor ->
+            if (!running || !permitted(modeMonitor) || !transport.ownsOutput(session)) return
+            val channel = AudioFormat.CHANNEL_IN_MONO
+            val format = AudioFormat.ENCODING_PCM_16BIT
+            val size = AudioRecord.getMinBufferSize(48000, channel, format)
+            if (size <= 0) return
+            val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, 48000, channel, format, maxOf(size, 7680))
+            val pending = AtomicBoolean()
+            val frame = ByteArray(1920)
+            val silence = Base64.encodeToString(frame, Base64.NO_WRAP)
+            try {
+                recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
+                activity.runOnUiThread { status.text = "Recording for the paired desktop. Select Handover Phone Microphone on Linux." }
+                while (running && permitted(modeMonitor) && transport.ownsOutput(session)) {
+                    if (recorder.read(frame, 0, frame.size) != frame.size || !running || !permitted(modeMonitor)) break
+                    if (!pending.compareAndSet(false, true)) continue
+                    val packet = message().put("pcm", if (muted) silence else Base64.encodeToString(frame, Base64.NO_WRAP))
+                    if (!transport.enqueue {
+                        try {
+                            transport.withPairedOutput(session) {
+                                if (running && permitted(modeMonitor)) {
+                                    if (muted) packet.put("pcm", silence)
+                                    transport.write(it, packet)
+                                }
                             }
+                        } catch (_: Exception) {
+                            running = false
+                        } finally {
+                            pending.set(false)
                         }
-                    } catch (_: Exception) {
-                        running = false
-                    } finally {
-                        pending.set(false)
-                    }
-                }) break
+                    }) break
+                }
+            } finally {
+                recorder.release()
             }
-        } finally {
-            recorder.release()
         }
     }
 }

@@ -29,6 +29,8 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
         private set
 
     private var listener: NsdManager.DiscoveryListener? = null
+    private var uiVisible = false
+    private var windowStopTask: java.util.concurrent.ScheduledFuture<*>? = null
 
     fun snapshot(): List<NearbyDesktop> = synchronized(lock) { found.values.toList() }
 
@@ -37,16 +39,59 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
         transport.broadcast(NativeTransport.ACTION_DISCOVERY, JSONObject().put("state", state))
     }
 
+    fun setUiVisible(visible: Boolean) {
+        val shouldStart = synchronized(lock) {
+            uiVisible = visible
+            if (visible) {
+                windowStopTask?.cancel(false)
+                windowStopTask = null
+                transport.running && (transport.socket == null || transport.serverFingerprint == null)
+            } else {
+                if (listener != null) scheduleWindowStopLocked()
+                false
+            }
+        }
+        if (shouldStart) start()
+    }
+
+    fun startWindow() {
+        val alreadyRunning = synchronized(lock) {
+            if (listener != null) {
+                if (!uiVisible) scheduleWindowStopLocked()
+                true
+            } else {
+                false
+            }
+        }
+        if (!alreadyRunning) start()
+    }
+
+    private fun scheduleWindowStopLocked() {
+        windowStopTask?.cancel(false)
+        if (transport.connectionTimeout.isShutdown) return
+        windowStopTask = runCatching {
+            transport.connectionTimeout.schedule({
+                val shouldStop = synchronized(lock) { !uiVisible && listener != null }
+                if (shouldStop) stop()
+            }, DISCOVERY_WINDOW_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }.getOrNull()
+    }
+
     fun retry() {
         if (status == "unavailable" || status == "permission_needed" || status == "idle") {
             stop()
             start()
+        } else {
+            startWindow()
         }
     }
 
     fun start() {
         synchronized(lock) {
-            if (listener != null) return
+            if (listener != null) {
+                if (!uiVisible) scheduleWindowStopLocked()
+                return
+            }
         }
         val type = if (BuildConfig.BUILD_TYPE == "dev") "_handover-dev._tcp" else "_handover._tcp"
         val discoveryListener = object : NsdManager.DiscoveryListener {
@@ -95,7 +140,10 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
                 changed()
             }
         }
-        synchronized(lock) { listener = discoveryListener }
+        synchronized(lock) {
+            listener = discoveryListener
+            if (!uiVisible) scheduleWindowStopLocked()
+        }
         runCatching {
             if (!transport.multicastLock.isHeld) transport.multicastLock.acquire()
         }
@@ -193,6 +241,8 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
 
     fun stop() {
         val active = synchronized(lock) {
+            windowStopTask?.cancel(false)
+            windowStopTask = null
             val current = listener
             listener = null
             queue.clear()
@@ -203,5 +253,9 @@ internal class NearbyDesktops(private val transport: NativeTransport) {
         active?.let { runCatching { transport.nsd.stopServiceDiscovery(it) } }
         releaseMulticastLock()
         status = "idle"
+    }
+
+    companion object {
+        private const val DISCOVERY_WINDOW_MS = 30_000L
     }
 }

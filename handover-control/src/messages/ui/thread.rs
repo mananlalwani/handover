@@ -323,14 +323,17 @@ impl Window {
             }
         });
         row.append(&select);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let body_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         if !grouped && !message.sender.is_self && ctx.group {
             let sender = gtk::Label::new(Some(&stamp.sender));
             sender.set_xalign(0.0);
             sender.add_css_class("message-sender");
-            column.append(&sender);
+            body_box.append(&sender);
         }
-        column.append(&self.build_message_bubble(model, message, grouped, ctx.find_query));
+        let bubble_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let bubble = self.build_message_bubble(model, message, grouped, ctx.find_query);
+        column.append(&bubble);
         if !message.deleted
             && message
                 .attachments
@@ -345,7 +348,9 @@ impl Window {
             } else {
                 gtk::Align::Start
             });
-            images.set_margin_top(6);
+            if bubble.is_visible() {
+                images.set_margin_top(6);
+            }
             column.append(&images);
         }
         if message.sender.is_self && !message.deleted {
@@ -378,20 +383,34 @@ impl Window {
         let action_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         action_bar.add_css_class("message-action-bar");
         action_bar.set_valign(gtk::Align::Start);
-        action_bar.set_margin_top(if !grouped && ctx.group && !message.sender.is_self {
-            20
-        } else {
-            0
-        });
+        if !message.deleted && model.can(MessagingCapability::Reactions) {
+            for emoji in ["👍", "❤️", "😂"] {
+                let react_btn = gtk::Button::with_label(emoji);
+                react_btn.add_css_class("flat");
+                react_btn.add_css_class("quick-react-button");
+                react_btn.set_tooltip_text(Some(&format!("React with {emoji}")));
+                let weak = Rc::downgrade(self);
+                let msg_id = message.id.clone();
+                react_btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        let remove = this.model.borrow().has_own_reaction(&msg_id, emoji);
+                        this.react(&msg_id, emoji, remove);
+                    }
+                });
+                action_bar.append(&react_btn);
+            }
+        }
         action_bar.append(&reply);
         action_bar.append(&actions);
         if message.sender.is_self {
-            row.append(&action_bar);
-            row.append(&column);
+            bubble_row.append(&action_bar);
+            bubble_row.append(&column);
         } else {
-            row.append(&column);
-            row.append(&action_bar);
+            bubble_row.append(&column);
+            bubble_row.append(&action_bar);
         }
+        body_box.append(&bubble_row);
+        row.append(&body_box);
         let active_row = row.downgrade();
         actions.connect_active_notify(move |menu| {
             if let Some(row) = active_row.upgrade() {
@@ -698,7 +717,7 @@ impl Window {
     }
 
     pub(super) fn scrolled(self: &Rc<Self>) {
-        self.media.refresh();
+        self.media.schedule(&self.window);
         if self.restoring.get() || self.updating.get() {
             return;
         }

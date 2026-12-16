@@ -95,8 +95,8 @@ impl ClipboardHistory {
             );
         }
         trim(&mut candidate.entries);
-        validate_limits(&candidate)?;
-        persist(&candidate)?;
+        let encoded = validate_limits(&candidate)?;
+        persist_encoded(&encoded)?;
         *state = candidate;
         Ok(())
     }
@@ -112,8 +112,8 @@ impl ClipboardHistory {
         };
         entry.pinned = pinned;
         trim(&mut candidate.entries);
-        validate_limits(&candidate)?;
-        persist(&candidate)?;
+        let encoded = validate_limits(&candidate)?;
+        persist_encoded(&encoded)?;
         *state = candidate;
         Ok(true)
     }
@@ -203,20 +203,21 @@ fn read_bounded(path: PathBuf) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn validate_limits(state: &StoredHistory) -> io::Result<()> {
+fn validate_limits(state: &StoredHistory) -> io::Result<Vec<u8>> {
     if state.entries.iter().filter(|entry| entry.pinned).count() > PINNED_LIMIT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "clipboard history has too many pinned entries",
         ));
     }
-    if serde_json::to_vec(state)?.len() > STORED_HISTORY_LIMIT {
+    let encoded = serde_json::to_vec(state)?;
+    if encoded.len() > STORED_HISTORY_LIMIT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "clipboard history is full",
         ));
     }
-    Ok(())
+    Ok(encoded)
 }
 
 fn now_ms() -> u64 {
@@ -236,8 +237,12 @@ fn history_path() -> io::Result<PathBuf> {
 
 fn persist(state: &StoredHistory) -> io::Result<()> {
     let encoded = serde_json::to_vec(state)?;
+    persist_encoded(&encoded)
+}
+
+fn persist_encoded(encoded: &[u8]) -> io::Result<()> {
     let path = history_path()?;
-    crate::storage::write_private_file(&path, &encoded)
+    crate::storage::write_private_file(&path, encoded)
 }
 
 #[cfg(test)]

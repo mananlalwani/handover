@@ -160,6 +160,7 @@ impl NativeBackend {
                     protocol: WIRE_VERSION,
                     snapshot: snapshot.clone(),
                 });
+                inner.wake_peer(&peer);
             } else if let Some(socket) = inner.active.get(&peer) {
                 let _ = socket.shutdown(Shutdown::Both);
             }
@@ -196,6 +197,7 @@ impl NativeBackend {
                 snapshot,
                 failure,
             });
+            inner.wake_peer(peer);
         } else if let Some(socket) = inner.active.get(peer) {
             let _ = socket.shutdown(Shutdown::Both);
         }

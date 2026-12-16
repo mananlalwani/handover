@@ -32,7 +32,7 @@ impl Filter {
     }
 }
 struct Browser {
-    window: glib::WeakRef<gtk::Window>,
+    window: glib::WeakRef<adw::Window>,
     parent: glib::WeakRef<adw::ApplicationWindow>,
     media: crate::messages::media::Media,
     id: ConversationId,
@@ -60,7 +60,7 @@ pub fn open(
     path: PathBuf,
     on_message: Rc<dyn Fn(MessageId)>,
 ) -> gtk::Window {
-    let window = gtk::Window::builder()
+    let window = adw::Window::builder()
         .application(&parent.application().unwrap())
         .transient_for(parent)
         .title("Photos and files")
@@ -69,19 +69,9 @@ pub fn open(
         .build();
     window.add_css_class("handover-media-browser");
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    toolbar.add_css_class("viewer-toolbar");
-    let title = gtk::Label::new(Some("Photos and files"));
-    title.set_hexpand(true);
-    title.set_xalign(0.0);
-    let close = gtk::Button::from_icon_name("window-close-symbolic");
-    close.set_tooltip_text(Some("Close media browser"));
-    close.add_css_class("flat");
-    toolbar.append(&title);
-    toolbar.append(&close);
-    let handle = gtk::WindowHandle::new();
-    handle.set_child(Some(&toolbar));
-    root.append(&handle);
+    window.add_css_class("handover-messages");
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
     let filters = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     filters.add_css_class("media-filters");
     filters.set_halign(gtk::Align::Center);
@@ -116,6 +106,7 @@ pub fn open(
     content.set_margin_start(16);
     content.set_margin_end(16);
     let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
         .hexpand(true)
         .vexpand(true)
         .child(&content)
@@ -136,7 +127,8 @@ pub fn open(
     controls.append(&retry);
     controls.append(&next);
     root.append(&controls);
-    window.set_child(Some(&root));
+    toolbar.set_content(Some(&root));
+    window.set_content(Some(&toolbar));
     let browser = Rc::new(Browser {
         window: window.downgrade(),
         parent: parent.downgrade(),
@@ -206,16 +198,10 @@ pub fn open(
         alive.closed.set(true);
         glib::Propagation::Proceed
     });
-    let weak = window.downgrade();
-    close.connect_clicked(move |_| {
-        if let Some(window) = weak.upgrade() {
-            window.close();
-        }
-    });
-    crate::messages::ui::close_on_escape(&window);
+    crate::messages::ui::close_on_escape(window.upcast_ref());
     window.present();
     browser.load(0);
-    window
+    window.upcast()
 }
 impl Browser {
     fn load(self: &Rc<Self>, offset: u32) {
@@ -368,6 +354,12 @@ impl Browser {
             self.content.append(&grid);
         }
         if !files.is_empty() {
+            if self.filter.get() == Filter::All && !photos.is_empty() {
+                let heading = gtk::Label::new(Some("Files"));
+                heading.set_xalign(0.0);
+                heading.add_css_class("heading");
+                self.content.append(&heading);
+            }
             for (attachment, message) in files {
                 let item = gtk::Box::new(gtk::Orientation::Vertical, 6);
                 item.add_css_class("media-browser-item");

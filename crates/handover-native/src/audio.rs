@@ -156,6 +156,7 @@ impl NativeBackend {
                         controls: true,
                         status: status.clone(),
                     });
+                    inner.wake_peer(peer);
                 } else if let Some(socket) = inner.active.get(peer) {
                     let _ = socket.shutdown(Shutdown::Both);
                 }
@@ -173,6 +174,7 @@ impl NativeBackend {
                 request_id,
                 accepted,
             });
+            inner.wake_peer(peer);
         } else if let Some(socket) = inner.active.get(peer) {
             let _ = socket.shutdown(Shutdown::Both);
         }
@@ -277,6 +279,7 @@ impl NativeBackend {
                     sdp: "v=0\r\n".into(),
                     profile,
                 });
+                inner.wake_peer(peer);
             }
             let a = inner.audio.get_mut(peer).unwrap();
             a.cancel();
@@ -447,6 +450,7 @@ impl NativeBackend {
             stream_id: id.to_owned(),
             standby,
         });
+        inner.wake_peer(peer);
         true
     }
     pub(crate) fn audio_playing(&self, peer: &str, id: &str, event: &Event) {
@@ -670,6 +674,7 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
                 stream_id: id.to_owned(),
             });
+            inner.wake_peer(peer);
         } else if queue.len() >= crate::limits::MAX_OUTBOX_PER_PEER
             && let Some(socket) = inner.active.get(peer)
         {
@@ -814,6 +819,7 @@ impl NativeBackend {
             sdp,
             profile,
         });
+        inner.wake_peer(peer);
         true
     }
 

@@ -6,6 +6,7 @@ impl Window {
         let panel = card("Phone volume", "Levels reported by your phone");
         let ready = model.ready(id);
         let refresh = self.button("Refresh volume", ready, Request::RefreshVolume(id.clone()));
+        refresh.set_halign(gtk::Align::Start);
         panel.append(&refresh);
         let Some(state) = model.volumes.get(id).filter(|s| !s.streams.is_empty()) else {
             panel.append(&text(
@@ -51,20 +52,13 @@ impl Window {
             scale.set_value(f64::from(draft));
             scale.set_tooltip_text(Some(&format!("{name} volume")));
             scale.set_sensitive(ready && stream.adjustable);
-            let weak = Rc::downgrade(self);
-            let target = key.clone();
-            scale.connect_value_changed(move |s| {
-                if let Some(this) = weak.upgrade() {
-                    this.volume_drafts
-                        .borrow_mut()
-                        .insert(target.clone(), s.value().round() as u32);
-                }
-            });
             row.append(&scale);
-            let percent = if stream.muted {
+            let reported = stream.level;
+            let max_level = stream.max_level.max(1);
+            let percent = if draft == reported && stream.muted {
                 0
             } else {
-                stream.level.saturating_mul(100) / stream.max_level.max(1)
+                draft.saturating_mul(100) / max_level
             };
             let level_label = text(&format!("{percent}%"), "card-subtitle");
             level_label.set_wrap(false);
@@ -72,7 +66,21 @@ impl Window {
             row.append(&level_label);
             let apply = gtk::Button::with_label("Apply");
             apply.set_tooltip_text(Some(&format!("Set {} volume", name.to_lowercase())));
-            apply.set_sensitive(ready && stream.adjustable && !self.busy());
+            let adjustable = ready && stream.adjustable;
+            apply.set_sensitive(adjustable && !self.busy() && draft != reported);
+            let weak = Rc::downgrade(self);
+            let weak_apply = apply.downgrade();
+            scale.connect_value_changed(move |scale| {
+                let draft = scale.value().round() as u32;
+                let percent = draft.saturating_mul(100) / max_level;
+                level_label.set_text(&format!("{percent}%"));
+                if let Some(this) = weak.upgrade() {
+                    this.volume_drafts.borrow_mut().insert(key.clone(), draft);
+                    if let Some(apply) = weak_apply.upgrade() {
+                        apply.set_sensitive(adjustable && !this.busy() && draft != reported);
+                    }
+                }
+            });
             let weak = Rc::downgrade(self);
             let device = id.clone();
             let kind = stream.kind;
@@ -118,7 +126,7 @@ impl Window {
         };
         if !controls.observed {
             panel.append(&text(
-                "PipeWire call-audio devices are unavailable",
+                "Audio system devices are unavailable",
                 "card-subtitle",
             ));
         }
@@ -170,6 +178,7 @@ impl Window {
                 .collect::<Vec<_>>();
             let borrowed = labels.iter().map(String::as_str).collect::<Vec<_>>();
             let dropdown = gtk::DropDown::from_strings(&borrowed);
+            dropdown.update_property(&[gtk::accessible::Property::Label(name)]);
             dropdown.set_hexpand(true);
             dropdown.set_selected(
                 choices

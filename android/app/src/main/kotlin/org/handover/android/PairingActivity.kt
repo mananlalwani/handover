@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
@@ -70,7 +69,9 @@ class PairingActivity : Activity() {
     }
 
     override fun onCreate(state: Bundle?) {
+        applyHandoverTheme()
         super.onCreate(state)
+        val p = palette
         pendingQr = state?.getString(statePendingQr)
         connecting = state?.getBoolean(stateConnecting) ?: false
         val content = LinearLayout(this).apply {
@@ -78,27 +79,25 @@ class PairingActivity : Activity() {
             setPadding(dp(24), dp(12), dp(24), dp(32))
         }
         content.addView(
-            secondary(
-                Button(this).apply {
-                    text = "‹ Back"
-                    contentDescription = "Back to Handover"
-                    setOnClickListener { finish() }
-                },
-            ),
+            backButton { finish() }.apply {
+                contentDescription = "Back to Handover"
+            },
             LinearLayout.LayoutParams(-2, -2),
         )
         content.addView(
             TextView(this).apply {
                 text = "Pair your computer"
                 textSize = 28f
-                setTextColor(Color.rgb(28, 34, 48))
+                setTextColor(p.onSurface)
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(0, dp(24), 0, dp(8))
                 ViewCompat.setAccessibilityHeading(this, true)
             },
         )
         content.addView(description("Choose a nearby computer to get started."))
-        status = description("Looking for computers on your Wi-Fi…")
+        status = description("Looking for computers on your Wi-Fi…").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleSmall)
         val searchState = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -141,7 +140,7 @@ class PairingActivity : Activity() {
         )
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(Color.rgb(238, 241, 247))
+            setBackgroundColor(p.surface)
             addView(content)
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -154,8 +153,8 @@ class PairingActivity : Activity() {
         }
         setContentView(scroll)
         WindowInsetsControllerCompat(window, scroll).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = !p.isDark
+            isAppearanceLightNavigationBars = !p.isDark
         }
         if (state == null || pendingQr != null) {
             // begin() applies the permission gate and consumes the invitation.
@@ -211,7 +210,7 @@ class PairingActivity : Activity() {
                 else -> if (nearby.isEmpty()) "Looking for computers on your Wi-Fi…" else "Select your computer below."
             }
         }
-        progress.visibility = if (nearby.isEmpty() && current in listOf("idle", "searching")) {
+        progress.visibility = if (connecting || (nearby.isEmpty() && current in listOf("idle", "searching"))) {
             View.VISIBLE
         } else {
             View.GONE
@@ -219,6 +218,7 @@ class PairingActivity : Activity() {
         if (nearby == lastNearby) return
         lastNearby = nearby
         devices.removeAllViews()
+        val p = palette
         for (desktop in nearby) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -228,7 +228,7 @@ class PairingActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 foreground = RippleDrawable(
-                    ColorStateList.valueOf(Color.argb(24, 48, 84, 210)),
+                    ColorStateList.valueOf(p.ripple),
                     null,
                     null,
                 )
@@ -238,7 +238,7 @@ class PairingActivity : Activity() {
                         TextView(this@PairingActivity).apply {
                             text = desktop.name
                             textSize = 17f
-                            setTextColor(Color.rgb(28, 34, 48))
+                            setTextColor(p.onSurface)
                             setTypeface(typeface, Typeface.BOLD)
                         },
                     )
@@ -253,13 +253,14 @@ class PairingActivity : Activity() {
                     TextView(this@PairingActivity).apply {
                         text = "›"
                         textSize = 26f
-                        setTextColor(Color.rgb(130, 139, 159))
+                        setTextColor(p.onSurfaceVariant)
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     },
                 )
                 setOnClickListener {
                     connecting = true
                     status.text = "Connecting to ${desktop.name}…"
+                    progress.visibility = View.VISIBLE
                     startForegroundService(
                         Intent(this@PairingActivity, HandoverForegroundService::class.java)
                             .setAction(HandoverForegroundService.ACTION_SELECT_DESKTOP)
@@ -294,6 +295,7 @@ class PairingActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        HandoverForegroundService.setUiVisible(true)
         val filter = IntentFilter().apply {
             addAction(NativeTransport.ACTION_DISCOVERY)
             addAction(NativeTransport.ACTION_PAIR_REQUEST)
@@ -306,6 +308,7 @@ class PairingActivity : Activity() {
     }
 
     override fun onStop() {
+        HandoverForegroundService.setUiVisible(false)
         unregisterReceiver(receiver)
         super.onStop()
     }

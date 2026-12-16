@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if [ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+	first=$(printf '%s\n' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n 1)
+	[ -f "$first" ] && exec handoverctl markup auto "$first"
+elif [ -n "${1:-}" ] && [ -f "$1" ]; then
+	exec handoverctl markup auto "$1"
+fi

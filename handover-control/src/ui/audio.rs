@@ -46,7 +46,7 @@ impl Window {
                     | AudioStreamPhase::Reconnecting
                     | AudioStreamPhase::Suspended
             );
-        row.append(&self.button(
+        let button = self.button(
             if active {
                 "Stop laptop audio"
             } else {
@@ -54,7 +54,9 @@ impl Window {
             },
             model.ready(&id),
             Request::AudioStream(id.clone(), !active),
-        ));
+        );
+        button.set_valign(gtk::Align::Center);
+        row.append(&button);
         panel.append(&row);
         if let Some(profile) = stream.profile {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -73,6 +75,7 @@ impl Window {
                     model.ready(&id),
                     Request::AudioProfile(id.clone(), value),
                 );
+                super::tools::set_choice_state(&button, profile == value);
                 if profile == value {
                     button.add_css_class("selected-choice");
                 }
@@ -361,6 +364,7 @@ impl Window {
                     ..Default::default()
                 }),
             );
+            super::tools::set_choice_state(&button, snapshot.settings.output == mode);
             if snapshot.settings.output == mode {
                 button.add_css_class("selected-choice");
             }

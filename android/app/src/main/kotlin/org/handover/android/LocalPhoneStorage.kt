@@ -73,7 +73,7 @@ internal class LocalPhoneStorage(private val roots: Map<String, File>) {
             Files.newDirectoryStream(File("/proc/self/fd/${directory.fd}").toPath()).use { children ->
                 var scanned = 0
                 for (child in children) {
-                    active()
+                    if ((scanned and 255) == 0) active()
                     if (scanned++ >= limit) break
                     val name = child.fileName.toString()
                     if (runCatching { safeTreePathParts(name).single() }.isFailure) continue
@@ -83,7 +83,7 @@ internal class LocalPhoneStorage(private val roots: Map<String, File>) {
                     entries += PhoneFileEntry(name, isDirectory, if (isDirectory) null else stat.st_size)
                 }
             }
-            entries.sortedWith(compareByDescending<PhoneFileEntry> { it.directory }.thenBy { it.name.lowercase() })
+            entries
         }
     }
 

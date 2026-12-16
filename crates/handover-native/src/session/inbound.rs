@@ -260,31 +260,63 @@ impl SessionLoop<'_> {
         }
         let response = match list_local_directory(&self.id, &path) {
             Ok(mut entries) => {
-                let mut response = Message::FilesystemEntries {
+                struct CountingWriter(usize);
+                impl std::io::Write for CountingWriter {
+                    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                        self.0 += buf.len();
+                        Ok(buf.len())
+                    }
+                    fn flush(&mut self) -> std::io::Result<()> {
+                        Ok(())
+                    }
+                }
+                let fits = |slice: &[WireFileEntry]| -> bool {
+                    #[derive(serde::Serialize)]
+                    struct Candidate<'a> {
+                        #[serde(rename = "type")]
+                        kind: &'static str,
+                        protocol: u32,
+                        request_id: &'a str,
+                        path: &'a str,
+                        entries: &'a [WireFileEntry],
+                        #[serde(skip_serializing_if = "Option::is_none")]
+                        cursor_next: Option<&'a str>,
+                    }
+                    let mut counter = CountingWriter(0);
+                    serde_json::to_writer(
+                        &mut counter,
+                        &Candidate {
+                            kind: "filesystem_entries",
+                            protocol: WIRE_VERSION,
+                            request_id: &request_id,
+                            path: &path,
+                            entries: slice,
+                            cursor_next: None,
+                        },
+                    )
+                    .is_ok()
+                        && counter.0 <= MAX_FRAME
+                };
+                if !entries.is_empty() && !fits(&entries) {
+                    let mut lo = 0usize;
+                    let mut hi = entries.len();
+                    while lo < hi {
+                        let mid = lo + (hi - lo).div_ceil(2);
+                        if fits(&entries[..mid]) {
+                            lo = mid;
+                        } else {
+                            hi = mid - 1;
+                        }
+                    }
+                    entries.truncate(lo);
+                }
+                Message::FilesystemEntries {
                     protocol: WIRE_VERSION,
                     request_id: request_id.clone(),
                     path: path.clone(),
-                    entries: Vec::new(),
+                    entries,
                     cursor_next: None,
-                };
-                while !entries.is_empty() {
-                    let candidate = Message::FilesystemEntries {
-                        protocol: WIRE_VERSION,
-                        request_id: request_id.clone(),
-                        path: path.clone(),
-                        entries: entries.clone(),
-                        cursor_next: None,
-                    };
-                    if serde_json::to_vec(&candidate)
-                        .is_ok_and(|encoded| encoded.len() <= MAX_FRAME)
-                    {
-                        response = candidate;
-                        break;
-                    }
-                    let next_len = (entries.len() / 2).max(entries.len() - 1);
-                    entries.truncate(next_len);
                 }
-                response
             }
             Err(_) => Message::FilesystemFailure {
                 protocol: WIRE_VERSION,

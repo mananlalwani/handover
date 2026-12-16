@@ -198,16 +198,21 @@ pub(crate) fn decode(conversation: &Conversation, bytes: &[u8]) -> Result<Histor
     }
     let raw = Zeroizing::new(std::mem::take(&mut page.messages));
     let mut complete = true;
-    let mut messages: Vec<CoreMessage> = Vec::new();
+    let mut messages: Vec<CoreMessage> = Vec::with_capacity(raw.len());
+    let mut seen_messages =
+        std::collections::HashMap::<handover_core::messaging::MessageId, usize>::with_capacity(
+            raw.len(),
+        );
     for record in raw.iter() {
         match decode_records(conversation, vec![record.clone()]) {
             Ok(records) => {
                 for record in records {
-                    if let Some(previous) = messages.iter().find(|item| item.id == record.id) {
-                        if previous != &record {
+                    if let Some(&pos) = seen_messages.get(&record.id) {
+                        if messages[pos] != record {
                             return Err(invalid());
                         }
                     } else {
+                        seen_messages.insert(record.id.clone(), messages.len());
                         messages.push(record);
                     }
                 }

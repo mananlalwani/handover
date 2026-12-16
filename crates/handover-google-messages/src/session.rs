@@ -64,18 +64,24 @@ pub(crate) enum ReadResult {
     History(crate::history::HistoryPage, Zeroizing<String>),
 }
 
+#[cfg(test)]
 fn unique_conversations(
     records: Vec<handover_core::messaging::Conversation>,
 ) -> Result<Vec<handover_core::messaging::Conversation>, ProbeError> {
-    let mut unique = Vec::<handover_core::messaging::Conversation>::new();
+    let mut unique = Vec::<handover_core::messaging::Conversation>::with_capacity(records.len());
+    let mut index =
+        std::collections::HashMap::<handover_core::messaging::ConversationId, usize>::with_capacity(
+            records.len(),
+        );
     for record in records {
-        if let Some(previous) = unique.iter().find(|previous| previous.id == record.id) {
-            if previous != &record {
+        if let Some(&pos) = index.get(&record.id) {
+            if unique[pos] != record {
                 return Err(ProbeError::SessionProtocol(
                     SessionError::DuplicateConversations,
                 ));
             }
         } else {
+            index.insert(record.id.clone(), unique.len());
             unique.push(record);
         }
     }
@@ -544,6 +550,8 @@ impl RecoveredSession {
         let mut next_cursor = None;
         let mut cursors = Vec::new();
         let mut all = Vec::new();
+        let mut seen_ids =
+            std::collections::HashMap::<handover_core::messaging::ConversationId, usize>::new();
         let mut total_records = 0;
         let mut total_bytes = 0;
         for page_index in 0..100 {
@@ -619,8 +627,18 @@ impl RecoveredSession {
             if total_records > 10_000 || total_bytes > 16 * 1024 * 1024 {
                 return Err(ProbeError::SessionProtocol(SessionError::PaginationLimit));
             }
-            all.extend(decoded);
-            all = unique_conversations(all)?;
+            for record in decoded {
+                if let Some(&pos) = seen_ids.get(&record.id) {
+                    if all[pos] != record {
+                        return Err(ProbeError::SessionProtocol(
+                            SessionError::DuplicateConversations,
+                        ));
+                    }
+                } else {
+                    seen_ids.insert(record.id.clone(), all.len());
+                    all.push(record);
+                }
+            }
             next_cursor = page.cursor.take();
             if let Some(cursor) = &next_cursor {
                 if cursors.iter().any(|seen: &ConversationCursor| {

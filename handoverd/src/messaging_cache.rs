@@ -173,7 +173,7 @@ pub(crate) async fn flush(
 }
 
 /// Minimum spacing between cache persists.
-const PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+const PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Serialize and write one snapshot off the caller's thread.
 /// A publish mutex serializes concurrent persists end to end, so an

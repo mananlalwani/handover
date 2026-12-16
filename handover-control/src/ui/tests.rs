@@ -749,7 +749,9 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
     );
     ui.navigate(Page::Calls);
     expand(&ui.body, "Call audio on this computer");
-    spin(|| ui.pending.borrow().is_empty() && has_text(&ui.body, "HFP profile selected"));
+    spin(|| {
+        ui.pending.borrow().is_empty() && has_text(&ui.body, "Bluetooth call audio is selected")
+    });
     assert!(has_text(&ui.body, "Incoming call"));
     spin(|| {
         ui.model.borrow().volumes.contains_key(&device(true).id)
@@ -913,7 +915,7 @@ fn native_control_center_uses_daemon_state_and_never_replays_commands() {
         received.try_recv().is_err(),
         "opening phone folders does not submit a request"
     );
-    button(&ui.body, "Open folder").emit_clicked();
+    button(&ui.body, "Refresh").emit_clicked();
     spin(|| ui.pending.borrow().is_empty() && has_text(&ui.body, "readme.txt"));
     assert_eq!(
         received.try_recv().unwrap(),

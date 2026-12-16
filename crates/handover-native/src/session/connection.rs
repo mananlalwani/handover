@@ -12,13 +12,15 @@ use handover_core::{
 use openssl::ssl::SslStream;
 use sha2::{Digest, Sha256};
 
-use super::ConnectionStream;
+use super::socket::{PollReady, poll_socket_or_wake};
+use super::{ConnectionStream, WakeFd};
 use crate::limits::*;
 use crate::protocol::*;
 use crate::{
     NativeBackend, NativeError, Peer, Session, clipboard_temp_path, delete_clipboard_temp, device,
     stream_file_until, take_expired_shares,
 };
+use std::os::fd::AsRawFd;
 
 pub(super) struct SessionLoop<'a> {
     pub(super) backend: &'a NativeBackend,
@@ -35,9 +37,11 @@ pub(super) struct SessionLoop<'a> {
     pub(super) microphone: crate::microphone::AudioPipe,
     pub(super) webcam: crate::webcam::Webcam,
     last_ping: Instant,
+    last_housekeeping: Instant,
     session_started: Instant,
     snapshot_retry_sent: bool,
     pages: bool,
+    wake: Arc<WakeFd>,
 }
 
 impl NativeBackend {
@@ -160,6 +164,10 @@ impl NativeBackend {
         )?;
         event(StateEvent::Device(DeviceEvent::Added(added)));
         send_initial_syncs(&mut tls, peer.volume_control)?;
+        let wake = Arc::new(WakeFd::new()?);
+        self.lock_inner()
+            .session_wakers
+            .insert(id.clone(), Arc::clone(&wake));
         let now = Instant::now();
         let mut runner = SessionLoop {
             backend: self,
@@ -173,12 +181,14 @@ impl NativeBackend {
             last_received: now,
             last_dev_update: None,
             last_ping: now,
+            last_housekeeping: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
             playback: crate::microphone::AudioPipe::playback(),
             microphone: Default::default(),
             webcam: Default::default(),
             session_started: now,
             pages,
             snapshot_retry_sent: false,
+            wake,
         };
         runner.run()
     }
@@ -249,14 +259,49 @@ fn send_initial_syncs(
 
 impl SessionLoop<'_> {
     fn run(&mut self) -> Result<(), NativeError> {
+        let mut outbox_dirty = true;
         loop {
-            self.playback.expire();
-            self.microphone.expire();
-            self.webcam.expire();
-            if !self.tick_housekeeping() {
-                break;
+            if self.last_housekeeping.elapsed() >= Duration::from_secs(1) {
+                self.last_housekeeping = Instant::now();
+                self.playback.expire();
+                self.microphone.expire();
+                self.webcam.expire();
+                if !self.tick_housekeeping() {
+                    break;
+                }
             }
-            self.drain_outbox()?;
+            if outbox_dirty || self.wake.take_signaled() {
+                self.wake.drain();
+                self.drain_outbox()?;
+                outbox_dirty = false;
+            }
+            if self.tls.ssl().pending() == 0 {
+                match poll_socket_or_wake(
+                    self.tls.get_ref().socket().as_raw_fd(),
+                    self.wake.as_raw_fd(),
+                    1000,
+                ) {
+                    PollReady::Wake => {
+                        self.wake.drain();
+                        outbox_dirty = true;
+                        continue;
+                    }
+                    PollReady::Timeout => {
+                        outbox_dirty = true;
+                        if self.last_ping.elapsed() >= SESSION_PING_INTERVAL {
+                            write_frame(
+                                self.tls,
+                                &Message::Ping {
+                                    protocol: WIRE_VERSION,
+                                },
+                            )?;
+                            self.last_ping = Instant::now();
+                        }
+                        continue;
+                    }
+                    PollReady::Socket => {}
+                }
+            }
             match self.frames.read(self.tls) {
                 Ok(message) => {
                     if !self.handle_inbound(message)? {

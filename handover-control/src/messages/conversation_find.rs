@@ -26,6 +26,7 @@ pub struct Find {
     pub previous: gtk::Button,
     retry: gtk::Button,
     position: gtk::Label,
+    composer: glib::WeakRef<gtk::TextView>,
     conversation: RefCell<Option<ConversationId>>,
     query: RefCell<String>,
     offset: Cell<u32>,
@@ -42,7 +43,7 @@ pub struct Find {
 }
 
 impl Find {
-    pub fn new(path: PathBuf) -> Rc<Self> {
+    pub fn new(path: PathBuf, composer: &gtk::TextView) -> Rc<Self> {
         let entry = gtk::SearchEntry::new();
         entry.set_hexpand(true);
         entry.set_placeholder_text(Some("Find in conversation"));
@@ -79,6 +80,7 @@ impl Find {
             previous,
             retry,
             position,
+            composer: composer.downgrade(),
             conversation: RefCell::new(None),
             query: RefCell::new(String::new()),
             offset: Cell::new(0),
@@ -126,19 +128,29 @@ impl Find {
         let weak = Rc::downgrade(&this);
         close.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.close();
+                this.close_and_focus_composer();
             }
         });
+        let escape = gtk::EventControllerKey::new();
+        escape.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&this);
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape
+                && let Some(this) = weak.upgrade()
+            {
+                this.close_and_focus_composer();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        this.bar.add_controller(escape);
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(&this);
         keys.connect_key_pressed(move |_, key, _, modifiers| {
             let Some(this) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
-            if key == gtk::gdk::Key::Escape {
-                this.close();
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::Return || key == gtk::gdk::Key::KP_Enter {
+            if key == gtk::gdk::Key::Return || key == gtk::gdk::Key::KP_Enter {
                 if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
                     this.navigate_previous();
                 } else {
@@ -186,6 +198,13 @@ impl Find {
         self.set_query_text(String::new());
     }
 
+    fn close_and_focus_composer(self: &Rc<Self>) {
+        self.close();
+        if let Some(composer) = self.composer.upgrade() {
+            composer.grab_focus();
+        }
+    }
+
     pub fn query(&self) -> String {
         self.query.borrow().clone()
     }
@@ -222,11 +241,11 @@ impl Find {
         self.position.set_label("");
         self.retry.set_visible(false);
         self.invalidate_request();
-        if let Some(callback) = self.on_query.borrow().clone() {
-            callback(query.clone());
-        }
         self.refresh_controls();
         if query.trim().is_empty() || self.conversation.borrow().is_none() {
+            if let Some(callback) = self.on_query.borrow().clone() {
+                callback(query);
+            }
             return;
         }
         let token = self.debounce_generation.get().wrapping_add(1);
@@ -235,6 +254,9 @@ impl Find {
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             let Some(this) = weak.upgrade() else { return };
             if this.debounce_generation.get() == token {
+                if let Some(callback) = this.on_query.borrow().clone() {
+                    callback(query);
+                }
                 this.request_current();
             }
         });

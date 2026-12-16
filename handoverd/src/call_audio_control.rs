@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, BufReader},
     sync::{broadcast, mpsc, oneshot},
 };
 
@@ -345,7 +345,14 @@ pub(crate) fn start(state: Arc<RwLock<StateStore>>, events: broadcast::Sender<St
             let before = control.view.clone();
             match command {
                 Command::Wake => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                     WAKE_PENDING.store(false, Ordering::SeqCst);
+                    if control.selection.is_none()
+                        && control.owned.is_none()
+                        && control.recovery.is_none()
+                    {
+                        continue;
+                    }
                     control.refresh(&state).await;
                     control.publish(&before, &state, &events);
                 }
@@ -408,8 +415,11 @@ async fn observe_audio() {
             // Reconcile devices that returned while pactl was disconnected.
             notify();
             if let Some(stdout) = child.stdout.take() {
-                let mut lines = BufReader::new(stdout.take(1024 * 1024)).lines();
+                let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    if line.contains("sink-input") || line.contains("source-output") {
+                        continue;
+                    }
                     if line.contains("card")
                         || line.contains("source")
                         || line.contains("sink")

@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Scan document from Phone here
+Comment=Scan a multipage PDF with your paired Handover phone into this folder
+Exec=handoverctl capture auto %F --scan
+Icon-Name=scanner
+Selection=s
+Extensions=dir;

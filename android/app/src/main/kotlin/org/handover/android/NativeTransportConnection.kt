@@ -1,6 +1,7 @@
 package org.handover.android
 
 import android.net.ConnectivityManager
+import android.os.SystemClock
 import android.util.Log
 import org.handover.android.DeviceIdentityStore.Companion.fingerprint
 import org.handover.android.NativeTransport.Companion.ACTION_CONNECTION_STATE
@@ -11,6 +12,7 @@ import org.handover.android.NativeTransport.Companion.PAIRING_TIMEOUT_MS
 import org.handover.android.NativeTransport.Companion.PENDING_CODE_KEY
 import org.handover.android.NativeTransport.Companion.SOCKET_READ_TIMEOUT_MS
 import org.handover.android.NativeTransport.Companion.TAG
+import org.handover.android.NativeTransport.Companion.TLS_STREAM_BUFFER_BYTES
 import org.handover.android.NativeTransport.Companion.TRANSFER_DISCONNECTED
 import org.handover.android.NativeTransport.Companion.generatePairingNonce
 import org.handover.android.NativeTransport.Companion.jsonNestingWithin
@@ -79,7 +81,7 @@ internal fun NativeTransport.connectionLoop() {
             ssl.startHandshake()
             val certificate = ssl.session.peerCertificates.firstOrNull() as? X509Certificate
                 ?: throw IOException("Missing peer identity")
-            val stream = BufferedOutputStream(ssl.outputStream)
+            val stream = BufferedOutputStream(ssl.outputStream, TLS_STREAM_BUFFER_BYTES)
             check(generation == connectionGeneration.get()) { "Connection cancelled" }
             write(stream, hello())
             val session = synchronized(pairingLock) {
@@ -90,9 +92,10 @@ internal fun NativeTransport.connectionLoop() {
                 activeTarget = target
                 attached
             }
+            resetReconnectBackoff()
             broadcast(ACTION_CONNECTION_STATE, JSONObject().put("state", "connected"))
             if (serverFingerprint != null) nearby.stop()
-            val input = BufferedInputStream(ssl.inputStream)
+            val input = BufferedInputStream(ssl.inputStream, TLS_STREAM_BUFFER_BYTES)
             val frames = ControlFrameReader(input)
             var missedPongs = 0
             while (!ssl.isClosed) {
@@ -169,7 +172,7 @@ internal fun NativeTransport.connectionLoop() {
             serverId = null
             ownNonce = null
             serverCommit = null
-            if (running) nearby.start()
+            if (running) nearby.startWindow()
         }
         if (running && !immediateFallback) try {
             awaitReconnect(revision)
@@ -187,21 +190,49 @@ internal fun NativeTransport.rememberConnectedEndpoint() {
     }
 }
 
-internal fun NativeTransport.holdConnectionWakeLock(setup: Boolean = false) = synchronized(this) {
+internal fun NativeTransport.holdConnectionWakeLock(setup: Boolean = false): Unit = synchronized(this) {
     if (!running) return
-    // Replace the bounded setup lease only after pairing succeeds.
-    releaseConnectionWakeLock()
-    connectionWakeLock = context.getSystemService(android.os.PowerManager::class.java)
+    val durationMs = if (setup) {
+        if (serverFingerprint != null) 30_000L else PAIRING_TIMEOUT_MS + 30_000L
+    } else {
+        // Bounded initial-sync burst after pairing; auto-releases once idle so Doze is not blocked.
+        15_000L
+    }
+    val lock = connectionWakeLock ?: context.getSystemService(android.os.PowerManager::class.java)
         .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Handover:connection")
         .apply {
             setReferenceCounted(false)
-            if (setup) acquire(PAIRING_TIMEOUT_MS + 30_000L) else acquire()
+            connectionWakeLock = this
         }
+    runCatching {
+        if (lock.isHeld) lock.release()
+        lock.acquire(durationMs)
+        connectionWakeLockUntilMs = SystemClock.elapsedRealtime() + durationMs
+    }
+}
+
+internal fun NativeTransport.extendConnectionWakeLock(durationMs: Long): Unit = synchronized(this) {
+    if (!running || durationMs <= 0L) return
+    val now = SystemClock.elapsedRealtime()
+    val targetUntil = now + durationMs
+    val lock = connectionWakeLock ?: context.getSystemService(android.os.PowerManager::class.java)
+        .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Handover:connection")
+        .apply {
+            setReferenceCounted(false)
+            connectionWakeLock = this
+        }
+    if (!lock.isHeld || targetUntil > connectionWakeLockUntilMs) {
+        runCatching {
+            lock.acquire(durationMs)
+            connectionWakeLockUntilMs = targetUntil
+        }
+    }
 }
 
 internal fun NativeTransport.releaseConnectionWakeLock() = synchronized(this) {
     runCatching { if (connectionWakeLock?.isHeld == true) connectionWakeLock?.release() }
     connectionWakeLock = null
+    connectionWakeLockUntilMs = 0L
 }
 
 internal fun NativeTransport.sslContext(

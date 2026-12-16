@@ -174,17 +174,32 @@ pub(crate) async fn read_text_mime(mime: &str) -> Option<String> {
     String::from_utf8(output).ok()
 }
 
-/// Run `wl-paste` off the async runtime: bounded output, bounded time.
+/// Run `wl-paste` asynchronously with bounded output and bounded time.
 async fn read_bounded(args: &[&str], limit: usize) -> Option<Vec<u8>> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    tokio::task::spawn_blocking(move || {
-        let mut command = std::process::Command::new("wl-paste");
-        command.args(&args);
-        let output = crate::local_cmd::output_bounded(&mut command, limit).ok()?;
-        output.status.success().then_some(output.stdout)
+    use tokio::io::AsyncReadExt;
+    let mut child = tokio::process::Command::new("wl-paste")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let read_result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let mut buf = Vec::new();
+        stdout
+            .take((limit + 1) as u64)
+            .read_to_end(&mut buf)
+            .await?;
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((status, buf))
     })
     .await
     .ok()?
+    .ok()?;
+    let (status, buf) = read_result;
+    (status.success() && buf.len() <= limit).then_some(buf)
 }
 
 #[cfg(test)]

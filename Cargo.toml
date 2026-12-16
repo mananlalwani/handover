@@ -35,3 +35,8 @@ tokio = { version = "1.47", features = ["fs", "io-util", "macros", "net", "proce
 tracing = "0.1"
 tracing-subscriber = "0.3"
 zbus = { version = "5.13", default-features = false, features = ["tokio"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

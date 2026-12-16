@@ -10,14 +10,16 @@ import java.io.File
 internal fun NativeTransport.receiveMarkup(input: BufferedInputStream, id: String, size: Long) {
     val peer = serverFingerprint ?: error("Disconnected")
     val deadline = inboundTransferDeadline()
+    val timeoutTracker = InboundTimeoutTracker(this, deadline)
     val file = File.createTempFile("markup", ".png", context.cacheDir)
     try {
         require(size in 24..16L * 1024 * 1024)
-        file.outputStream().use { output ->
+        file.outputStream().use { rawOutput ->
+            val output = java.io.BufferedOutputStream(rawOutput, FILE_OUTPUT_BUFFER_BYTES)
             copyTransferBytes(input, output, size, "interrupted markup") {
-                checkInboundTransferDeadline(deadline)
-                configureInboundReadTimeout(deadline)
+                timeoutTracker.checkAndConfigure()
             }
+            output.flush()
         }
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, options)

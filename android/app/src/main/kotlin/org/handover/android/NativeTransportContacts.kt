@@ -41,6 +41,21 @@ internal class ContactRefresh(private val transport: NativeTransport) {
         }, 1200, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
+    @Synchronized fun dispatchSync(chunked: Boolean) {
+        if (worker.isShutdown) return
+        val session = transport.pairedOutput() ?: return
+        runCatching {
+            worker.execute {
+                synchronized(syncLock) {
+                    if (transport.ownsOutput(session)) {
+                        transport.extendConnectionWakeLock(30_000L)
+                        transport.syncSnapshot(chunked, session)
+                    }
+                }
+            }
+        }
+    }
+
     @Synchronized fun disconnect() {
         pending?.cancel(false)
         observer?.let { runCatching { transport.context.contentResolver.unregisterContentObserver(it) } }
@@ -103,7 +118,7 @@ private fun NativeTransport.syncSnapshot(chunked: Boolean, session: NativeTransp
         return true
     }
 
-    val frames = buildContactChunks(generation!!, snapshot.contacts)
+    val frames = buildContactChunksWithSizes(generation!!, snapshot.contacts, snapshot.sizes)
         ?: run {
             fail("too_large")
             return false
@@ -115,7 +130,11 @@ private fun NativeTransport.syncSnapshot(chunked: Boolean, session: NativeTransp
     return true
 }
 
-private data class ContactSnapshot(val contacts: List<JSONObject>, val truncated: Boolean)
+private data class ContactSnapshot(
+    val contacts: List<JSONObject>,
+    val sizes: IntArray,
+    val truncated: Boolean,
+)
 
 private const val CONTACT_BATCH = 256
 
@@ -149,6 +168,7 @@ private fun NativeTransport.contactValues(ids: List<String>, chunked: Boolean): 
 
 private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
     val contacts = mutableListOf<JSONObject>()
+    val sizes = ArrayList<Int>()
     var usedBytes = 0
     var truncated = false
     val projection = arrayOf(
@@ -162,7 +182,7 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
     val cursor = context.contentResolver.query(
         ContactsContract.Contacts.CONTENT_URI, projection, null, null,
         ContactsContract.Contacts.DISPLAY_NAME + " COLLATE NOCASE ASC",
-    ) ?: return if (chunked) null else ContactSnapshot(emptyList(), true)
+    ) ?: return if (chunked) null else ContactSnapshot(emptyList(), IntArray(0), true)
     cursor.use {
         val idIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
         val nameIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)
@@ -198,7 +218,7 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
                     photoFileId,
                     lookupKey,
                 )
-                val encodedPhotoBytes = photo?.toByteArray(Charsets.UTF_8)?.size ?: 0
+                val encodedPhotoBytes = photo?.length ?: 0
                 val withinPhotoLimit = if (chunked) {
                     encodedPhotoBytes <= 48 * 1024
                 } else {
@@ -208,7 +228,7 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
                     item.put("photo", photo)
                 }
             }
-            val itemBytes = item.toString().toByteArray(Charsets.UTF_8).size
+            val itemBytes = utf8ByteLength(item.toString())
             if (chunked) {
                 // Match the receiver's conservative record accounting exactly.
                 if (usedBytes + itemBytes + 1 > MAX_CHUNKED_CONTACT_BYTES) {
@@ -220,24 +240,54 @@ private fun NativeTransport.readContacts(chunked: Boolean): ContactSnapshot? {
                 break
             }
             contacts.add(item)
+            sizes.add(itemBytes)
             usedBytes += itemBytes + 1
         }
     }
-    return ContactSnapshot(contacts, truncated)
+    return ContactSnapshot(contacts, sizes.toIntArray(), truncated)
+}
+
+private fun utf8ByteLength(value: String): Int {
+    var bytes = 0
+    var i = 0
+    val len = value.length
+    while (i < len) {
+        val c = value[i].code
+        when {
+            c < 0x80 -> bytes += 1
+            c < 0x800 -> bytes += 2
+            c in 0xD800..0xDBFF && i + 1 < len && value[i + 1].code in 0xDC00..0xDFFF -> {
+                bytes += 4
+                i++
+            }
+            else -> bytes += 3
+        }
+        i++
+    }
+    return bytes
 }
 
 private class ContactSnapshotTooLarge : RuntimeException()
 
 internal fun buildContactChunks(generation: String, contacts: List<JSONObject>): List<JSONObject>? {
+    val sizes = IntArray(contacts.size) { utf8ByteLength(contacts[it].toString()) }
+    return buildContactChunksWithSizes(generation, contacts, sizes)
+}
+
+private fun buildContactChunksWithSizes(
+    generation: String,
+    contacts: List<JSONObject>,
+    sizes: IntArray,
+): List<JSONObject>? {
     val chunks = mutableListOf<JSONObject>()
     val current = mutableListOf<JSONObject>()
     // Count each encoded object once. The empty array already includes both
     // brackets, and the final "true" is one byte shorter than "false".
-    fun envelopeBytes() = contactChunkFrame(generation, chunks.size, false, emptyList())
-        .toString().toByteArray(Charsets.UTF_8).size
+    fun envelopeBytes() = utf8ByteLength(contactChunkFrame(generation, chunks.size, false, emptyList()).toString())
     var used = envelopeBytes()
-    for (contact in contacts) {
-        val bytes = contact.toString().toByteArray(Charsets.UTF_8).size
+    for (index in contacts.indices) {
+        val contact = contacts[index]
+        val bytes = sizes[index]
         val comma = if (current.isEmpty()) 0 else 1
         if (used + comma + bytes > CONTACTS_BUDGET_BYTES) {
             if (current.isEmpty() || chunks.size + 1 >= MAX_CHUNKED_CONTACT_CHUNKS) return null
@@ -267,6 +317,34 @@ private fun contactErrorFrame(generation: String, failure: String) =
     JSONObject().put("type", "contacts_error").put("protocol", 1)
         .put("generation", generation).put("failure", failure)
 
+private fun computeContactPhotoSampleSize(width: Int, height: Int, targetDim: Int = 96): Int {
+    if (width <= 0 || height <= 0) return 1
+    var sampleSize = 1
+    val maxDim = maxOf(width, height)
+    while (maxDim / (sampleSize * 2) >= targetDim) {
+        sampleSize *= 2
+    }
+    return sampleSize
+}
+
+private fun decodeSampledContactPhoto(openStream: () -> java.io.InputStream?): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = computeContactPhotoSampleSize(bounds.outWidth, bounds.outHeight)
+    }
+    return openStream()?.use { BitmapFactory.decodeStream(it, null, options) }
+}
+
+private fun decodeSampledContactPhoto(blob: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(blob, 0, blob.size, bounds)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = computeContactPhotoSampleSize(bounds.outWidth, bounds.outHeight)
+    }
+    return BitmapFactory.decodeByteArray(blob, 0, blob.size, options)
+}
+
 internal fun NativeTransport.encodeContactPhoto(
     contactId: String,
     thumbnailUri: Uri?,
@@ -281,38 +359,39 @@ internal fun NativeTransport.encodeContactPhoto(
     val fileUri = photoFileId?.let {
         ContactsContract.DisplayPhoto.CONTENT_URI.buildUpon().appendPath(it.toString()).build()
     }
-    val input = thumbnailUri?.let { context.contentResolver.openInputStream(it) }
-        ?: fileUri?.let { context.contentResolver.openInputStream(it) }
-        ?: lookupUri?.let {
-            ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, it, true)
+    val bitmap = thumbnailUri?.let { uri -> decodeSampledContactPhoto { context.contentResolver.openInputStream(uri) } }
+        ?: fileUri?.let { uri -> decodeSampledContactPhoto { context.contentResolver.openInputStream(uri) } }
+        ?: lookupUri?.let { uri ->
+            decodeSampledContactPhoto {
+                ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, uri, true)
+            }
         }
-        ?: ContactsContract.Contacts.openContactPhotoInputStream(
-            context.contentResolver, contactUri, true,
-        )
-    val bitmap = input?.use(BitmapFactory::decodeStream) ?: context.contentResolver.query(
-        ContactsContract.Data.CONTENT_URI,
-        arrayOf(
-            ContactsContract.Data.DATA15,
-            ContactsContract.CommonDataKinds.Photo.PHOTO_FILE_ID,
-        ),
-        "${ContactsContract.Data.CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE}=?",
-        arrayOf(
-            contactId,
-            ContactsContract.CommonDataKinds.Photo.CONTENT_ITEM_TYPE,
-        ),
-        null,
-    )?.use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        if (!cursor.isNull(0)) {
-            val blob = cursor.getBlob(0)
-            BitmapFactory.decodeByteArray(blob, 0, blob.size)
-        } else if (!cursor.isNull(1)) {
-            val id = cursor.getLong(1)
-            val uri = ContactsContract.DisplayPhoto.CONTENT_URI.buildUpon()
-                .appendPath(id.toString()).build()
-            context.contentResolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)
-        } else null
-    }
+        ?: decodeSampledContactPhoto {
+            ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, contactUri, true)
+        }
+        ?: context.contentResolver.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Data.DATA15,
+                ContactsContract.CommonDataKinds.Photo.PHOTO_FILE_ID,
+            ),
+            "${ContactsContract.Data.CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE}=?",
+            arrayOf(
+                contactId,
+                ContactsContract.CommonDataKinds.Photo.CONTENT_ITEM_TYPE,
+            ),
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            if (!cursor.isNull(0)) {
+                decodeSampledContactPhoto(cursor.getBlob(0))
+            } else if (!cursor.isNull(1)) {
+                val id = cursor.getLong(1)
+                val uri = ContactsContract.DisplayPhoto.CONTENT_URI.buildUpon()
+                    .appendPath(id.toString()).build()
+                decodeSampledContactPhoto { context.contentResolver.openInputStream(uri) }
+            } else null
+        }
         ?: return@runCatching null
     val size = maxOf(bitmap.width, bitmap.height)
     val scaled = if (size > 96) {

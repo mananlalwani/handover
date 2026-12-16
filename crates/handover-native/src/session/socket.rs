@@ -1,6 +1,105 @@
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub(crate) struct WakeFd {
+    fd: OwnedFd,
+    signaled: AtomicBool,
+}
+
+impl WakeFd {
+    pub(crate) fn new() -> io::Result<Self> {
+        // SAFETY: eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC) returns a valid fd or -1.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: fd was just created and is owned exclusively by this struct.
+        Ok(Self {
+            fd: unsafe { OwnedFd::from_raw_fd(fd) },
+            signaled: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn wake(&self) {
+        self.signaled.store(true, Ordering::Release);
+        let value: u64 = 1;
+        // SAFETY: valid eventfd and 8-byte buffer.
+        let _ = unsafe {
+            libc::write(
+                self.fd.as_raw_fd(),
+                (&value as *const u64).cast(),
+                std::mem::size_of::<u64>(),
+            )
+        };
+    }
+
+    pub(crate) fn take_signaled(&self) -> bool {
+        self.signaled.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn drain(&self) {
+        self.signaled.store(false, Ordering::Release);
+        let mut value: u64 = 0;
+        // SAFETY: valid non-blocking eventfd and 8-byte buffer.
+        let _ = unsafe {
+            libc::read(
+                self.fd.as_raw_fd(),
+                (&mut value as *mut u64).cast(),
+                std::mem::size_of::<u64>(),
+            )
+        };
+    }
+
+    pub(crate) fn as_raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
+}
+
+pub(crate) enum PollReady {
+    Socket,
+    Wake,
+    Timeout,
+}
+
+pub(crate) fn poll_socket_or_wake(socket_fd: RawFd, wake_fd: RawFd, timeout_ms: i32) -> PollReady {
+    let mut fds = [
+        libc::pollfd {
+            fd: socket_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    loop {
+        // SAFETY: fds points to a valid 2-element pollfd array.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+        if ready < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return PollReady::Socket;
+        }
+        if ready == 0 {
+            return PollReady::Timeout;
+        }
+        if fds[1].revents != 0 {
+            return PollReady::Wake;
+        }
+        if fds[0].revents != 0 {
+            return PollReady::Socket;
+        }
+        return PollReady::Timeout;
+    }
+}
 
 /// Applies the same wall-clock deadline to every underlying setup read and write.
 #[derive(Debug)]

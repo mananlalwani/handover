@@ -3,6 +3,8 @@ use super::*;
 impl Window {
     pub(super) fn clipboard_history(self: &Rc<Self>) {
         let model = self.model.borrow();
+        let settings = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        settings.add_css_class("detail-list");
         if let Some(enabled) = model.clipboard_mirror {
             let mirror = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             mirror.add_css_class("settings-row");
@@ -16,12 +18,14 @@ impl Window {
             );
             label.set_hexpand(true);
             mirror.append(&label);
-            mirror.append(&self.button(
+            let toggle = self.button(
                 if enabled { "Turn off" } else { "Turn on" },
                 model.connected,
                 Request::Mirror(!enabled),
-            ));
-            self.body.append(&mirror);
+            );
+            toggle.set_valign(gtk::Align::Center);
+            mirror.append(&toggle);
+            settings.append(&mirror);
         }
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let scope = text("History on this computer · All devices", "card-subtitle");
@@ -39,12 +43,14 @@ impl Window {
             );
             description.set_hexpand(true);
             row.append(&description);
-            row.append(&self.button(
+            let send_current = self.button(
                 "Send current clipboard",
                 model.ready(&id),
                 Request::SendCurrentClipboard(id.clone()),
-            ));
-            self.body.append(&row);
+            );
+            send_current.set_valign(gtk::Align::Center);
+            row.append(&send_current);
+            settings.append(&row);
             let send = gtk::Button::with_label("Send text…");
             send.set_sensitive(model.ready(&id) && !self.busy());
             let weak = Rc::downgrade(self);
@@ -54,6 +60,9 @@ impl Window {
                 }
             });
             toolbar.append(&send);
+        }
+        if settings.first_child().is_some() {
+            self.body.append(&settings);
         }
         let clear = gtk::Button::with_label("Clear history…");
         clear.set_sensitive(
@@ -73,8 +82,17 @@ impl Window {
         toolbar.append(&clear);
         self.body.append(&toolbar);
         let Some(entries) = &model.clipboard_history else {
-            self.body
-                .append(&text("Refresh to load clipboard history.", "card-subtitle"));
+            if self
+                .pending
+                .borrow()
+                .values()
+                .any(|request| matches!(request, Request::ClipboardHistory))
+            {
+                self.body.append(&super::loading_row());
+            } else {
+                self.body
+                    .append(&text("Refresh to load clipboard history.", "card-subtitle"));
+            }
             return;
         };
         let query = self.search.text().to_lowercase();
@@ -105,6 +123,7 @@ impl Window {
             ));
             return;
         }
+        let selected_ready = self.selected.borrow().clone().filter(|id| model.ready(id));
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("detail-list");
         for entry in visible.into_iter().take(100) {
@@ -123,7 +142,21 @@ impl Window {
             .and_then(|d| d.format("%b %e · %H:%M").ok())
             .map(|s| s.to_string())
             .unwrap_or_default();
-            let label = text(&date, "card-subtitle");
+            let trimmed = entry.text.trim();
+            let kind = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+                Some("Link")
+            } else if trimmed.contains('\n') {
+                Some("Multi-line")
+            } else {
+                None
+            };
+            let meta = match (entry.pinned, kind) {
+                (true, Some(k)) => format!("Pinned · {k} · {date}"),
+                (true, None) => format!("Pinned · {date}"),
+                (false, Some(k)) => format!("{k} · {date}"),
+                (false, None) => date,
+            };
+            let label = text(&meta, "card-subtitle");
             label.set_hexpand(true);
             actions.append(&label);
             let pin = self.button(
@@ -133,10 +166,26 @@ impl Window {
             );
             pin.add_css_class("flat");
             actions.append(&pin);
+            if let Some(device_id) = selected_ready.clone() {
+                let send = self.button(
+                    "Send to phone",
+                    true,
+                    Request::Clipboard(device_id, entry.text.clone()),
+                );
+                send.add_css_class("flat");
+                actions.append(&send);
+            }
             let copy = gtk::Button::with_label("Copy");
             let clipboard = self.window.clipboard();
             let value = entry.text.clone();
-            copy.connect_clicked(move |_| clipboard.set_text(&value));
+            let weak = Rc::downgrade(self);
+            copy.connect_clicked(move |_| {
+                clipboard.set_text(&value);
+                if let Some(this) = weak.upgrade() {
+                    this.transient_notice("Copied to clipboard");
+                    this.schedule_chrome();
+                }
+            });
             actions.append(&copy);
             row.append(&actions);
             list.append(&row);

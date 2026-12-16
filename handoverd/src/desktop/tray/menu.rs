@@ -19,16 +19,18 @@ const MENU_SEPARATOR: i32 = 5;
 const MENU_SEND_CLIPBOARD: i32 = 6;
 const MENU_TOGGLE_AUDIO: i32 = 7;
 const MENU_RING_PHONE: i32 = 8;
+const MENU_VIEW_SCREEN: i32 = 11;
 
 const MENU_QUIT_SEPARATOR: i32 = 9;
 const MENU_QUIT: i32 = 10;
 
-const MENU_ORDER: [i32; 10] = [
+const MENU_ORDER: [i32; 11] = [
     MENU_STATUS,
     MENU_OPEN_HANDOVER,
     MENU_OPEN_MESSAGES,
     MENU_SEND_FILE,
     MENU_SEPARATOR,
+    MENU_VIEW_SCREEN,
     MENU_SEND_CLIPBOARD,
     MENU_TOGGLE_AUDIO,
     MENU_RING_PHONE,
@@ -136,6 +138,13 @@ fn props_for(id: i32, summary: &TraySummary) -> HashMap<String, OwnedValue> {
         MENU_SEND_FILE => menu_item_props("Send File or Link…", true),
         MENU_SEPARATOR | MENU_QUIT_SEPARATOR => menu_separator_props(),
         MENU_QUIT => menu_item_props("Quit Handover", true),
+        MENU_VIEW_SCREEN => {
+            let label = match &summary.connected_device_name {
+                Some(name) => format!("View {name} Screen"),
+                None => "View Phone Screen".to_owned(),
+            };
+            menu_item_props(&label, has_peer)
+        }
         MENU_SEND_CLIPBOARD => {
             let label = match &summary.connected_device_name {
                 Some(name) => format!("Send Clipboard to {name}"),
@@ -310,6 +319,20 @@ impl TrayMenu {
             MENU_OPEN_HANDOVER => launch_ui(&[]),
             MENU_OPEN_MESSAGES => launch_ui(&["--messages"]),
             MENU_SEND_FILE => launch_ui(&["--send"]),
+            MENU_VIEW_SCREEN => {
+                let peer = self
+                    .shared
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .summary
+                    .as_ref()
+                    .and_then(|s| s.connected_peer_id.clone());
+                if let Some(peer) = peer
+                    && let Some(native) = crate::native_backend()
+                {
+                    let _ = native.view_phone_screen(&peer);
+                }
+            }
             MENU_SEND_CLIPBOARD => {
                 let peer = self
                     .shared

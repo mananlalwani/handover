@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+target="${NAUTILUS_SCRIPT_CURRENT_URI:-}"
+if [ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+	first=$(printf '%s\n' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n 1)
+	if [ -d "$first" ]; then
+		exec handoverctl capture auto "$first" --scan
+	fi
+fi
+if [ -n "${1:-}" ] && [ -d "$1" ]; then
+	exec handoverctl capture auto "$1" --scan
+fi
+exec handoverctl capture auto "$PWD" --scan

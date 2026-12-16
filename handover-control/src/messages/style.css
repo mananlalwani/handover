@@ -1,10 +1,11 @@
 .handover-messages { font-family: "Inter", "Noto Sans", sans-serif; font-size: 0.94em; }
 .handover-messages .messages-sidebar { background: mix(@window_bg_color, @view_bg_color, 0.25); }
 .handover-messages .conversation-pane { background: @view_bg_color; }
-.handover-messages headerbar { box-shadow: none; border: none; background: transparent; min-height: 64px; }
 .handover-messages .sidebar-title { font-size: 1.12em; font-weight: 600; margin-left: 6px; }
 .handover-messages .sidebar-tools { padding: 2px 18px 16px; }
 .handover-messages .sidebar-tools searchentry { border-radius: 10px; min-height: 32px; background: alpha(@window_fg_color, 0.055); box-shadow: none; border: 1px solid alpha(@window_fg_color, 0.045); }
+.handover-messages .sidebar-tools searchentry:focus-within { border-color: alpha(@accent_bg_color, 0.7); box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.09); }
+.handover-messages button:focus-visible { outline: 2px solid alpha(@accent_bg_color, 0.65); outline-offset: 2px; }
 .handover-messages .account-area { margin: 0 14px; }
 .handover-messages .account-picker { margin: 8px 0; font-size: 0.9em; }
 .handover-messages .account-picker > button { background: transparent; box-shadow: none; border: none; font-weight: 400; }
@@ -18,8 +19,6 @@
 .handover-messages .conversation-list > row:selected .conversation-preview,
 .handover-messages .conversation-list > row:selected .conversation-time { opacity: 0.85; }
 .handover-messages .unread-dot { background: @accent_bg_color; min-width: 7px; min-height: 7px; border-radius: 50%; }
-.handover-messages .conversation-list > row:selected .unread-dot { background: @accent_fg_color; }
-.handover-messages .contact-heading { margin-left: 16px; }
 .handover-messages .contact-heading .contact-name { font-size: 1.08em; font-weight: 600; }
 .handover-messages .contact-heading .contact-subtitle { font-size: 0.82em; opacity: 0.6; }
 .handover-messages .connection-indicator { min-width: 6px; min-height: 6px; border-radius: 50%; margin: 0 12px; }
@@ -31,11 +30,12 @@
 .handover-messages .message-bubble.grouped.incoming { border-top-left-radius: 6px; }
 .handover-messages .message-bubble.grouped.outgoing { border-top-right-radius: 6px; }
 .handover-messages .message-bubble.search-anchor { outline: 2px solid @accent_color; outline-offset: 3px; }
-.handover-messages .message-text { font-size: 1em; }
+.handover-messages .message-text { font-size: 1em; line-height: 1.38; }
 .handover-messages .message-bubble.outgoing .message-text link { color: @accent_fg_color; }
 .handover-messages .message-date { font-size: 0.76em; font-weight: 500; opacity: 0.55; margin: 16px 0 12px; padding: 4px 10px; }
 .handover-messages .message-sender { font-size: 0.8em; opacity: 0.6; margin: 0 12px 4px; }
 .handover-messages .message-action-bar { opacity: 0; transition: opacity 120ms ease; }
+.handover-messages .quick-react-button { min-width: 24px; min-height: 24px; padding: 0 3px; font-size: 0.9em; border-radius: 6px; }
 .handover-messages .message-row:hover .message-action-bar,
 .handover-messages .message-row:focus-within .message-action-bar,
 .handover-messages .message-row.actions-open .message-action-bar { opacity: 1; }
@@ -48,11 +48,7 @@
 .handover-messages .composer-row > button { min-width: 34px; min-height: 34px; padding: 0; background: alpha(@window_fg_color, 0.065); }
 .handover-messages .composer-note { font-size: 0.78em; opacity: 0.65; margin: 2px 2px 0; }
 .handover-messages .reply-preview { border-left: 3px solid @accent_bg_color; padding-left: 10px; margin: 0 12px 4px; }
-.handover-messages .history-controls { margin: 0; }
-.handover-messages avatar { border-radius: 50%; }
-.handover-messages avatar { background-image: none; background-color: alpha(@window_fg_color, 0.08); color: @window_fg_color; }
-
-.handover-messages .conversation-pane headerbar { border-bottom: 1px solid alpha(@window_fg_color, 0.06); }
+.handover-messages avatar { border-radius: 50%; background-image: none; background-color: alpha(@window_fg_color, 0.08); color: @window_fg_color; }
 
 .handover-messages .app-chrome { min-height: 58px; padding: 0 12px; }
 .handover-messages .thread-chrome { border-bottom: 1px solid alpha(@window_fg_color, 0.07); }
@@ -72,6 +68,7 @@
 .handover-image-viewer .viewer-toolbar { min-height: 48px; padding: 6px 14px; background: #191c20; border-bottom: 1px solid #282c32; }
 .handover-image-viewer button { color: #f2f3f5; background: transparent; box-shadow: none; }
 .handover-image-viewer button:hover { background: #30353d; }
+.handover-image-viewer button:disabled { opacity: 0.35; }
 
 .handover-messages .chrome-close { margin-left: 12px; border-radius: 5px; background: transparent; }
 .handover-messages .chrome-close:hover { background: alpha(@window_fg_color, 0.1); }
@@ -81,10 +78,10 @@
 .handover-messages .history-indicator button { padding: 2px 6px; min-height: 20px; }
 .handover-messages .jump-latest { border-radius: 18px; background: @window_bg_color; border: 1px solid alpha(@window_fg_color, 0.12); box-shadow: 0 2px 8px alpha(@window_fg_color, 0.08); padding: 6px 12px; font-size: 0.85em; }
 
-.quoted-message { background: alpha(currentColor, 0.07); border: none; border-left: 3px solid alpha(currentColor, 0.4); border-radius: 7px; padding: 7px 10px; font-size: 12px; }
+.quoted-message { background: alpha(currentColor, 0.07); border: none; border-left: 3px solid alpha(currentColor, 0.4); border-radius: 7px; padding: 7px 10px; font-size: 0.92em; }
 .quote-target .message-bubble { outline: 2px solid @accent_color; outline-offset: 3px; }
 .reaction-strip { margin-top: 5px; }
-.reaction-chip { min-height: 20px; min-width: 0; border: 1px solid alpha(@window_fg_color, 0.09); border-radius: 12px; padding: 1px 7px; background: mix(@view_bg_color, @window_bg_color, 0.65); color: @window_fg_color; box-shadow: none; font-size: 12px; font-weight: 400; }
+.reaction-chip { min-height: 20px; min-width: 0; border: 1px solid alpha(@window_fg_color, 0.09); border-radius: 12px; padding: 1px 7px; background: mix(@view_bg_color, @window_bg_color, 0.65); color: @window_fg_color; box-shadow: none; font-size: 0.92em; font-weight: 400; }
 .reaction-chip:hover { background: mix(@view_bg_color, @window_fg_color, 0.09); }
 .reaction-chip:checked { background: alpha(@window_fg_color, 0.09); border-color: alpha(@window_fg_color, 0.25); }
 .reaction-chip.own-reaction { background: alpha(@accent_bg_color, 0.16); border-color: alpha(@accent_bg_color, 0.6); color: @accent_color; }
@@ -92,18 +89,20 @@
 .reaction-chip:focus-visible { outline: 2px solid alpha(@accent_bg_color, 0.65); outline-offset: 2px; }
 .reaction-people > box, .reaction-people > scrolledwindow { margin-top: 2px; border-left: 2px solid alpha(@accent_bg_color, 0.3); padding: 0 0 0 4px; }
 .reaction-person-row { padding: 2px 4px; }
-.reaction-person { font-size: 12px; font-weight: 400; }
-.reaction-emoji { font-size: 14px; }
-.reaction-overflow { font-size: 10px; opacity: 0.7; }
-.reaction-remove { min-height: 20px; padding: 1px 6px; font-size: 11px; color: @accent_color; }
+.reaction-person { font-size: 0.92em; font-weight: 400; }
+.reaction-emoji { font-size: 1.08em; }
+.reaction-overflow { font-size: 0.77em; opacity: 0.7; }
+.reaction-remove { min-height: 20px; padding: 1px 6px; font-size: 0.85em; color: @accent_color; }
 .attachment-preview { padding: 10px; border-radius: 12px; background: alpha(currentColor, 0.04); }
 .attachment-preview .image-attachment { min-width: 112px; min-height: 84px; }
 .handover-media-browser { background: @window_bg_color; }
+.handover-media-browser .empty-state { padding: 48px 16px; }
 .media-file-row { padding: 12px; border-radius: 9px; }
 
-.handover-messages .typing-indicator { font-size: 13px; font-weight: 600; color: @accent_color; }
+.handover-messages .typing-indicator { font-size: 1em; font-weight: 600; color: @accent_color; }
 .handover-messages .conversation-preview.typing-preview { color: @accent_color; opacity: 1; font-weight: 600; }
-.message-status { font-size: 11px; color: alpha(currentColor, 0.58); margin-top: 3px; margin-right: 4px; }
+.message-status { font-size: 0.85em; color: alpha(currentColor, 0.58); margin-top: 3px; margin-right: 4px; }
+.message-status.error { color: @error_color; }
 
 .inline-media { border-radius: 10px; padding: 6px; background: alpha(currentColor, 0.04); }
 .search-bar { padding: 8px 12px; border-bottom: 1px solid alpha(currentColor, 0.08); }
@@ -114,16 +113,16 @@
 .handover-messages .attachment-tile { min-width: 0; border-radius: 10px; background: alpha(@window_fg_color, 0.045); }
 .handover-messages .attachment-name { font-size: 0.82em; font-weight: 500; }
 .handover-messages .file-preview { min-width: 0; padding: 10px 25px 10px 10px; border-radius: 10px; }
-.handover-messages .attachment-remove { min-width: 21px; min-height: 21px; margin: 4px; padding: 0; border-radius: 50%; background: alpha(@window_bg_color, 0.88); box-shadow: 0 1px 3px alpha(#000000, 0.18); }
+.handover-messages .attachment-remove { min-width: 21px; min-height: 21px; margin: 4px; padding: 0; border: 1px solid alpha(@window_fg_color, 0.15); border-radius: 50%; background: alpha(@window_bg_color, 0.88); box-shadow: 0 1px 3px alpha(#000000, 0.18); }
 .handover-messages .attachment-remove image { -gtk-icon-size: 10px; }
 .handover-messages .attachment-remove:hover { background: @window_bg_color; }
 
-.handover-messages .message-image-overflow { background: alpha(#000000, 0.5); color: white; font-size: 24px; font-weight: 600; border-radius: 10px; }
+.handover-messages .message-image-overflow { background: alpha(#000000, 0.5); color: white; font-size: 1.85em; font-weight: 600; border-radius: 4px; }
 
-.handover-messages .unread-divider { margin: 12px 4px 6px; color: @accent_color; font-size: 11px; font-weight: 600; }
+.handover-messages .unread-divider { margin: 12px 4px 6px; color: @accent_color; font-size: 0.85em; font-weight: 600; }
 .handover-messages .unread-divider separator { background: alpha(@accent_bg_color, 0.3); min-height: 1px; }
 .handover-messages .message-context-bar { padding: 5px 10px; border-bottom: 1px solid alpha(currentColor, 0.08); }
-.handover-messages .message-context-bar label { font-size: 12px; }
+.handover-messages .message-context-bar label { font-size: 0.92em; }
 
 .handover-messages .send-activity { padding: 8px 30px; }
 .handover-messages .send-state { font-size: 0.85em; opacity: 0.8; }
@@ -131,11 +130,13 @@
 
 .handover-media-browser .viewer-toolbar { min-height: 32px; padding: 10px 14px; border-bottom: 1px solid alpha(currentColor, 0.08); }
 .handover-media-browser .media-filters button:checked { color: @accent_color; background: alpha(@accent_bg_color, 0.15); }
-.handover-media-browser .media-message-link { padding: 3px 0; min-height: 22px; font-size: 12px; font-weight: 500; color: @accent_color; }
-.handover-image-viewer .viewer-zoom-level { font-size: 12px; color: alpha(white, 0.75); }
+.handover-media-browser .media-message-link { padding: 3px 0; min-height: 22px; font-size: 0.92em; font-weight: 500; color: @accent_color; }
+.handover-image-viewer .viewer-zoom-level { font-size: 0.92em; color: alpha(white, 0.75); }
 .video-surface { background: #111316; }
 
 .handover-messages .selection-bar { padding: 6px 12px; border-bottom: 1px solid alpha(currentColor, 0.08); }
-.handover-messages .selection-bar button { font-size: 12px; padding: 4px 8px; }
+.handover-messages .selection-bar button { font-size: 0.92em; padding: 4px 8px; }
 .handover-messages .message-selection { margin-top: 6px; }
-.handover-messages .search-section { margin: 12px 10px 4px; font-size: 11px; font-weight: 600; opacity: 0.65; }
+.handover-messages .search-section { margin: 12px 10px 4px; font-size: 0.85em; font-weight: 600; opacity: 0.65; }
+.handover-messages .messages-drop-overlay { background: alpha(@view_bg_color, 0.8); padding: 32px; }
+.handover-messages .messages-drop-card { background: @window_bg_color; border: 1.5px dashed alpha(@accent_bg_color, 0.75); border-radius: 14px; padding: 32px 44px; box-shadow: 0 12px 32px alpha(#000000, 0.22); }

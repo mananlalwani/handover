@@ -1463,15 +1463,31 @@ fn select_device(devices: &[Device], selector: &str) -> Result<DeviceId, CliErro
         return Ok(device.id.clone());
     }
     let mut matches = devices.iter().filter(|device| device.name == selector);
-    let first = matches.next().ok_or_else(|| {
-        CliError::DeviceSelection(format!("no device named or identified by {selector:?}"))
-    })?;
-    if matches.next().is_some() {
-        return Err(CliError::DeviceSelection(format!(
-            "multiple devices are named {selector:?}; use a device ID"
-        )));
+    if let Some(first) = matches.next() {
+        if matches.next().is_some() {
+            return Err(CliError::DeviceSelection(format!(
+                "multiple devices are named {selector:?}; use a device ID"
+            )));
+        }
+        return Ok(first.id.clone());
     }
-    Ok(first.id.clone())
+    if selector == "auto" {
+        let mut connected = devices
+            .iter()
+            .filter(|device| device.connected && device.paired);
+        let first = connected.next().ok_or_else(|| {
+            CliError::DeviceSelection("no connected paired device found for \"auto\"".into())
+        })?;
+        if connected.next().is_some() {
+            return Err(CliError::DeviceSelection(
+                "multiple paired devices are connected; specify a device name or ID".into(),
+            ));
+        }
+        return Ok(first.id.clone());
+    }
+    Err(CliError::DeviceSelection(format!(
+        "no device named or identified by {selector:?}"
+    )))
 }
 
 async fn select_native_peer(client: &mut Client, selector: &str) -> Result<String, CliError> {
@@ -1987,7 +2003,7 @@ mod tests {
             paired: true,
             battery: None,
             connectivity: None,
-            capabilities: BTreeSet::new(),
+            capabilities: std::collections::BTreeSet::new(),
         };
         let second = Device {
             id: DeviceId::new("phone-b"),
@@ -2188,6 +2204,28 @@ mod messaging_tests {
         // 192 KiB raw is exactly 256 KiB encoded: what the CLI accepts,
         // the daemon admits.
         assert_eq!(MAX_RAW_BUNDLE_BYTES / 3 * 4, 256 * 1024);
+    }
+
+    #[test]
+    fn auto_selector_picks_single_connected_paired_device() {
+        let make = |id: &str, name: &str, paired: bool, connected: bool| Device {
+            id: DeviceId::new(id),
+            name: name.into(),
+            connected,
+            paired,
+            battery: None,
+            connectivity: None,
+            capabilities: std::collections::BTreeSet::new(),
+        };
+        let phone = make("pixel", "Pixel", true, true);
+        let offline = make("old", "Old Phone", true, false);
+        assert_eq!(
+            select_device(&[offline.clone(), phone.clone()], "auto").expect("picks connected"),
+            DeviceId::new("pixel")
+        );
+        assert!(select_device(&[offline], "auto").is_err());
+        let second = make("tablet", "Tablet", true, true);
+        assert!(select_device(&[phone, second], "auto").is_err());
     }
 
     #[test]

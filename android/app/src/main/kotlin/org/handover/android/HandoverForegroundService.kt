@@ -21,6 +21,9 @@ class HandoverForegroundService : Service() {
     private lateinit var connectivityManager: ConnectivityManager
     private lateinit var tailscaleMonitor: TailscaleNetworkMonitor
     private lateinit var connectivityCallback: ConnectivityManager.NetworkCallback
+    private val sharePrepExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "handover-share-prep").apply { isDaemon = true }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -51,6 +54,7 @@ class HandoverForegroundService : Service() {
         HandoverNotificationService.transport = transport
         MediaObserver.transport = transport
         transport.start()
+        if (visibleUiCount.get() > 0) transport.onUiVisibilityChanged(true)
         tailscaleMonitor = TailscaleNetworkMonitor(
             this,
             vpnAddressesChanged = { transport.realtimeAudio.vpnAddresses = it },
@@ -85,8 +89,15 @@ class HandoverForegroundService : Service() {
             if (uri == null) {
                 sendBroadcast(Intent(ACTION_SHARE_QUEUE_FAILED).setPackage(packageName))
             } else {
-                transport.shareFile(uri, intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty(),
-                    intent.getStringExtra(EXTRA_NAME).orEmpty())
+                val expectedPeer = intent.getStringExtra(EXTRA_EXPECTED_PEER).orEmpty()
+                val expectedName = intent.getStringExtra(EXTRA_NAME).orEmpty()
+                if (!sharePrepExecutor.isShutdown) {
+                    runCatching {
+                        sharePrepExecutor.execute {
+                            transport.shareFile(uri, expectedPeer, expectedName)
+                        }
+                    }
+                }
             }
             START_STICKY
         }
@@ -101,6 +112,7 @@ class HandoverForegroundService : Service() {
         tailscaleMonitor.stop()
         if (activeTransport === transport) activeTransport = null
         if (activeService === this) activeService = null
+        sharePrepExecutor.shutdownNow()
         transport.stop()
         if (HandoverNotificationService.transport === transport) {
             HandoverNotificationService.transport = null
@@ -153,6 +165,12 @@ class HandoverForegroundService : Service() {
 
     companion object {
         @Volatile private var activeService: HandoverForegroundService? = null
+        private val visibleUiCount = java.util.concurrent.atomic.AtomicInteger(0)
+        internal fun setUiVisible(visible: Boolean) {
+            val count = if (visible) visibleUiCount.incrementAndGet()
+            else visibleUiCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+            activeTransport?.onUiVisibilityChanged(count > 0)
+        }
         internal fun audioStarted(id: String) {
             android.os.Handler(android.os.Looper.getMainLooper()).post { activeService?.updateAudioNotification(id) }
         }

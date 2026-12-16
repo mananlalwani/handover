@@ -3,4 +3,4 @@ mod handshake;
 mod inbound;
 mod socket;
 
-pub(crate) use socket::ConnectionStream;
+pub(crate) use socket::{ConnectionStream, WakeFd};

@@ -41,6 +41,9 @@ impl Window {
         self.render_selection();
     }
     pub(super) fn render_selection(&self) {
+        if !self.selection_mode.get() && !self.selection_bar.is_visible() {
+            return;
+        }
         let model = self.model.borrow();
         self.selected_messages.borrow_mut().retain(|id| {
             model
@@ -123,12 +126,11 @@ impl Window {
         crate::messages::file_actions::save_many(&self.window, &files);
     }
     pub(super) fn show_shortcuts(&self) {
-        let window = gtk::Window::builder()
+        let window = adw::Window::builder()
             .application(&self.window.application().unwrap())
             .title("Keyboard shortcuts")
             .transient_for(&self.window)
             .default_width(560)
-            .default_height(620)
             .build();
         let grid = gtk::Grid::builder()
             .row_spacing(12)
@@ -139,6 +141,8 @@ impl Window {
             .margin_end(24)
             .build();
         for (row, (key, action)) in [
+            ("Ctrl+N", "New conversation"),
+            ("Ctrl+,", "Preferences"),
             ("Ctrl+K", "Search all messages and contacts"),
             ("Ctrl+F", "Find in this conversation"),
             ("Alt+Up / Alt+Down", "Previous / next conversation"),
@@ -161,8 +165,12 @@ impl Window {
             grid.attach(&label, 0, row as i32, 1, 1);
             grid.attach(&description, 1, row as i32, 1, 1);
         }
-        window.set_child(Some(&grid));
-        crate::messages::ui::close_on_escape(&window);
+        window.add_css_class("handover-messages");
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.set_content(Some(&grid));
+        window.set_content(Some(&toolbar));
+        crate::messages::ui::close_on_escape(window.upcast_ref());
         window.present();
     }
 }

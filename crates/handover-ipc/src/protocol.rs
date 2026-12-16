@@ -1039,7 +1039,7 @@ where
     R: AsyncBufRead + Unpin,
     T: DeserializeOwned,
 {
-    let mut line = Vec::new();
+    let mut line = Vec::with_capacity(256);
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {

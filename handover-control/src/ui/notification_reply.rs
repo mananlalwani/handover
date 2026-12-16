@@ -41,6 +41,7 @@ impl Window {
             .default_width(440)
             .default_height(300)
             .build();
+        window.add_css_class("control");
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 12);
         layout.set_margin_start(20);
         layout.set_margin_end(20);
@@ -83,6 +84,28 @@ impl Window {
         actions.append(&send);
         layout.append(&actions);
         window.set_child(Some(&layout));
+        let shortcuts = gtk::EventControllerKey::new();
+        shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak_window = window.downgrade();
+        let weak_send = send.downgrade();
+        shortcuts.connect_key_pressed(move |_, key, _, state| {
+            let modifiers = state & gtk::accelerator_get_default_mod_mask();
+            if key == gtk::gdk::Key::Escape && modifiers.is_empty() {
+                if let Some(window) = weak_window.upgrade() {
+                    window.close();
+                }
+            } else if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
+                && modifiers == gtk::gdk::ModifierType::CONTROL_MASK
+            {
+                if let Some(send) = weak_send.upgrade().filter(|send| send.is_sensitive()) {
+                    send.emit_clicked();
+                }
+            } else {
+                return glib::Propagation::Proceed;
+            }
+            glib::Propagation::Stop
+        });
+        window.add_controller(shortcuts);
         let editor = Rc::new(Editor {
             id: id.clone(),
             window,
@@ -246,7 +269,7 @@ impl Window {
         } else if !online {
             "Phone disconnected. Your draft is kept."
         } else {
-            "Enter starts a new line. Send reply submits to this notification."
+            "Enter starts a new line. Ctrl+Enter sends the reply."
         });
     }
 

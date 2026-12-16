@@ -14,10 +14,14 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.view.View
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
-import java.time.Instant
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
+import kotlin.math.roundToInt
 
 internal object LocationRequest {
     data class Review(val id: String, val transport: NativeTransport,
@@ -55,8 +59,10 @@ internal object LocationRequest {
         transport.context.getSystemService(NotificationManager::class.java).cancel(NOTICE)
     }
 
-    fun description(fix: Location) =
-        "Approximate location · ${Instant.ofEpochMilli(fix.time)} · accuracy ${fix.accuracy} m"
+    fun description(fix: Location): String {
+        val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(fix.time))
+        return "Approximate location · $time · accuracy ~${fix.accuracy.roundToInt()} m"
+    }
 
     @Synchronized fun send(review: Review, fix: Location): Boolean {
         val transport = review.transport
@@ -80,14 +86,22 @@ internal object LocationRequest {
 class LocationReviewActivity : Activity() {
     private lateinit var review: LocationRequest.Review
     private lateinit var info: TextView
+    private lateinit var progress: ProgressBar
     private lateinit var send: Button
     private var signal: CancellationSignal? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyHandoverTheme()
         super.onCreate(savedInstanceState)
         review = LocationRequest.current(intent.action) ?: return finish()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        info = description("")
+        info = description("").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
         val locate = primary(Button(this).apply {
             text = "Get approximate location"
             setOnClickListener {
@@ -101,7 +115,7 @@ class LocationReviewActivity : Activity() {
             "Linux · ${review.session.fingerprint.take(8)} requests one approximate location.",
             panel(sectionTitle("Review location"),
                 description("Opening the link on Linux shares coordinates with OpenStreetMap."),
-                info, locate, send, cancel),
+                info, progress, locate, send, cancel),
         )
     }
 
@@ -109,6 +123,7 @@ class LocationReviewActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code != 1) return
         if (allowed()) locate() else info.text = "Location denied. Nothing sent."
     }
 
@@ -120,12 +135,14 @@ class LocationReviewActivity : Activity() {
         val manager = getSystemService(LocationManager::class.java)
         val request = CancellationSignal()
         signal = request
+        progress.visibility = View.VISIBLE
         info.text = "Waiting for a fresh fix…"
         runCatching {
             val provider = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
                 .first { it in manager.allProviders && manager.isProviderEnabled(it) }
             manager.getCurrentLocation(provider, request, mainExecutor) { fix ->
                 if (request.isCanceled || isFinishing || isDestroyed) return@getCurrentLocation
+                progress.visibility = View.GONE
                 if (!allowed() || LocationRequest.current(intent.action) !== review) {
                     finish()
                     return@getCurrentLocation
@@ -146,7 +163,10 @@ class LocationReviewActivity : Activity() {
                     } else info.text = "Could not queue link."
                 }
             }
-        }.onFailure { info.text = "Location unavailable. Check phone settings." }
+        }.onFailure {
+            progress.visibility = View.GONE
+            info.text = "Location unavailable. Check phone settings."
+        }
     }
 
     override fun onDestroy() {

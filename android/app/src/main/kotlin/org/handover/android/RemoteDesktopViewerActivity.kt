@@ -1,14 +1,12 @@
 package org.handover.android
 
 import android.app.Activity
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -40,39 +38,38 @@ class RemoteDesktopViewerActivity : Activity() {
     private lateinit var slides: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyHandoverTheme()
         super.onCreate(savedInstanceState)
+        val p = palette
         presentation = intent.getBooleanExtra("presentation", false)
         preview = !presentation
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
-            setBackgroundColor(Color.rgb(238, 241, 247))
+            setBackgroundColor(p.surface)
         }
         fun section(child: View) {
             content.addView(child, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         content.addView(
-            secondary(
-                Button(this).apply {
-                    text = "‹ Handover"
-                    contentDescription = "Back to Handover"
-                    background = null
-                    setOnClickListener { finish() }
-                },
-            ),
+            backButton("‹ Handover") { finish() }.apply {
+                contentDescription = "Back to Handover"
+            },
             LinearLayout.LayoutParams(-2, -2),
         )
         content.addView(
             TextView(this).apply {
                 text = if (presentation) "Presentation remote" else "Remote desktop"
                 textSize = 28f
-                setTextColor(Color.rgb(24, 30, 44))
+                setTextColor(p.onSurface)
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(0, dp(10), 0, dp(16))
                 ViewCompat.setAccessibilityHeading(this, true)
             },
         )
-        status = description("")
+        status = description("").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         modeButton = secondary(
             Button(this).apply {
                 setOnClickListener { changeMode(!presentation, presentation) }
@@ -102,7 +99,8 @@ class RemoteDesktopViewerActivity : Activity() {
             init(egl!!.eglBaseContext, null)
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
             setEnableHardwareScaler(true)
-            setBackgroundColor(Color.rgb(24, 30, 44))
+            setBackgroundColor(p.surfaceCard)
+            contentDescription = "Remote desktop preview"
         }
         content.addView(
             renderer,
@@ -111,8 +109,14 @@ class RemoteDesktopViewerActivity : Activity() {
         slides = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(row(control("Previous") { presentation("previous") }, control("Next") { presentation("next") }))
-            addView(row(control("Start slides") { presentation("start") }, control("Exit slides") { presentation("stop") }))
-            addView(row(control("Fullscreen") { presentation("fullscreen") }, control("Blank slide") { presentation("blank") }))
+            addView(
+                row(control("Start slides") { presentation("start") }, control("Exit slides") { presentation("stop") }),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) },
+            )
+            addView(
+                row(control("Fullscreen") { presentation("fullscreen") }, control("Blank slide") { presentation("blank") }),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) },
+            )
         }
         val slideCard = panel(sectionTitle("Slides"), slides)
         slideCard.tag = "slide-controls"
@@ -122,9 +126,9 @@ class RemoteDesktopViewerActivity : Activity() {
         var moved = false
         val pad = View(this).apply {
             background = GradientDrawable().apply {
-                setColor(Color.rgb(238, 241, 247))
+                setColor(p.surface)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(226, 229, 236))
+                setStroke(dp(1), p.outline)
             }
             minimumHeight = dp(180)
             contentDescription = "Remote touchpad"
@@ -179,8 +183,7 @@ class RemoteDesktopViewerActivity : Activity() {
                 ),
             ),
         )
-        val text = EditText(this).apply {
-            hint = "Type on computer"
+        val text = styledEditText("Type on computer").apply {
             maxLines = 4
         }
         controls.add(text)
@@ -194,7 +197,7 @@ class RemoteDesktopViewerActivity : Activity() {
             ),
         )
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.rgb(238, 241, 247))
+            setBackgroundColor(p.surface)
             addView(content)
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -208,8 +211,8 @@ class RemoteDesktopViewerActivity : Activity() {
         }
         setContentView(scroll)
         WindowInsetsControllerCompat(window, scroll).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = !p.isDark
+            isAppearanceLightNavigationBars = !p.isDark
         }
         updateMode()
         enableControl(false)
@@ -219,7 +222,11 @@ class RemoteDesktopViewerActivity : Activity() {
                 if (!released) renderer?.onFrame(frame)
             }
         }
-        session = transport?.beginViewer(if (presentation) "presentation" else "desktop", sink) { message, allowed ->
+        session = transport?.beginViewer(
+            if (presentation) "presentation" else "desktop",
+            sink,
+            egl!!.eglBaseContext,
+        ) { message, allowed ->
             status.text = message
             enableControl(allowed)
         }
@@ -309,14 +316,23 @@ class RemoteDesktopViewerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        session?.let { transport?.endViewer(it) }
+        val eglToRelease = egl
+        egl = null
         synchronized(rendering) {
             released = true
             renderer?.release()
             renderer = null
         }
-        egl?.release()
-        egl = null
+        val activeSession = session
+        session = null
+        val activeTransport = transport
+        if (activeSession != null && activeTransport != null) {
+            activeTransport.endViewer(activeSession) {
+                eglToRelease?.release()
+            }
+        } else {
+            eglToRelease?.release()
+        }
         super.onDestroy()
     }
 }

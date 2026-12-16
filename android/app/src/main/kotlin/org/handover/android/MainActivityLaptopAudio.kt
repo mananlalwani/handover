@@ -2,10 +2,10 @@ package org.handover.android
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
-import android.graphics.Color
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 
 @SuppressLint("SetTextI18n")
@@ -14,13 +14,18 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
     refreshLaptopAudioControls()
     val audio = HandoverForegroundService.laptopAudioStatus()
     if (audio == null) {
-        laptopAudioStatus.text = "Status unavailable. Connect to your laptop to read stream state.\n\nAudible delay, including Bluetooth, is not measured."
-        laptopAudioProfileButtons.values.forEach { it.backgroundTintList = android.content.res.ColorStateList.valueOf(palette.unselectedChip) }
+        laptopAudioStatus.text = "Status unavailable\nConnect to your laptop to read stream state."
+        laptopAudioDiagnostics.text = "Audio diagnostics unavailable."
+        laptopAudioProfileButtons.values.forEach { it.setAudioChoiceStyle(false) }
         return
     }
     val state = audio.optString("state").takeIf { it.isNotBlank() } ?: "unavailable"
     val profile = audio.optString("profile").takeIf { it.isNotBlank() } ?: "unavailable"
-    val enabled = if (audio.has("enabled") && !audio.isNull("enabled")) audio.optBoolean("enabled").toString() else "unavailable"
+    val enabled = when {
+        !audio.has("enabled") || audio.isNull("enabled") -> "unavailable"
+        audio.optBoolean("enabled") -> "On"
+        else -> "Off"
+    }
     val failure = audio.optString("failure").takeIf { !audio.isNull("failure") && it.isNotBlank() }
     val retry = if (audio.has("retry_attempt") && !audio.isNull("retry_attempt")) audio.optInt("retry_attempt").toString() else "unavailable"
     val diagnostics = audio.optJSONObject("diagnostics")
@@ -37,12 +42,13 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
             else -> "${elapsed / 60_000}m ago"
         }
     }
+    val stateLabel = state.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val profileLabel = profile.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val requestNotice = audio.optString("request_notice")
     laptopAudioStatus.text = buildString {
-        append("Confirmed by laptop\n")
-        val requestNotice = audio.optString("request_notice")
-        if (requestNotice.isNotBlank()) append("$requestNotice\n\n")
-        append("State: ${state.replace('_', ' ')}\nRequested streaming: $enabled\nConfirmed preset: $profile\nReconnect attempts: $retry")
-        if (state == "standby") append("\nSilent standby. Audio resumes automatically when laptop sound starts.")
+        append("$stateLabel · Preset: $profileLabel")
+        if (requestNotice.isNotBlank()) append("\n$requestNotice")
+        if (state == "standby" && failure == null) append("\nAudio resumes when laptop sound starts.")
         if (failure != null) append("\nReason: " + when (failure) {
             "disconnected" -> "The connection was interrupted."
             "connection_failed" -> "The audio connection failed."
@@ -53,6 +59,9 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
             "retries_exhausted" -> "Automatic retries stopped. Tap Start stream to try again."
             else -> failure.replace('_', ' ')
         })
+    }
+    laptopAudioDiagnostics.text = buildString {
+        append("Requested streaming: $enabled\nReconnect attempts: $retry")
         append("\n\nSender diagnostics (sample ${age(sender)})\n")
         append("Encoder bitrate: ${metric(sender, "encoder_bitrate_bps", " bps")}\n")
         append("Packet duration: ${metric(sender, "packet_duration_ms", " ms")}\n")
@@ -64,12 +73,15 @@ internal fun MainActivity.refreshLaptopAudioStatus() {
         append("Packets received: ${metric(receiver, "packets_received")}\nPackets lost: ${metric(receiver, "packets_lost")}")
         append("\n\nAudible delay, including Bluetooth, is not measured.")
     }
-    val p = palette
     laptopAudioProfileButtons.forEach { (key, button) ->
-        button.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (key == profile) p.selectedChip else p.unselectedChip,
-        )
+        button.setAudioChoiceStyle(key == profile)
     }
+}
+
+private fun Button.setAudioChoiceStyle(selected: Boolean) {
+    val p = context.palette
+    setHandoverStyle(if (selected) p.selectedChip else p.unselectedChip, p.onSurface)
+    isSelected = selected
 }
 
 @SuppressLint("SetTextI18n")
@@ -156,22 +168,23 @@ internal fun MainActivity.refreshLaptopAudioControls(
                 }.setNegativeButton("Cancel", null).show()
         }
     }))
-    host.addView(audioNote(if (applicationsAvailable) "${availableApps.count { it.optBoolean("available", true) }} apps observed" else "App list unavailable"))
+    val appCount = availableApps.count { it.optBoolean("available", true) }
+    host.addView(audioNote(when {
+        !applicationsAvailable -> "App list unavailable"
+        appCount == 1 -> "1 app observed"
+        else -> "$appCount apps observed"
+    }))
 
     val settings = snapshot.optJSONObject("settings")
     val output = settings?.optString("output") ?: ""
     host.addView(audioNote("Output: ${when (output) { "phone" -> "Phone only"; "laptop" -> "Laptop only"; "both" -> "Both"; else -> "unavailable" }}"))
-    host.addView(LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        listOf("Phone only" to "phone", "Laptop only" to "laptop", "Both" to "both").forEach { (label, value) ->
-            addView(secondary(Button(this@refreshLaptopAudioControls).apply {
-                text = label
-                isEnabled = true
-                backgroundTintList = android.content.res.ColorStateList.valueOf(if (output == value) palette.selectedChip else palette.unselectedChip)
-                setOnClickListener { patch(org.json.JSONObject().put("output", value), "Output") }
-            }), LinearLayout.LayoutParams(0, -2, 1f))
-        }
-    })
+    host.addView(buttonRow(
+        *listOf("Phone only" to "phone", "Laptop only" to "laptop", "Both" to "both").map { (label, value) ->
+            actionButton(label) {
+                patch(org.json.JSONObject().put("output", value), "Output")
+            }.apply { setAudioChoiceStyle(output == value) }
+        }.toTypedArray(),
+    ))
     host.addView(audioNote("Laptop only plays audio locally and sends silence to the phone while keeping the stream connected. Both plays on the laptop and phone without synchronization, so an echo may occur."))
 
     val playback = settings?.optJSONObject("playback")
@@ -199,7 +212,11 @@ internal fun MainActivity.refreshLaptopAudioControls(
                 }.setNegativeButton("Cancel", null).show()
         }
     }))
-    host.addView(audioNote(if (playersAvailable) "${playerItems.size} players observed" else "Player list unavailable"))
+    host.addView(audioNote(when {
+        !playersAvailable -> "Player list unavailable"
+        playerItems.size == 1 -> "1 player observed"
+        else -> "${playerItems.size} players observed"
+    }))
     host.addView(secondary(Button(this).apply {
         text = "Refresh apps / players"
         setOnClickListener {
@@ -224,21 +241,25 @@ private fun MainActivity.audioNote(message: String) = TextView(this).apply {
 internal fun MainActivity.buildLaptopAudioPage(): View = featurePage(
     "Laptop audio", "Control the audio stream and the laptop player separately.",
     panel(sectionTitle("Laptop status"), bodyText("Reading laptop audio status…").also { laptopAudioStatus = it }),
+    panel(sectionTitle("Stream to this phone"),
+        bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
+        buttonRow(
+            *listOf("Start stream" to true, "Pause stream" to false).map { (label, enabled) ->
+                actionButton(label) {
+                    val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
+                    toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
+                }
+            }.toTypedArray(),
+        )),
+    panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
+        val queued = HandoverForegroundService.toggleLaptopPlayback()
+        toast(if (queued) "Playback request queued for laptop"
+        else "Connect to your laptop and start audio streaming first")
+    }),
     panel(sectionTitle("Audio routing"), LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         laptopAudioControls = this
     }),
-    panel(sectionTitle("Stream to this phone"),
-        bodyText("Pausing the stream leaves the laptop player running. Laptop audio output returns when the last stream stops."),
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            listOf("Start stream" to true, "Pause stream" to false).forEach { (label, enabled) ->
-                addView(actionButton(label) {
-                    val queued = HandoverForegroundService.setLaptopAudioStreaming(enabled)
-                    toast(if (queued) "Stream request queued for laptop" else "Connect to your laptop first")
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-        }),
     panel(sectionTitle("During a phone call"),
         bodyText("Optionally listen to laptop audio during the current call. Android or Bluetooth may still mute it. Phone permission is needed to detect calls. This resets when the call ends."),
         actionButton("Try listening during this call") {
@@ -252,20 +273,24 @@ internal fun MainActivity.buildLaptopAudioPage(): View = featurePage(
         }),
     panel(sectionTitle("Streaming preset"),
         bodyText("Choose a preset. The confirmed preset changes after the laptop reports it."),
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").forEach { (label, value) ->
-                val button = actionButton(label) {
+        buttonRow(
+            *listOf("Music" to "music", "Balanced" to "balanced", "Low delay" to "low_delay").map { (label, value) ->
+                actionButton(label) {
                     val queued = HandoverForegroundService.setLaptopAudioProfile(value)
                     toast(if (queued) "Preset request queued for laptop" else "Connect to your laptop first")
-                }
-                laptopAudioProfileButtons[value] = button
-                addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+                }.also { laptopAudioProfileButtons[value] = it }
+            }.toTypedArray(),
+        )),
+    panel(
+        Switch(this).apply {
+            text = "Show audio diagnostics"
+            setOnCheckedChangeListener { _, show ->
+                laptopAudioDiagnostics.visibility = if (show) View.VISIBLE else View.GONE
             }
-        }),
-    panel(sectionTitle("Playback"), actionButton("Pause / resume", primary = true) {
-        val queued = HandoverForegroundService.toggleLaptopPlayback()
-        toast(if (queued) "Playback request queued for laptop"
-        else "Connect to your laptop and start audio streaming first")
-    }),
+        },
+        bodyText("Reading audio diagnostics…").apply {
+            laptopAudioDiagnostics = this
+            visibility = View.GONE
+        },
+    ),
 )

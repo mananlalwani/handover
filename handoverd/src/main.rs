@@ -466,7 +466,13 @@ fn apply_backend_event(
                 ..
             })
     );
-    let call_audio_event = matches!(&event, StateEvent::Call(_) | StateEvent::Device(_));
+    let call_audio_event = matches!(
+        &event,
+        StateEvent::Call(_)
+            | StateEvent::Device(
+                handover_core::DeviceEvent::Added(_) | handover_core::DeviceEvent::Removed(_)
+            )
+    );
     // Typing, delivery and pairing updates have no representation in the cache.
     use handover_core::{ContactsEvent, MessagingEvent};
     let messaging_event = matches!(
@@ -488,7 +494,8 @@ fn apply_backend_event(
                 )
         )
     );
-    let published = match &event {
+    let has_receivers = events.receiver_count() > 0;
+    let published = has_receivers.then(|| match &event {
         StateEvent::Contacts(ContactsEvent::Synced {
             device_id,
             contacts,
@@ -497,19 +504,21 @@ fn apply_backend_event(
             count: contacts.len(),
         }),
         _ => event.clone(),
-    };
+    });
     let outcome = state
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .apply(event);
-    if call_audio_event {
+    if outcome.changed && call_audio_event {
         call_audio_control::notify();
     }
     for change in outcome.changes {
         log_change(change);
     }
     if outcome.changed {
-        let _subscriber_count = events.send(published);
+        if let Some(published) = published {
+            let _subscriber_count = events.send(published);
+        }
         if outgoing_event {
             outgoing::schedule_persist(state);
         }

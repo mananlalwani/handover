@@ -42,7 +42,7 @@ use notifications::*;
 use protocol::*;
 use transfers::*;
 
-pub(crate) const EVENT_CAPACITY: usize = 64;
+pub(crate) const EVENT_CAPACITY: usize = 512;
 pub(crate) const MAX_CLIENTS: usize = 64;
 pub(crate) const PRE_SUBSCRIPTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Preferred history-page budget. Large pages are cut newest first, with a
@@ -61,21 +61,36 @@ pub(crate) fn fit_history_page(
     if messages.len() <= 1 {
         return (messages, cursor_next);
     }
+    struct CountingWriter(usize);
+    impl std::io::Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
     let item_lens: Vec<usize> = messages
         .iter()
         .map(|message| {
-            serde_json::to_vec(message)
-                .map(|v| v.len())
+            let mut counter = CountingWriter(0);
+            serde_json::to_writer(&mut counter, message)
+                .map(|()| counter.0)
                 .unwrap_or(MAX_HISTORY_LINE_BYTES + 1)
         })
         .collect();
     let envelope_len = |cursor: &Option<String>| {
-        serde_json::to_vec(&ServerMessage::new(ServerPayload::History {
-            conversation_id: conversation_id.clone(),
-            messages: Vec::new(),
-            cursor_next: cursor.clone(),
-        }))
-        .map(|v| v.len())
+        let mut counter = CountingWriter(0);
+        serde_json::to_writer(
+            &mut counter,
+            &ServerMessage::new(ServerPayload::History {
+                conversation_id: conversation_id.clone(),
+                messages: Vec::new(),
+                cursor_next: cursor.clone(),
+            }),
+        )
+        .map(|()| counter.0)
         .unwrap_or(usize::MAX)
     };
     let total_items: usize = item_lens.iter().sum::<usize>() + messages.len().saturating_sub(1);

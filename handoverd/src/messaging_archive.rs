@@ -23,6 +23,7 @@ impl MessageArchive {
     pub(crate) fn open(path: &Path) -> Result<Arc<Self>, Error> {
         let parent = path.parent().ok_or("archive parent unavailable")?;
         let db = crate::storage::open_private_database(path, parent)?;
+        let _ = db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS archive_settings(id INTEGER PRIMARY KEY CHECK(id=1), limit_mib INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS messages(account TEXT, thread TEXT, id TEXT, payload TEXT NOT NULL, PRIMARY KEY(account,thread,id));

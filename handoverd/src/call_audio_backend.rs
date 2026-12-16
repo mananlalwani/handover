@@ -224,45 +224,39 @@ async fn bluez_device_connected(path: &str, address: &str) -> bool {
     if !path.starts_with("/org/bluez/") || path.contains([' ', '\'', '"']) {
         return false;
     }
-    let paired = run(
-        "busctl",
-        &[
-            "--system",
-            "get-property",
-            "org.bluez",
-            path,
-            "org.bluez.Device1",
-            "Paired",
-        ],
-    )
-    .await;
-    let connected = run(
-        "busctl",
-        &[
-            "--system",
-            "get-property",
-            "org.bluez",
-            path,
-            "org.bluez.Device1",
-            "Connected",
-        ],
-    )
-    .await;
-    let address_result = run(
-        "busctl",
-        &[
-            "--system",
-            "get-property",
-            "org.bluez",
-            path,
-            "org.bluez.Device1",
-            "Address",
-        ],
-    )
-    .await;
-    matches!(paired, Ok(ref b) if b == b"b true\n")
-        && matches!(connected, Ok(ref b) if b == b"b true\n")
-        && matches!(address_result, Ok(ref b) if String::from_utf8_lossy(b).trim() == format!("s \"{address}\""))
+    static SYSTEM_BUS: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+    let Ok(connection) = SYSTEM_BUS.get_or_try_init(zbus::Connection::system).await else {
+        return false;
+    };
+    let Ok(proxy) = zbus::fdo::PropertiesProxy::builder(connection)
+        .destination("org.bluez")
+        .and_then(|b| b.path(path))
+        .map(|b| b.build())
+    else {
+        return false;
+    };
+    let Ok(proxy) = proxy.await else {
+        return false;
+    };
+    let Ok(iface) = zbus::names::InterfaceName::try_from("org.bluez.Device1") else {
+        return false;
+    };
+    let Ok(props) = proxy.get_all(iface).await else {
+        return false;
+    };
+    let paired = props
+        .get("Paired")
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(false);
+    let connected = props
+        .get("Connected")
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(false);
+    let prop_addr = props
+        .get("Address")
+        .and_then(|v| <&str>::try_from(v).ok())
+        .unwrap_or("");
+    paired && connected && prop_addr == address
 }
 
 pub(crate) async fn start_route(

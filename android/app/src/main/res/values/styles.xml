@@ -1,7 +1,16 @@
 <resources>
-    <style name="Theme.Handover" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#355CDE</item>
+    <style name="Theme.Handover" parent="Theme.Handover.Light" />
+    <style name="Theme.Handover.Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">#3054D2</item>
+        <item name="android:colorBackground">#F1F4F9</item>
+        <item name="android:windowBackground">?android:attr/colorBackground</item>
+    </style>
+    <style name="Theme.Handover.Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">#A8C7FA</item>
+        <item name="android:colorBackground">#111318</item>
+        <item name="android:windowBackground">?android:attr/colorBackground</item>
     </style>
     <style name="Theme.Handover.ClipboardRead" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

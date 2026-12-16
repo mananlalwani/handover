@@ -28,6 +28,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Media only. The owner must bind signaling to the paired peer and obtain local consent. */
@@ -37,11 +38,16 @@ internal class RemoteDesktopRtcSession private constructor(
     sender: Boolean,
     consent: Intent?,
     private val sink: VideoSink?,
+    sharedEglContext: EglBase.Context?,
     private val onLocalDescription: (String, String) -> Unit,
     private val onState: (String) -> Unit,
     private val onRemoteInput: (ByteArray) -> Unit,
 ) {
     companion object {
+        internal val initExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "handover-rtc-init").apply { isDaemon = true }
+        }
+
         internal fun scaledCaptureSize(width: Int, height: Int): Pair<Int, Int> {
             require(width > 0 && height > 0)
             val longest = maxOf(width, height)
@@ -81,6 +87,7 @@ internal class RemoteDesktopRtcSession private constructor(
             true,
             consent,
             null,
+            null,
             onLocalDescription,
             onState,
             onRemoteInput,
@@ -90,6 +97,7 @@ internal class RemoteDesktopRtcSession private constructor(
             context: Context,
             sessionId: String,
             sink: VideoSink,
+            sharedEglContext: EglBase.Context? = null,
             onLocalDescription: (String, String) -> Unit,
             onState: (String) -> Unit,
             onRemoteInput: (ByteArray) -> Unit,
@@ -99,6 +107,7 @@ internal class RemoteDesktopRtcSession private constructor(
             false,
             null,
             sink,
+            sharedEglContext,
             onLocalDescription,
             onState,
             onRemoteInput,
@@ -113,7 +122,8 @@ internal class RemoteDesktopRtcSession private constructor(
 
     private val closed = AtomicBoolean(false)
     private val lock = Any()
-    private val egl = EglBase.create()
+    private val ownedEgl = if (sharedEglContext == null) EglBase.create() else null
+    private val eglContext: EglBase.Context = sharedEglContext ?: ownedEgl!!.eglBaseContext
     private val displays = context.getSystemService(DisplayManager::class.java)
 
     private fun captureSize(): Pair<Int, Int> {
@@ -166,9 +176,9 @@ internal class RemoteDesktopRtcSession private constructor(
         require(sessionId.isNotBlank() && sessionId.length <= 128)
         ensureWebRtcInitialized(context)
         factory = PeerConnectionFactory.builder()
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(if (sender) eglContext else null, true, true))
             .setVideoDecoderFactory(
-                DefaultVideoDecoderFactory(if (sender) egl.eglBaseContext else null),
+                DefaultVideoDecoderFactory(if (!sender) eglContext else null),
             )
             .createPeerConnectionFactory()
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
@@ -223,7 +233,7 @@ internal class RemoteDesktopRtcSession private constructor(
         )
         if (sender) {
             try {
-                textureHelper = SurfaceTextureHelper.create("handover-screen", egl.eglBaseContext)
+                textureHelper = SurfaceTextureHelper.create("handover-screen", eglContext)
                 source = factory.createVideoSource(true)
                 capturer = ScreenCapturerAndroid(
                     requireNotNull(consent),
@@ -405,7 +415,7 @@ internal class RemoteDesktopRtcSession private constructor(
         runCatching { source?.dispose() }
         runCatching { textureHelper?.dispose() }
         runCatching { factory.dispose() }
-        runCatching { egl.release() }
+        runCatching { ownedEgl?.release() }
         onState("closed")
     }
 }

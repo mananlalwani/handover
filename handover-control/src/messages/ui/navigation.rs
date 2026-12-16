@@ -498,10 +498,34 @@ impl Window {
             .build();
         menu.add_css_class("flat");
         menu.add_css_class("message-actions");
+        let weak = Rc::downgrade(self);
+        let message = message.clone();
+        menu.set_create_popup_func(move |button| {
+            if button.popover().is_some() {
+                return;
+            }
+            if let Some(this) = weak.upgrade() {
+                let popover = this.build_message_actions_popover(&message);
+                button.set_popover(Some(&popover));
+            }
+        });
+        menu
+    }
+
+    fn build_message_actions_popover(self: &Rc<Self>, message: &Message) -> gtk::Popover {
         let popover = gtk::Popover::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let copy = gtk::Button::with_label("Copy text");
-        copy.add_css_class("flat");
+        let action_button = |text: &str| {
+            let button = gtk::Button::with_label(text);
+            if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+                label.set_xalign(0.0);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.set_max_width_chars(28);
+            }
+            button.add_css_class("flat");
+            button
+        };
+        let copy = action_button("Copy text");
         copy.set_sensitive(
             !message.deleted && message.text.as_ref().is_some_and(|text| !text.is_empty()),
         );
@@ -517,8 +541,7 @@ impl Window {
             }
         });
         content.append(&copy);
-        let select = gtk::Button::with_label("Select message");
-        select.add_css_class("flat");
+        let select = action_button("Select message");
         select.set_sensitive(!message.deleted);
         let weak = Rc::downgrade(self);
         let id = message.id.clone();
@@ -542,8 +565,7 @@ impl Window {
                 .is_some_and(|text| !text.trim().is_empty())
             && self.model.borrow().message_failure(&message.id).is_some()
         {
-            let review = gtk::Button::with_label("Edit and resend");
-            review.add_css_class("flat");
+            let review = action_button("Edit and resend");
             review.add_css_class("review-failed-message");
             review.set_tooltip_text(Some(
                 "Restore this text as a draft. Nothing is sent until you press Send.",
@@ -564,9 +586,8 @@ impl Window {
         if !message.deleted {
             for link in crate::messages::message_text::links(message.text.as_deref().unwrap_or(""))
             {
-                let button = gtk::Button::with_label("Copy link");
+                let button = action_button("Copy link");
                 button.set_tooltip_text(Some(&link));
-                button.add_css_class("flat");
                 let weak = self.window.downgrade();
                 let popup = popover.downgrade();
                 button.connect_clicked(move |_| {
@@ -580,12 +601,40 @@ impl Window {
                 content.append(&button);
             }
             for attachment in &message.attachments {
-                let button = gtk::Button::with_label(&format!(
+                if attachment
+                    .mime
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with("image/"))
+                    && let Some(path) = attachment.staged_path.clone()
+                {
+                    let copy_img = action_button("Copy image");
+                    let weak = self.window.downgrade();
+                    let popup = popover.downgrade();
+                    copy_img.connect_clicked(move |_| {
+                        if let Some(popup) = popup.upgrade() {
+                            popup.popdown();
+                        }
+                        let weak = weak.clone();
+                        let path = path.clone();
+                        glib::spawn_future_local(async move {
+                            let texture = gio::spawn_blocking(move || {
+                                gtk::gdk::Texture::from_file(&gio::File::for_path(&path)).ok()
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            if let (Some(window), Some(texture)) = (weak.upgrade(), texture) {
+                                window.clipboard().set_texture(&texture);
+                            }
+                        });
+                    });
+                    content.append(&copy_img);
+                }
+                let button = action_button(&format!(
                     "Save {}…",
                     attachment.name.as_deref().unwrap_or("attachment")
                 ));
                 button.set_sensitive(attachment.staged_path.is_some());
-                button.add_css_class("flat");
                 let weak = self.window.downgrade();
                 let attachment = attachment.clone();
                 let popup = popover.downgrade();
@@ -600,8 +649,7 @@ impl Window {
                 content.append(&button);
             }
         }
-        let reply = gtk::Button::with_label("Reply");
-        reply.add_css_class("flat");
+        let reply = action_button("Reply");
         reply.set_sensitive(
             !message.deleted && self.model.borrow().can(MessagingCapability::Replies),
         );
@@ -618,6 +666,7 @@ impl Window {
         });
         content.append(&reply);
         if !message.deleted && self.model.borrow().can(MessagingCapability::Reactions) {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let reactions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
             for emoji in ["👍", "❤️", "😂", "😮", "😢", "🙏"] {
                 let button = gtk::Button::with_label(emoji);
@@ -660,9 +709,7 @@ impl Window {
                 })
                 .take(32)
             {
-                let button =
-                    gtk::Button::with_label(&format!("Remove my {} reaction", reaction.emoji));
-                button.add_css_class("flat");
+                let button = action_button(&format!("Remove my {} reaction", reaction.emoji));
                 let weak = Rc::downgrade(self);
                 let id = message.id.clone();
                 let emoji = reaction.emoji.clone();
@@ -685,8 +732,8 @@ impl Window {
                 .borrow()
                 .can(MessagingCapability::MessageDeleteOwn)
         {
-            let delete = gtk::Button::with_label("Delete message…");
-            delete.add_css_class("flat");
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let delete = action_button("Delete message…");
             delete.add_css_class("error");
             let weak = Rc::downgrade(self);
             let id = message.id.clone();
@@ -709,8 +756,7 @@ impl Window {
             .child(&content)
             .build();
         popover.set_child(Some(&scroll));
-        menu.set_popover(Some(&popover));
-        menu
+        popover
     }
     pub(super) fn react(&self, id: &MessageId, emoji: &str, remove: bool) {
         let model = self.model.borrow();
@@ -843,14 +889,14 @@ impl Window {
         let Some((online_accounts, contacts)) = self.collect_new_conversation_targets() else {
             return;
         };
-        let dialog = gtk::Window::builder()
+        let dialog = adw::Window::builder()
             .title("New conversation")
             .transient_for(&self.window)
             .modal(true)
             .resizable(false)
             .default_width(420)
             .build();
-        close_on_escape(&dialog);
+        close_on_escape(dialog.upcast_ref());
         let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
         body.set_margin_top(16);
         body.set_margin_bottom(16);
@@ -914,6 +960,22 @@ impl Window {
             body.append(&contact_scroll);
         }
 
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let list = contact_list.downgrade();
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if key == gtk::gdk::Key::Down
+                && !modifiers.intersects(gtk::accelerator_get_default_mod_mask())
+                && let Some(row) = list.upgrade().and_then(|list| list.row_at_index(0))
+                && row.grab_focus()
+            {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        entry.add_controller(keys);
+
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         actions.set_halign(gtk::Align::End);
         let cancel = gtk::Button::with_label("Cancel");
@@ -924,7 +986,11 @@ impl Window {
         actions.append(&start);
         body.append(&actions);
 
-        dialog.set_child(Some(&body));
+        dialog.add_css_class("handover-messages");
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.set_content(Some(&body));
+        dialog.set_content(Some(&toolbar));
         dialog.set_default_widget(Some(&start));
 
         let selected: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1203,7 +1269,7 @@ impl Window {
                 "Messages are limited to 8000 characters; shorten the draft to save or send it."
                     .into();
         }
-        self.render_status();
+        self.render_draft_status();
         if let Some(timer) = self.draft_timer.borrow_mut().take() {
             timer.remove();
         }

@@ -2,10 +2,8 @@ package org.handover.android
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -32,6 +30,7 @@ private fun MainActivity.remoteSessionPage(presentation: Boolean): View = featur
             Button(this).apply {
                 text = if (presentation) "Start presentation remote" else "Connect to desktop"
                 setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     startActivity(
                         Intent(this@remoteSessionPage, RemoteDesktopViewerActivity::class.java)
                             .putExtra("presentation", presentation),
@@ -44,13 +43,11 @@ private fun MainActivity.remoteSessionPage(presentation: Boolean): View = featur
 
 internal fun MainActivity.buildRemoteDesktopPage(): View {
     val activity = this
-    val browsePath = EditText(this).apply {
-        hint = "Path relative to Linux home, or ."
+    val browsePath = styledEditText("Path relative to Linux home, or .").apply {
         setSingleLine(true)
         setText(".")
     }
-    val commandName = EditText(this).apply {
-        hint = "Allowlisted command name"
+    val commandName = styledEditText("Allowlisted command name").apply {
         setSingleLine(true)
     }
     remoteResult = TextView(this).apply {
@@ -96,37 +93,20 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
         panel(
             sectionTitle("Browse Linux files"),
             browsePath,
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(
-                    secondary(
-                        Button(activity).apply {
-                            text = "List"
-                            setOnClickListener {
-                                if (!HandoverForegroundService.browseLinux(browsePath.text.toString())) {
-                                    remoteResult.text = "Directory request was not accepted"
-                                }
-                            }
-                        },
-                    ),
-                    LinearLayout.LayoutParams(0, -2, 1f),
-                )
-                addView(
-                    secondary(
-                        Button(activity).apply {
-                            text = "Up"
-                            setOnClickListener {
-                                val current = browsePath.text.toString()
-                                browsePath.setText(
-                                    current.substringBeforeLast('/', missingDelimiterValue = ".")
-                                        .ifEmpty { "." },
-                                )
-                            }
-                        },
-                    ),
-                    LinearLayout.LayoutParams(0, -2, 1f),
-                )
-            },
+            buttonRow(
+                actionButton("List") {
+                    if (!HandoverForegroundService.browseLinux(browsePath.text.toString())) {
+                        remoteResult.text = "Directory request was not accepted"
+                    }
+                },
+                actionButton("Up") {
+                    val current = browsePath.text.toString()
+                    browsePath.setText(
+                        current.substringBeforeLast('/', missingDelimiterValue = ".")
+                            .ifEmpty { "." },
+                    )
+                },
+            ),
             remoteResult,
         ),
         panel(
@@ -168,7 +148,13 @@ internal fun MainActivity.buildRemoteDesktopPage(): View {
                 Button(this).apply {
                     text = "Run command"
                     setOnClickListener {
-                        if (!HandoverForegroundService.runLinuxCommand(commandName.text.toString())) {
+                        val command = commandName.text.toString().trim()
+                        if (command.isEmpty()) {
+                            commandName.error = "Enter an allowlisted command name"
+                            commandName.requestFocus()
+                            return@setOnClickListener
+                        }
+                        if (!HandoverForegroundService.runLinuxCommand(command)) {
                             remoteResult.text = "Remote command request was not accepted"
                         }
                     }

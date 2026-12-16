@@ -1,18 +1,54 @@
 use super::*;
 
 impl Window {
-    pub(super) fn phone_controls(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
+    pub(super) fn phone_primary_controls(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
+        let ready = self.model.borrow().ready(id);
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        panel.add_css_class("detail-list");
+        let find_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        find_row.add_css_class("settings-row");
+        let find_labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        find_labels.set_hexpand(true);
+        find_labels.append(&text("Find your phone", "row-title"));
+        find_labels.append(&text(
+            "Ring the phone or request a location you approve on it",
+            "card-subtitle",
+        ));
+        find_row.append(&find_labels);
+        let ring = self.button(
+            "Ring",
+            ready,
+            Request::Phone(id.clone(), DeviceCommandAction::Ring, None),
+        );
+        ring.set_valign(gtk::Align::Center);
+        find_row.append(&ring);
+        let location = self.button("Ask for location", ready, Request::Location(id.clone()));
+        location.set_valign(gtk::Align::Center);
+        find_row.append(&location);
+        panel.append(&find_row);
+
+        let apps_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        apps_row.add_css_class("settings-row");
+        let apps_labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        apps_labels.set_hexpand(true);
+        apps_labels.append(&text("Phone apps", "row-title"));
+        apps_labels.append(&text(
+            "Choose an app to open on your phone",
+            "card-subtitle",
+        ));
+        apps_row.append(&apps_labels);
+        let browse = self.button("Browse apps", ready, Request::Apps(id.clone()));
+        browse.set_valign(gtk::Align::Center);
+        apps_row.append(&browse);
+        panel.append(&apps_row);
+        panel
+    }
+
+    pub(super) fn phone_secondary_controls(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
         let ready = self.model.borrow().ready(id);
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
         panel.add_css_class("detail-list");
         for (title, detail, label, action, enabled) in [
-            (
-                "Find your phone",
-                "Ring the phone or request a location you approve on it",
-                "Ring",
-                DeviceCommandAction::Ring,
-                None,
-            ),
             (
                 "Lock screen",
                 "Requires remote lock permission on the phone",
@@ -42,31 +78,20 @@ impl Window {
             labels.append(&text(title, "row-title"));
             labels.append(&text(detail, "card-subtitle"));
             row.append(&labels);
-            row.append(&self.button(label, ready, Request::Phone(id.clone(), action, enabled)));
-            if action == DeviceCommandAction::Ring {
-                row.append(&self.button("Ask for location", ready, Request::Location(id.clone())));
-            }
+            let button = self.button(label, ready, Request::Phone(id.clone(), action, enabled));
+            button.set_valign(gtk::Align::Center);
+            row.append(&button);
             if action == DeviceCommandAction::KeepAwake {
-                row.append(&self.button(
+                let release = self.button(
                     "Release",
                     ready,
                     Request::Phone(id.clone(), action, Some(false)),
-                ));
+                );
+                release.set_valign(gtk::Align::Center);
+                row.append(&release);
             }
             panel.append(&row);
         }
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        row.add_css_class("settings-row");
-        let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        labels.set_hexpand(true);
-        labels.append(&text("Phone apps", "row-title"));
-        labels.append(&text(
-            "Choose an app to open on your phone",
-            "card-subtitle",
-        ));
-        row.append(&labels);
-        row.append(&self.button("Browse apps", ready, Request::Apps(id.clone())));
-        panel.append(&row);
         panel
     }
 
@@ -101,6 +126,15 @@ impl Window {
         }
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let place = gtk::Button::with_label("Call");
+        place.add_css_class("suggested-action");
+        let weak_place = place.downgrade();
+        number.connect_activate(move |_| {
+            if let Some(button) = weak_place.upgrade()
+                && button.is_sensitive()
+            {
+                button.emit_clicked();
+            }
+        });
         let generation = call.map(|c| c.generation);
         let can_place =
             ready && call.is_some_and(|c| c.controls.contains(&CallAction::Place)) && !self.busy();
@@ -145,17 +179,19 @@ impl Window {
             actions.append(&place);
         }
         if let Some(call) = call {
-            for (label, action) in [
-                ("Answer", CallAction::Answer),
-                ("Decline", CallAction::Decline),
-                ("Hang up", CallAction::Hangup),
+            for (label, action, style) in [
+                ("Answer", CallAction::Answer, "suggested-action"),
+                ("Decline", CallAction::Decline, "destructive-action"),
+                ("Hang up", CallAction::Hangup, "destructive-action"),
             ] {
                 if call.controls.contains(&action) {
-                    actions.append(&self.button(
+                    let button = self.button(
                         label,
                         ready,
                         Request::Call(id.clone(), action, None, call.generation),
-                    ));
+                    );
+                    button.add_css_class(style);
+                    actions.append(&button);
                 }
             }
         }
@@ -196,16 +232,29 @@ impl Window {
         let status = model.call_audio.as_ref();
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
         panel.add_css_class("card");
-        panel.append(&text(
-            match status {
-                Some(s) if !s.observed => "Local call-audio status unavailable",
-                Some(s) if !s.gateway_ready => "No local HFP gateway profile selected",
-                Some(s) if s.duplex_running => "Local HFP input and output running",
-                Some(_) => "HFP profile selected · Input and output not running",
-                None => "Refresh to inspect local call audio",
-            },
-            "body-copy",
-        ));
+        match status {
+            None if self
+                .pending
+                .borrow()
+                .values()
+                .any(|r| matches!(r, Request::CallAudio)) =>
+            {
+                panel.append(&super::loading_row());
+            }
+            _ => panel.append(&text(
+                match status {
+                    Some(s) if s.observed && s.duplex_running && s.gateway_ready => {
+                        "Microphone and speakers are active for calls"
+                    }
+                    Some(s) if s.observed && s.gateway_ready => {
+                        "Bluetooth call audio is selected · Microphone and speakers are inactive"
+                    }
+                    Some(s) if s.observed => "No Bluetooth call audio is selected",
+                    _ => "Local call audio status is unavailable",
+                },
+                "body-copy",
+            )),
+        }
         panel.append(&text("This computer's audio observations do not confirm the phone association or microphone/speaker routing.", "card-subtitle"));
         self.remembered_expander("call-audio", "Call audio on this computer", &panel)
     }
@@ -220,6 +269,20 @@ impl Window {
             .modal(true)
             .default_width(420)
             .build();
+        dialog.add_css_class("control");
+        let keys = gtk::EventControllerKey::new();
+        let popup = dialog.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape
+                && let Some(dialog) = popup.upgrade()
+            {
+                dialog.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        dialog.add_controller(keys);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
         content.set_margin_top(16);
         content.set_margin_bottom(16);

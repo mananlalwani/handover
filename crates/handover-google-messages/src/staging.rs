@@ -202,6 +202,56 @@ pub fn validate_staged_path(path: &str, roots: &[PathBuf]) -> Result<PathBuf, St
     Ok(canonical)
 }
 
+/// Import decrypted media bytes directly into content-addressed staging without
+/// an intermediate temp file write + re-read. Fast-paths existing cache hits.
+pub fn import_bytes(bytes: &[u8], import_directory: &Path) -> Result<PathBuf, StageError> {
+    let total = bytes.len() as u64;
+    if total > MAX_STAGED_BYTES {
+        return Err(StageError::TooLarge(total));
+    }
+    ensure_private_directory(import_directory)?;
+    let digest = Sha256::digest(bytes);
+    let target = import_directory.join(format!("attachment-{digest:x}"));
+    if let Ok(existing) = std::fs::symlink_metadata(&target) {
+        if existing.file_type().is_symlink() {
+            return Err(StageError::Symlink);
+        }
+        if existing.is_file() {
+            let existing_file = open_nofollow(&target)?;
+            if existing_file.metadata()?.len() == total
+                && digest_file(&existing_file)? == digest[..]
+            {
+                return Ok(target);
+            }
+            return Err(StageError::ImportConflict);
+        }
+    }
+    let (file_count, byte_count) = imported_usage(import_directory)?;
+    if file_count >= MAX_IMPORTED_FILES || byte_count.saturating_add(total) > MAX_IMPORTED_BYTES {
+        let _ = sweep_directory(
+            import_directory,
+            IMPORTED_MAX_AGE,
+            MAX_IMPORTED_BYTES,
+            MAX_IMPORTED_FILES,
+        );
+        let (file_count, byte_count) = imported_usage(import_directory)?;
+        if file_count >= MAX_IMPORTED_FILES || byte_count.saturating_add(total) > MAX_IMPORTED_BYTES
+        {
+            return Err(StageError::TooLarge(byte_count.saturating_add(total)));
+        }
+    }
+    let mut output = tempfile::Builder::new()
+        .prefix("attachment-")
+        .tempfile_in(import_directory)?;
+    output.write_all(bytes)?;
+    output.as_file().sync_all()?;
+    output
+        .persist(&target)
+        .map_err(|error| StageError::Io(error.error))?;
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+    Ok(target)
+}
+
 /// Import a helper attachment into daemon-owned storage. The source is opened
 /// with `O_NOFOLLOW` and the destination is created exclusively by tempfile,
 /// so the returned path no longer depends on a helper-controlled pathname.

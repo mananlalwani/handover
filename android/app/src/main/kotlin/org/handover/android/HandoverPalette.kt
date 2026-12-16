@@ -1,5 +1,6 @@
 package org.handover.android
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
@@ -18,6 +19,8 @@ internal data class HandoverPalette(
     val onSecondaryContainer: Int,
     val successContainer: Int,
     val onSuccessContainer: Int,
+    val warningContainer: Int,
+    val onWarningContainer: Int,
     val selectedChip: Int,
     val unselectedChip: Int,
     val disabledText: Int,
@@ -38,6 +41,8 @@ private val LightPalette = HandoverPalette(
     onSecondaryContainer = Color.rgb(42, 72, 170),
     successContainer = Color.rgb(232, 245, 237),
     onSuccessContainer = Color.rgb(32, 105, 62),
+    warningContainer = Color.rgb(255, 241, 204),
+    onWarningContainer = Color.rgb(102, 61, 0),
     selectedChip = Color.rgb(205, 218, 255),
     unselectedChip = Color.rgb(238, 240, 246),
     disabledText = Color.rgb(130, 139, 159),
@@ -58,6 +63,8 @@ private val DarkPalette = HandoverPalette(
     onSecondaryContainer = Color.rgb(211, 227, 253),
     successContainer = Color.rgb(26, 51, 38),
     onSuccessContainer = Color.rgb(139, 224, 169),
+    warningContainer = Color.rgb(65, 46, 16),
+    onWarningContainer = Color.rgb(255, 213, 141),
     selectedChip = Color.rgb(43, 61, 107),
     unselectedChip = Color.rgb(34, 38, 48),
     disabledText = Color.rgb(109, 116, 133),
@@ -85,6 +92,14 @@ internal enum class HandoverThemeMode(val key: String, val label: String) {
                 .putString(KEY, mode.key)
                 .apply()
         }
+    }
+}
+
+internal fun Activity.applyHandoverTheme() {
+    when (HandoverThemeMode.load(this)) {
+        HandoverThemeMode.SYSTEM -> Unit
+        HandoverThemeMode.LIGHT -> setTheme(R.style.Theme_Handover_Light)
+        HandoverThemeMode.DARK -> setTheme(R.style.Theme_Handover_Dark)
     }
 }
 

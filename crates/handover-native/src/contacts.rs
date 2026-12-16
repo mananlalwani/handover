@@ -156,14 +156,24 @@ impl ContactChunks {
         if active.contacts.len().saturating_add(contacts.len()) > MAX_CONTACTS {
             return Err(ContactsSyncFailure::TooLarge);
         }
+        struct CountingWriter(usize);
+        impl std::io::Write for CountingWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 += buf.len();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         for contact in contacts {
             if !valid_contact(&contact) || !active.ids.insert(contact.local_id.clone()) {
                 return Err(ContactsSyncFailure::Rejected);
             }
-            let bytes = serde_json::to_vec(&contact)
-                .map_err(|_| ContactsSyncFailure::Rejected)?
-                .len()
-                + 1;
+            let mut counter = CountingWriter(0);
+            serde_json::to_writer(&mut counter, &contact)
+                .map_err(|_| ContactsSyncFailure::Rejected)?;
+            let bytes = counter.0 + 1;
             active.bytes = active.bytes.saturating_add(bytes);
             if bytes > MAX_RECORD_BYTES || active.bytes > MAX_BYTES {
                 return Err(ContactsSyncFailure::TooLarge);

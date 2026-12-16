@@ -63,6 +63,7 @@
         </provider>
         <activity android:name=".LocationReviewActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".GuestActivity" android:exported="false" />
+        <activity android:name=".DeskModeActivity" android:screenOrientation="landscape" android:exported="false" />
         <activity android:name=".WebcamActivity" android:screenOrientation="landscape" android:exported="false" />
         <activity android:name=".MicrophoneActivity" android:exported="false" />
         <activity android:name=".CaptureActivity" android:exported="false" />
@@ -79,7 +80,7 @@
         </activity>
         <activity android:name=".PairingActivity" android:exported="false" />
         <receiver android:name=".RemoteDesktopDeclineReceiver" android:exported="false" />
-        <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".RemoteDesktopViewerActivity" android:exported="false" android:configChanges="orientation|screenSize" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".RemoteDesktopConsentActivity" android:exported="false" />
         <service android:name=".RemoteKeyboard" android:label="@string/remote_keyboard_label"
             android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
@@ -114,6 +115,17 @@
             android:name=".HandoverForegroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|mediaPlayback" />
+        <receiver
+            android:name=".HandoverWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/handover_widget_info" />
+        </receiver>
         <service
             android:name=".ClipboardTileService"
             android:exported="true"

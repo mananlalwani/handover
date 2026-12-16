@@ -3,38 +3,70 @@ window.control { font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px;
 .brand { font-size: 19px; font-weight: 600; margin: 9px 8px 22px; }
 .device-selector { margin: 0 2px 4px; }
 .device-selector > button { background: alpha(@window_fg_color, .045); border: 1px solid alpha(@window_fg_color, .05); border-radius: 8px; padding: 8px 10px; font-size: 13px; font-weight: 500; box-shadow: none; }
+.device-selector > button:hover { background: alpha(@window_fg_color, .085); }
 .navigation-rail .connected-label, .navigation-rail .card-subtitle { font-size: 11px; margin: 0 10px 22px; }
 .control button.nav-button { background: transparent; color: @window_fg_color; border: 0; box-shadow: none; border-radius: 8px; padding: 10px; min-height: 20px; font-weight: 400; }
 .control button.nav-button:hover { background: alpha(@window_fg_color, .055); }
 .control button.nav-button:checked { background: alpha(@accent_bg_color, .13); box-shadow: inset 2px 0 @accent_bg_color; }
 .control button.nav-button:checked .nav-label { font-weight: 600; }
 .nav-button image { opacity: .7; }
+.control button.nav-button:checked image { opacity: .95; }
 .nav-label { font-size: 13px; }
-.navigation-rail separator { margin: 12px 10px; opacity: .45; }
+.nav-badge { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .55; }
+.nav-badge.nav-badge-accent { color: @accent_color; opacity: 1; }
+.navigation-rail separator { margin: 8px 10px; opacity: .35; }
 .service-status { font-size: 11px; opacity: .65; margin: 12px 8px 0; }
-.page-header { min-height: 58px; padding: 12px 20px; border-bottom: 1px solid alpha(@window_fg_color, .07); }
+.page-header { min-height: 58px; padding: 12px 24px; border-bottom: 1px solid alpha(@window_fg_color, .07); }
 .page-title { font-size: 18px; font-weight: 600; }
 .page-description { font-size: 11px; opacity: .6; }
+.kbd-hint { font-family: monospace; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: alpha(@window_fg_color, .07); opacity: .7; }
 .control windowcontrols { margin-left: 8px; }
 .control windowcontrols button { border-radius: 5px; min-height: 24px; min-width: 24px; padding: 0; background: transparent; box-shadow: none; }
+.control windowcontrols button:hover { background: alpha(@window_fg_color, .08); }
 .filter-toolbar { padding: 12px 24px 0; }
 .control searchentry { border-radius: 10px; min-height: 32px; background: alpha(@window_fg_color, .045); box-shadow: none; border: 1px solid alpha(@window_fg_color, .05); }
+.control searchentry:focus-within { border-color: alpha(@accent_bg_color, .55); }
 .control entry { border-radius: 8px; box-shadow: none; }
 .control button { border-radius: 7px; box-shadow: none; font-weight: 400; padding: 6px 12px; }
+.control button.circular, .control button.pill { border-radius: 9999px; }
 .control button.flat { background: transparent; }
 .control button.flat:hover { background: alpha(@window_fg_color, .065); }
 .control button:focus-visible { outline: 2px solid alpha(@accent_bg_color, .65); outline-offset: 2px; }
 .detail-list { background: @view_bg_color; border: 1px solid alpha(@window_fg_color, .08); border-radius: 10px; }
 .card { background: @view_bg_color; border: 1px solid alpha(@window_fg_color, .08); border-radius: 10px; padding: 18px; box-shadow: none; }
+.card .detail-list { background: transparent; border: 0; }
 .card-title { font-size: 15px; font-weight: 600; }
 .card-subtitle { opacity: .62; font-size: 12px; }
 .body-copy { font-size: 13px; line-height: 1.4; }
 .list-heading { font-size: 12px; font-weight: 600; opacity: .7; margin-top: 12px; }
-.phone-identity { margin: 12px 0 18px; }
-.phone-identity image { opacity: .65; padding-right: 4px; }
-.device-heading { font-size: 23px; font-weight: 600; }
-.settings-row { padding: 14px 16px; border-bottom: 1px solid alpha(@window_fg_color, .07); }
-.settings-row:last-child { border-bottom: 0; }
+.phone-identity { margin: 8px 0 14px; }
+.phone-identity image { opacity: .65; padding-right: 2px; }
+.device-heading { font-size: 22px; font-weight: 600; }
+
+.window-drop-overlay { background: alpha(@window_bg_color, .78); padding: 32px; }
+.window-drop-card { background: @view_bg_color; border: 1.5px dashed alpha(@accent_bg_color, .75); border-radius: 14px; padding: 32px 44px; box-shadow: 0 12px 32px alpha(#000000, .2); }
+
+.command-palette-window { background: transparent; }
+.command-palette { background: @popover_bg_color; border: 1px solid alpha(@window_fg_color, .12); border-radius: 12px; box-shadow: 0 16px 40px alpha(#000000, .28); }
+.palette-search-row { padding: 11px 14px; border-bottom: 1px solid alpha(@window_fg_color, .08); }
+.palette-entry { background: transparent; border: 0; box-shadow: none; font-size: 14px; min-height: 26px; }
+.palette-entry:focus-within { outline: none; box-shadow: none; }
+.palette-list { background: transparent; padding: 6px; }
+.palette-list > row { border-radius: 7px; padding: 0; margin: 1px 0; }
+.palette-list > row:selected { background: alpha(@accent_bg_color, .14); color: @window_fg_color; }
+.palette-category-row { padding: 8px 10px 3px; }
+.palette-category { font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; opacity: .5; }
+.palette-row { padding: 7px 10px; }
+.palette-footer { padding: 7px 14px; border-top: 1px solid alpha(@window_fg_color, .07); opacity: .7; }
+.breadcrumb-bar { margin-bottom: 2px; }
+.control button.breadcrumb-item { padding: 2px 6px; min-height: 22px; font-size: 12px; font-weight: 500; }
+.app-filter-bar { margin-bottom: 4px; }
+.control button.filter-chip { padding: 3px 10px; min-height: 24px; border-radius: 9999px; font-size: 12px; background: alpha(@window_fg_color, .055); }
+.control button.filter-chip:hover { background: alpha(@window_fg_color, .1); }
+.control button.filter-chip.selected { background: alpha(@accent_bg_color, .16); color: @accent_color; font-weight: 500; }
+.settings-row { padding: 14px 16px; }
+.card .settings-row { padding-left: 0; padding-right: 0; }
+.settings-row + .settings-row { border-top: 1px solid alpha(@window_fg_color, .07); }
 .row-title { font-size: 13px; font-weight: 500; }
 .notification-row { padding: 14px 16px; border-bottom: 1px solid alpha(@window_fg_color, .07); }
 .notification-row:last-child { border-bottom: 0; }
@@ -44,10 +76,13 @@ window.control { font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px;
 .contact-row .card-title, .transfer-row .card-title { font-size: 14px; }
 .transfer-row { padding: 14px 16px; }
 .share-action { background: alpha(@window_fg_color, .045); }
+.share-action:hover { background: alpha(@window_fg_color, .085); }
 .action-label { font-size: 12px; }
 .empty-state { padding: 48px 16px; }
 .empty-title { font-size: 18px; font-weight: 500; }
 .status-banner { background: alpha(@accent_bg_color, .07); border-top: 1px solid alpha(@window_fg_color, .07); padding: 8px 16px; }
+.status-banner.error { background: alpha(@error_color, .1); color: @error_color; }
+.status-banner.warning { background: alpha(@warning_color, .1); color: @warning_color; }
 .status-strip { font-size: 12px; }
 .pair-code { font-family: monospace; font-size: 28px; font-weight: 600; letter-spacing: 5px; padding: 12px; }
 .media-title { font-size: 20px; font-weight: 600; }
@@ -65,6 +100,7 @@ window.control { font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px;
 .file-drop.drop-active { border-color: @accent_color; background: alpha(@accent_bg_color, .07); }
 .section-tabs { padding: 3px; border-radius: 8px; background: alpha(@window_fg_color, .055); }
 .control .section-tabs button { background: transparent; font-size: 12px; min-height: 26px; padding: 3px 14px; }
+.control .section-tabs button:not(.selected):hover { background: alpha(@window_fg_color, .07); }
 .control .section-tabs button.selected { background: @view_bg_color; box-shadow: 0 1px 3px alpha(@window_fg_color, .1); }
 .call-state { font-size: 17px; font-weight: 500; margin: 12px 0; }
 
@@ -91,10 +127,8 @@ window.control { font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px;
 .notification-actions { margin-top: 3px; }
 .notification-actions flowboxchild { padding: 0; }
 .control .notification-actions button { min-height: 22px; padding: 2px 6px; font-size: 12px; }
-.control button.selected-choice label { color: @window_fg_color; }
 .quality-selector { border-radius: 8px; background: alpha(@window_fg_color, .06); padding: 3px; }
-.control .quality-selector button { border: 1px solid transparent; border-radius: 6px; background: transparent; min-height: 24px; padding: 3px 10px; font-size: 12px; }
+.control .quality-selector button { border: 1px solid transparent; border-radius: 6px; background: transparent; color: @window_fg_color; min-height: 24px; padding: 3px 10px; font-size: 12px; }
 .control .quality-selector button.selected-choice { background: @card_bg_color; border-color: alpha(@window_fg_color, .06); box-shadow: 0 1px 3px alpha(@window_fg_color, .1); }
 .control .quality-selector button:hover { background: alpha(@window_fg_color, .055); }
 .control .quality-selector button.selected-choice:hover { background: @card_bg_color; }
-.control .quality-selector button label { color: @window_fg_color; }

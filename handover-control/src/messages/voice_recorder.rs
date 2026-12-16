@@ -13,7 +13,7 @@ pub(crate) struct VoiceRecorder {
     active: Option<ActiveRecording>,
 }
 
-struct ActiveRecording {
+pub(crate) struct ActiveRecording {
     child: Child,
     path: PathBuf,
 }
@@ -48,41 +48,53 @@ impl VoiceRecorder {
         Ok(())
     }
 
+    pub(crate) fn take_active(&mut self) -> Option<ActiveRecording> {
+        self.active.take()
+    }
+
+    #[cfg(test)]
     pub(crate) fn stop(&mut self) -> Result<PathBuf, String> {
-        let Some(mut active) = self.active.take() else {
-            return Err("Not recording.".into());
-        };
-        send_sigint(&active.child);
+        self.take_active()
+            .ok_or_else(|| "Not recording.".into())
+            .and_then(ActiveRecording::finish)
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.cancel();
+        }
+    }
+}
+
+impl ActiveRecording {
+    pub(crate) fn finish(mut self) -> Result<PathBuf, String> {
+        send_sigint(&self.child);
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            match active.child.try_wait() {
+            match self.child.try_wait() {
                 Ok(Some(_)) => break,
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 _ => {
-                    let _ = active.child.kill();
-                    let _ = active.child.wait();
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
                     break;
                 }
             }
         }
-        let size = std::fs::metadata(&active.path)
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
         if size < MIN_WAV_BYTES {
-            let _ = std::fs::remove_file(&active.path);
+            let _ = std::fs::remove_file(&self.path);
             return Err("Voice recording was empty.".into());
         }
-        Ok(active.path)
+        Ok(self.path)
     }
 
-    pub(crate) fn cancel(&mut self) {
-        if let Some(mut active) = self.active.take() {
-            let _ = active.child.kill();
-            let _ = active.child.wait();
-            let _ = std::fs::remove_file(&active.path);
-        }
+    pub(crate) fn cancel(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 

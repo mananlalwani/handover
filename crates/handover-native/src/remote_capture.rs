@@ -192,12 +192,14 @@ fn encoding_pipeline(width: i32, height: i32) -> Vec<String> {
         "max-size-buffers=2",
         "leaky=downstream",
         "!",
+        "videorate",
+        "drop-only=true",
+        "!",
+        "video/x-raw,framerate=15/1",
+        "!",
         "videoconvert",
         "!",
         "videoscale",
-        "!",
-        "videorate",
-        "drop-only=true",
         "!",
         &format!("video/x-raw,width={width},height={height},framerate=15/1"),
         "!",
@@ -223,9 +225,11 @@ fn encoding_pipeline(width: i32, height: i32) -> Vec<String> {
 }
 
 async fn read_packets(
-    mut output: impl tokio::io::AsyncRead + Unpin,
+    output: impl tokio::io::AsyncRead + Unpin,
     packets: mpsc::Sender<rtc::rtp::Packet>,
 ) {
+    let mut output = tokio::io::BufReader::with_capacity(64 * 1024, output);
+    let mut bytes = [0u8; MAX_PACKET];
     loop {
         let Ok(size) = output.read_u16().await else {
             return;
@@ -238,11 +242,10 @@ async fn read_packets(
         if !(12..=MAX_PACKET).contains(&size) {
             return;
         }
-        let mut bytes = vec![0; size];
-        if output.read_exact(&mut bytes).await.is_err() {
+        if output.read_exact(&mut bytes[..size]).await.is_err() {
             return;
         }
-        let Ok(packet) = rtc::rtp::Packet::unmarshal(&mut bytes.as_slice()) else {
+        let Ok(packet) = rtc::rtp::Packet::unmarshal(&mut &bytes[..size]) else {
             return;
         };
         if packet.header.version != 2

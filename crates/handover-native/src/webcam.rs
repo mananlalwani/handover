@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     io::Write,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, SyncSender},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -12,7 +12,7 @@ pub(crate) fn available() -> bool {
 }
 
 // A legacy frame is three fixed NV21 chunks. HD frames use at most eight
-// chunks of baseline JPEG and are decoded off the transport thread.
+// chunks of baseline JPEG and are decoded in GStreamer off the transport thread.
 const PART: usize = 320 * 240 / 2;
 #[derive(Default)]
 pub(crate) struct Webcam {
@@ -22,14 +22,59 @@ pub(crate) struct Webcam {
     attempted: Option<Instant>,
 }
 
+struct FrameSlot {
+    latest: Mutex<(Option<Vec<u8>>, bool)>,
+    notify: Condvar,
+}
+
+impl FrameSlot {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            latest: Mutex::new((None, false)),
+            notify: Condvar::new(),
+        })
+    }
+
+    fn push(&self, frame: Vec<u8>) -> bool {
+        let mut guard = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.1 {
+            return false;
+        }
+        guard.0 = Some(frame);
+        self.notify.notify_one();
+        true
+    }
+
+    fn take(&self) -> Option<Vec<u8>> {
+        let mut guard = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(frame) = guard.0.take() {
+                return Some(frame);
+            }
+            if guard.1 {
+                return None;
+            }
+            guard = self.notify.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn close(&self) {
+        let mut guard = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        guard.1 = true;
+        guard.0 = None;
+        self.notify.notify_all();
+    }
+}
+
 struct Source {
     process: Child,
     hd: bool,
-    frames: SyncSender<Vec<u8>>,
+    frames: Arc<FrameSlot>,
     last: Instant,
 }
 impl Drop for Source {
     fn drop(&mut self) {
+        self.frames.close();
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -51,19 +96,58 @@ impl Source {
         if !available() {
             return None;
         }
-        let format = if hd {
-            ["format=rgb", "width=1280", "height=720", "framerate=30/1"]
+        let mut command = Command::new("gst-launch-1.0");
+        if hd {
+            command.args([
+                "-q",
+                "fdsrc",
+                "fd=0",
+                "!",
+                "image/jpeg,width=1280,height=720,framerate=30/1",
+                "!",
+                "jpegparse",
+                "!",
+                "jpegdec",
+                "!",
+                "videoconvert",
+                "!",
+                "video/x-raw,format=I420,width=1280,height=720,framerate=30/1",
+                "!",
+                "pipewiresink",
+                "mode=provide",
+                "sync=false",
+            ]);
         } else {
-            ["format=nv21", "width=320", "height=240", "framerate=10/1"]
-        };
-        let mut process = Command::new("gst-launch-1.0")
-            .args(["-q","fdsrc","fd=0","!","rawvideoparse"])
-            .args(format)
-            .args(["!","videoconvert","!","video/x-raw,format=I420","!","pipewiresink","mode=provide","sync=false"])
+            command.args([
+                "-q",
+                "fdsrc",
+                "fd=0",
+                "!",
+                "rawvideoparse",
+                "format=nv21",
+                "width=320",
+                "height=240",
+                "framerate=10/1",
+                "!",
+                "videoconvert",
+                "!",
+                "video/x-raw,format=I420",
+                "!",
+                "pipewiresink",
+                "mode=provide",
+                "sync=false",
+            ]);
+        }
+        let mut process = command
             .arg("stream-properties=props,media.class=Video/Source,node.name=handover_webcam,node.description=Handover-Webcam")
-            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
         let mut input = process.stdin.take()?;
-        let (frames, reader) = mpsc::sync_channel::<Vec<u8>>(1);
+        let frames = FrameSlot::new();
+        let reader = Arc::clone(&frames);
         let source = Self {
             process,
             hd,
@@ -73,19 +157,12 @@ impl Source {
         std::thread::Builder::new()
             .name("webcam".into())
             .spawn(move || {
-                for frame in reader {
-                    let frame = if hd {
-                        let Some(rgb) = hd_decoder(&frame).and_then(|mut d| d.decode().ok()) else {
-                            continue;
-                        };
-                        if rgb.len() != 1280 * 720 * 3 {
-                            continue;
-                        }
-                        rgb
-                    } else {
-                        frame
-                    };
+                while let Some(frame) = reader.take() {
+                    if hd && hd_decoder(&frame).is_none() {
+                        continue;
+                    }
                     if input.write_all(&frame).is_err() {
+                        reader.close();
                         break;
                     }
                 }
@@ -154,7 +231,7 @@ impl Webcam {
             self.source = Source::open(hd);
         }
         if let Some(source) = &mut self.source
-            && source.frames.try_send(frame).is_ok()
+            && source.frames.push(frame)
         {
             source.last = Instant::now();
         }

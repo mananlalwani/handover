@@ -168,19 +168,24 @@ impl Window {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
         row.set_halign(gtk::Align::End);
         if !has_message {
+            row.set_margin_start(48);
             let bubble = gtk::Box::new(gtk::Orientation::Vertical, 6);
             bubble.add_css_class("message-bubble");
             bubble.add_css_class("outgoing");
             bubble.add_css_class("submitted-message");
             bubble.set_halign(gtk::Align::End);
             if let Some(target) = &draft.reply_to {
-                let reply = gtk::Label::new(Some(&self.quote_label(&model, target)));
-                reply.set_wrap(true);
-                reply.set_max_width_chars(42);
-                reply.set_lines(2);
-                reply.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                reply.set_xalign(0.0);
-                reply.add_css_class("caption");
+                let reply = gtk::Button::with_label(&self.quote_label(&model, target));
+                reply.add_css_class("quoted-message");
+                reply.set_can_target(false);
+                reply.set_focusable(false);
+                if let Some(label) = reply.child().and_downcast::<gtk::Label>() {
+                    label.set_xalign(0.0);
+                    label.set_wrap(true);
+                    label.set_lines(3);
+                    label.set_max_width_chars(42);
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                }
                 bubble.append(&reply);
             }
             let text = gtk::Label::new(Some(&draft.text));

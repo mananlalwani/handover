@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import android.util.LruCache
 import org.json.JSONObject
 
 /** Phone-side notification state for the native backend.
@@ -49,6 +50,7 @@ class HandoverNotificationService : NotificationListenerService() {
         if (instance === this) {
             instance = null
             NotificationOpens.clear()
+            appLabelCache.evictAll()
         }
         Log.i(TAG, "Notification listener disconnected")
         // Keep daemon state on transient disconnects; a reconnect resyncs.
@@ -107,6 +109,7 @@ class HandoverNotificationService : NotificationListenerService() {
         @SuppressLint("StaticFieldLeak")
         @Volatile var transport: NativeTransport? = null
         @Volatile private var instance: HandoverNotificationService? = null
+        private val appLabelCache = LruCache<String, String>(128)
 
         const val MAX_KEY = 256
         const val MAX_APP = 128
@@ -208,11 +211,15 @@ class HandoverNotificationService : NotificationListenerService() {
         }
 
         private fun appName(context: Context, sbn: StatusBarNotification): String {
+            val pkg = sbn.packageName
+            appLabelCache.get(pkg)?.let { return it }
             return runCatching {
                 val pm = context.packageManager
-                val info = pm.getApplicationInfo(sbn.packageName, 0)
-                pm.getApplicationLabel(info).toString().ifEmpty { sbn.packageName }
-            }.getOrDefault(sbn.packageName)
+                val info = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(info).toString().ifEmpty { pkg }.also { label ->
+                    appLabelCache.put(pkg, label)
+                }
+            }.getOrDefault(pkg)
         }
 
         private fun activeForwarded(svc: HandoverNotificationService, key: String): StatusBarNotification? =

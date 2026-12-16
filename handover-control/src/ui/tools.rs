@@ -32,7 +32,7 @@ impl Window {
             "card-subtitle",
         ));
         let ready = self.model.borrow().ready(id);
-        let directions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let directions = wrapping_buttons(6);
         for (label, action, x, y, button) in [
             ("Move left", RemoteInputAction::Move, -30, 0, 0),
             ("Move up", RemoteInputAction::Move, 0, -30, 0),
@@ -50,7 +50,7 @@ impl Window {
             directions.append(&self.button(label, ready, Request::RemoteInput(command)));
         }
         panel.append(&directions);
-        let clicks = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let clicks = wrapping_buttons(6);
         for (label, action, y, button) in [
             ("Left click", RemoteInputAction::Click, 0, 1),
             ("Right click", RemoteInputAction::Click, 0, 3),
@@ -135,6 +135,14 @@ impl Window {
                 }
             }
         });
+        let weak_send = send.downgrade();
+        entry.connect_activate(move |_| {
+            if let Some(send) = weak_send.upgrade()
+                && send.is_sensitive()
+            {
+                send.emit_clicked();
+            }
+        });
         row.append(&entry);
         row.append(&send);
         panel.append(&row);
@@ -154,11 +162,13 @@ impl Window {
             );
             label.set_hexpand(true);
             panel.append(&label);
-            panel.append(&self.button(
+            let ping = self.button(
                 "Ping phone",
                 self.model.borrow().ready(&id),
                 Request::Phone(id.clone(), DeviceCommandAction::Ping, None),
-            ));
+            );
+            ping.set_valign(gtk::Align::Center);
+            panel.append(&ping);
             self.body.append(&self.remembered_expander(
                 "connection-test",
                 "Phone connection test",
@@ -176,7 +186,7 @@ impl Window {
         panel.add_css_class("card");
         panel.append(&text("Desktop sleep policy", "card-title"));
         panel.append(&text("Automatic follows Handover's connected-device policy. These controls affect this computer.", "card-subtitle"));
-        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let controls = wrapping_buttons(8);
         for (label, policy) in [
             ("Automatic", None),
             ("Keep desktop awake", Some(true)),
@@ -199,8 +209,16 @@ impl Window {
         ));
         let model = self.model.borrow();
         match &model.commands {
+            None if self
+                .pending
+                .borrow()
+                .values()
+                .any(|r| matches!(r, Request::Tools)) =>
+            {
+                panel.append(&super::loading_row());
+            }
             None => panel.append(&text(
-                "Refresh to load configured commands.",
+                "Configured commands are unavailable.",
                 "card-subtitle",
             )),
             Some(commands) if commands.is_empty() => {
@@ -218,6 +236,7 @@ impl Window {
                         Request::RunCommand(command.name.clone()),
                     );
                     run.set_tooltip_text(Some(&format!("Run {} on this computer", command.name)));
+                    run.set_valign(gtk::Align::Center);
                     row.append(&run);
                     panel.append(&row);
                 }
@@ -352,6 +371,24 @@ impl Window {
         panel.append(&actions);
         self.remembered_expander("desktop-browse", "Share a desktop folder", &panel)
     }
+}
+
+pub(super) fn wrapping_buttons(spacing: u32) -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .halign(gtk::Align::Start)
+        .column_spacing(spacing)
+        .row_spacing(spacing)
+        .build()
+}
+
+pub(super) fn set_choice_state(button: &gtk::Button, active: bool) {
+    let pressed = if active {
+        gtk::AccessibleTristate::True
+    } else {
+        gtk::AccessibleTristate::False
+    };
+    button.update_state(&[gtk::accessible::State::Pressed(pressed)]);
 }
 
 fn config_home() -> Option<std::path::PathBuf> {

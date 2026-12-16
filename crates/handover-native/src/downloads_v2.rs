@@ -7,7 +7,7 @@ use handover_core::{
     FileDownloadKind, FileDownloadState as Status, FilesystemEntry,
 };
 use sha2::{Digest, Sha256};
-use std::io::{Seek, SeekFrom};
+use std::io::{BufWriter, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 
 const MAX_FILE: u64 = 8 * 1024 * 1024 * 1024;
@@ -57,7 +57,7 @@ enum Purpose {
 struct Job {
     saved: Checkpoint,
     wire: Option<(String, Purpose)>,
-    fd: Option<File>,
+    fd: Option<BufWriter<File>>,
     outstanding: BTreeMap<u64, u32>,
     buffered: BTreeMap<u64, Vec<u8>>,
     last_activity: Instant,
@@ -177,19 +177,29 @@ impl DownloadManager {
         Ok(path.join(last))
     }
     fn save(&mut self, id: &str) -> Result<(), NativeError> {
+        self.save_checkpoint(id, true)
+    }
+    fn save_checkpoint(&mut self, id: &str, durable: bool) -> Result<(), NativeError> {
         let stage = self.stage(id)?;
         let job = self.jobs.get_mut(id).ok_or(NativeError::InvalidFrame)?;
-        if let Some(fd) = &job.fd {
-            fd.sync_data()?;
+        if let Some(fd) = &mut job.fd {
+            fd.flush()?;
+            if durable {
+                fd.get_ref().sync_data()?;
+            }
         }
         let data = serde_json::to_vec(&job.saved)?;
         if data.len() > 8 * 1024 * 1024 {
             return Err(NativeError::InvalidFrame);
         }
         write_private(&stage.join("checkpoint.tmp"), &data)?;
-        File::open(stage.join("checkpoint.tmp"))?.sync_all()?;
+        if durable {
+            File::open(stage.join("checkpoint.tmp"))?.sync_all()?;
+        }
         fs::rename(stage.join("checkpoint.tmp"), stage.join("checkpoint.json"))?;
-        File::open(&stage)?.sync_all()?;
+        if durable {
+            File::open(&stage)?.sync_all()?;
+        }
         job.last_checkpoint = Instant::now();
         Ok(())
     }
@@ -1041,7 +1051,7 @@ impl NativeBackend {
                     let job = manager.jobs.get_mut(&id).ok_or(NativeError::InvalidFrame)?;
                     job.saved.items[index].size = Some(size);
                     job.saved.items[index].version = Some(version);
-                    job.fd = Some(fd);
+                    job.fd = Some(BufWriter::with_capacity(256 * 1024, fd));
                     job.wire = Some((
                         wire.clone(),
                         Purpose::Data {
@@ -1088,7 +1098,7 @@ impl NativeBackend {
                         job.buffered.insert(offset, bytes);
                     }
                     let complete = item.size == Some(item.received);
-                    let checkpoint = job.last_checkpoint.elapsed() >= Duration::from_secs(1);
+                    let checkpoint = job.last_checkpoint.elapsed() >= Duration::from_secs(5);
                     if job.last_event.elapsed() >= Duration::from_millis(250)
                         || job.saved.download.progress.received_bytes == 0
                         || complete
@@ -1100,7 +1110,7 @@ impl NativeBackend {
                         manager.verify_current(&id, &mut actions)?;
                     } else {
                         if checkpoint {
-                            manager.save(&id)?;
+                            manager.save_checkpoint(&id, false)?;
                         }
                         manager.reads(&id, &mut actions)?;
                     }
@@ -1180,9 +1190,15 @@ impl NativeBackend {
                             .open(&path)
                             .map_err(|_| Failure::Storage)?;
                         let mut hash = Sha256::new();
-                        let mut buffer = [0u8; 64 * 1024];
+                        let mut buffer = [0u8; 256 * 1024];
+                        let mut reads = 0u32;
                         loop {
-                            if !backend.lock_downloads().jobs.get(&id).is_some_and(|j| matches!(&j.wire,Some((current,Purpose::Verify)) if current==&wire)) { return Err(Failure::Interrupted); }
+                            if reads.is_multiple_of(16)
+                                && !backend.lock_downloads().jobs.get(&id).is_some_and(|j| matches!(&j.wire,Some((current,Purpose::Verify)) if current==&wire))
+                            {
+                                return Err(Failure::Interrupted);
+                            }
+                            reads = reads.wrapping_add(1);
                             let count = file.read(&mut buffer).map_err(|_| Failure::Storage)?;
                             if count == 0 {
                                 break;

@@ -148,6 +148,7 @@ pub(crate) struct Runtime {
     // Queued Linux-to-phone notification commands, drained by the owning
     // session thread. Bounded per peer; IPC reports acceptance, not delivery.
     pub(crate) outbox: BTreeMap<String, Vec<Message>>,
+    pub(crate) session_wakers: BTreeMap<String, Arc<session::WakeFd>>,
     pub(crate) volume_states: BTreeMap<String, handover_core::DeviceVolumeState>,
     pub(crate) volume_requests: BTreeMap<String, BTreeMap<String, Instant>>,
     app_queries: BTreeMap<String, AppQuery>,
@@ -167,6 +168,14 @@ pub(crate) struct Runtime {
     /// before streaming and releases on failure; completed files stay
     /// counted by later scans.
     pub(crate) quota_reserved: (u64, usize),
+}
+
+impl Runtime {
+    pub(crate) fn wake_peer(&self, peer_id: &str) {
+        if let Some(waker) = self.session_wakers.get(peer_id) {
+            waker.wake();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -298,6 +307,7 @@ impl Session<'_> {
             }
             let mut pending_events = Vec::new();
             inner.active.remove(&self.peer.id);
+            inner.session_wakers.remove(&self.peer.id);
             inner.app_queries.remove(&self.peer.id);
             inner.phone_features.remove(&self.peer.id);
             self.backend
@@ -499,6 +509,7 @@ impl NativeBackend {
                 media_enabled: BTreeMap::new(),
                 media_players: BTreeMap::new(),
                 outbox: BTreeMap::new(),
+                session_wakers: BTreeMap::new(),
                 volume_states: BTreeMap::new(),
                 volume_requests: BTreeMap::new(),
                 app_queries: BTreeMap::new(),
@@ -715,6 +726,7 @@ impl NativeBackend {
             return Err(NativeCommandError::QueueFull);
         }
         queue.push(message);
+        inner.wake_peer(peer_id);
         Ok(())
     }
 
@@ -736,6 +748,7 @@ impl NativeBackend {
             return Err(NativeCommandError::QueueFull);
         }
         queue.push(message);
+        inner.wake_peer(peer);
         Ok(())
     }
 
@@ -769,6 +782,7 @@ impl NativeBackend {
                 protocol: WIRE_VERSION,
                 request_id: id.clone(),
             });
+            inner.wake_peer(peer);
             inner
                 .app_queries
                 .insert(peer.into(), AppQuery { id, reply });
@@ -1112,6 +1126,7 @@ impl NativeBackend {
             return Err(NativeCommandError::QueueFull);
         }
         queue.push(message);
+        inner.wake_peer(peer_id);
         Ok(())
     }
 
@@ -1315,6 +1330,7 @@ impl NativeBackend {
         pending.insert(transfer_id.clone(), Instant::now());
         let queue = inner.outbox.entry(peer_id.to_owned()).or_default();
         queue.push(message);
+        inner.wake_peer(peer_id);
         Ok(transfer_id)
     }
 

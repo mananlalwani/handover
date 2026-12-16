@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Mark up on Phone
+Comment=Send this PNG to your paired Handover phone for pen or crop markup
+Exec=handoverctl markup auto %F
+Icon-Name=document-edit
+Selection=s
+Mimetypes=image/png;

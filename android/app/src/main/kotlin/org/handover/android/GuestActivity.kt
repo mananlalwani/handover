@@ -6,7 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.text.format.Formatter
+import android.view.View
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
@@ -68,14 +71,22 @@ internal class GuestReceiver(val host: InetAddress, val port: Int, val pin: Stri
 
 class GuestActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var progress: ProgressBar
     private lateinit var scan: Button
     private var hotspot: GuestHotspot? = null
     private var receiver: GuestReceiver? = null
     @Volatile private var socket: SSLSocket? = null
 
     override fun onCreate(state: Bundle?) {
+        applyHandoverTheme()
         super.onCreate(state)
-        status = description("Scan the QR code on the receiving computer, then choose a file to send.")
+        status = description("Scan the QR code on the receiving computer, then choose a file to send.").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
         scan = Button(this).apply {
             text = "Scan guest invitation"
             setOnClickListener {
@@ -88,7 +99,7 @@ class GuestActivity : Activity() {
                 startActivityForResult(options.createScanIntent(this@GuestActivity), 1)
             }
         }
-        val invitation = panel(sectionTitle("Guest invitation"), status, primary(scan))
+        val invitation = panel(sectionTitle("Guest invitation"), status, progress, primary(scan))
         val sections = mutableListOf(invitation)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             val network = GuestHotspot(this)
@@ -130,7 +141,7 @@ class GuestActivity : Activity() {
                 return
             }
             AlertDialog.Builder(this).setTitle("Send to ${peer.host.hostAddress}?")
-                .setMessage("${meta.first} (${meta.second} bytes)")
+                .setMessage("${meta.first} (${Formatter.formatShortFileSize(this, meta.second)})")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Send") { _, _ -> send(peer, uri, meta.first, meta.second) }.show()
         }
@@ -138,6 +149,7 @@ class GuestActivity : Activity() {
 
     private fun send(peer: GuestReceiver, uri: Uri, name: String, size: Long) {
         scan.isEnabled = false
+        progress.visibility = View.VISIBLE
         status.text = "Waiting for the computer to approve and save the file…"
         Thread {
             val success = runCatching {
@@ -148,6 +160,7 @@ class GuestActivity : Activity() {
             }.getOrDefault(false)
             socket = null
             runOnUiThread {
+                progress.visibility = View.GONE
                 scan.isEnabled = true
                 status.text = if (success) "Receiver confirmed saving the file." else "Receipt unconfirmed. Check the computer before retrying."
             }

@@ -19,8 +19,6 @@ pub(crate) fn run(peer: &str, active: bool) -> gtk::glib::ExitCode {
             .application(app)
             .title("Desktop sharing")
             .default_width(400)
-            .default_height(220)
-            .resizable(false)
             .build();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
         content.set_margin_top(24);
@@ -28,6 +26,8 @@ pub(crate) fn run(peer: &str, active: bool) -> gtk::glib::ExitCode {
         content.set_margin_start(24);
         content.set_margin_end(24);
         let title = gtk::Label::new(Some(if active { "Desktop sharing allowed" } else { "Share this desktop?" }));
+        title.set_wrap(true);
+        title.set_xalign(0.0);
         title.add_css_class("title-2");
         content.append(&title);
         let detail = gtk::Label::new(Some(&if active {
@@ -36,9 +36,12 @@ pub(crate) fn run(peer: &str, active: bool) -> gtk::glib::ExitCode {
             format!("{peer} is requesting a remote session. Next, choose the screen you want to share.")
         }));
         detail.set_wrap(true);
+        detail.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        detail.set_xalign(0.0);
         content.append(&detail);
         if active {
             let stop = gtk::Button::with_label("Stop sharing");
+            stop.set_halign(gtk::Align::End);
             stop.add_css_class("destructive-action");
             let weak = app.downgrade();
             stop.connect_clicked(move |_| {
@@ -50,6 +53,7 @@ pub(crate) fn run(peer: &str, active: bool) -> gtk::glib::ExitCode {
             return;
         }
         let input = gtk::CheckButton::with_label("Allow keyboard and pointer control");
+        input.set_halign(gtk::Align::Start);
         content.append(&input);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         actions.set_halign(gtk::Align::End);

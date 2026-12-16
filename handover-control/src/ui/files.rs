@@ -172,15 +172,17 @@ impl Window {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                 row.add_css_class("file-row");
                 let (icon, class) = match picked.status {
-                    FileStatus::Received { .. } => ("emblem-ok-symbolic", "transfer-success"),
-                    FileStatus::Failed { .. } => ("dialog-error-symbolic", "transfer-error"),
+                    FileStatus::Received { .. } => ("emblem-ok-symbolic", Some("transfer-success")),
+                    FileStatus::Failed { .. } => ("dialog-error-symbolic", Some("transfer-error")),
                     FileStatus::Unconfirmed { .. } => {
-                        ("dialog-warning-symbolic", "transfer-warning")
+                        ("dialog-warning-symbolic", Some("transfer-warning"))
                     }
-                    _ => ("text-x-generic-symbolic", "file-symbol"),
+                    _ => ("text-x-generic-symbolic", None),
                 };
                 let image = gtk::Image::from_icon_name(icon);
-                image.add_css_class(class);
+                if let Some(class) = class {
+                    image.add_css_class(class);
+                }
                 row.append(&image);
                 let labels = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 labels.set_hexpand(true);
@@ -196,16 +198,20 @@ impl Window {
                 name.set_wrap(false);
                 labels.append(&name);
                 let status = text(&picked.status.label(), "card-subtitle");
-                if matches!(
-                    picked.status,
-                    FileStatus::Failed { .. } | FileStatus::Unconfirmed { .. }
-                ) {
+                if let Some(class) = class
+                    && matches!(
+                        picked.status,
+                        FileStatus::Failed { .. } | FileStatus::Unconfirmed { .. }
+                    )
+                {
                     status.add_css_class(class);
                 }
                 labels.append(&status);
                 row.append(&labels);
                 let remove = gtk::Button::from_icon_name("window-close-symbolic");
                 remove.add_css_class("flat");
+                remove.set_valign(gtk::Align::Center);
+                remove.update_property(&[gtk::accessible::Property::Label("Remove from list")]);
                 remove.set_tooltip_text(Some(
                     "Remove from list; submitted transfers are not cancelled",
                 ));

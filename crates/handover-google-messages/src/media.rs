@@ -17,11 +17,21 @@ pub(crate) use upload::{Uploaded, metadata as upload_metadata, upload_staged};
 
 /// A native-only full-size blob reference. It cannot expose secrets through
 /// Debug or serialization, and never crosses the normalized helper contract.
+#[derive(Clone)]
 pub struct Download {
     message: Zeroizing<String>,
     part: Zeroizing<String>,
     blob: Zeroizing<String>,
     key: Option<Zeroizing<[u8; 32]>>,
+}
+
+pub(crate) fn shared_http_client() -> Result<&'static reqwest::Client, crate::ProbeError> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = crate::client(true)?;
+    Ok(CLIENT.get_or_init(|| built))
 }
 
 impl Download {
@@ -46,8 +56,8 @@ impl Download {
         let metadata = registration
             .media_download_metadata(&self.blob)
             .map_err(|_| MediaError::CredentialUnavailable)?;
-        let http = crate::client(true).map_err(|_| MediaError::Network)?;
-        download(&http, self, &metadata).await
+        let http = shared_http_client().map_err(|_| MediaError::Network)?;
+        download(http, self, &metadata).await
     }
     pub(crate) fn from_part(message: &str, part: &str, blob: &str, key: &[u8]) -> Option<Self> {
         if message.is_empty()
@@ -91,29 +101,13 @@ impl Download {
 /// Only this helper's private namespace is touched; the daemon imports the
 /// result into its own cache before publishing the path to clients.
 fn stage_bytes(bytes: &[u8], directory: &std::path::Path) -> Result<String, MediaError> {
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     if bytes.is_empty() {
         return Err(MediaError::Empty);
     }
     if bytes.len() > MAX_MEDIA_BYTES {
         return Err(MediaError::TooLarge);
     }
-    std::fs::create_dir_all(directory).map_err(|_| MediaError::Staging)?;
-    let metadata = std::fs::symlink_metadata(directory).map_err(|_| MediaError::Staging)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(MediaError::Staging);
-    }
-    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
-        .map_err(|_| MediaError::Staging)?;
-    let mut file = tempfile::Builder::new()
-        .prefix("native-download-")
-        .tempfile_in(directory)
-        .map_err(|_| MediaError::Staging)?;
-    file.write_all(bytes).map_err(|_| MediaError::Staging)?;
-    file.as_file().sync_all().map_err(|_| MediaError::Staging)?;
-    let path = file.path().to_str().ok_or(MediaError::Staging)?;
-    crate::staging::import_staged_path(path, &[directory.to_owned()], directory)
+    crate::staging::import_bytes(bytes, directory)
         .map_err(|_| MediaError::Staging)?
         .into_os_string()
         .into_string()
@@ -125,20 +119,29 @@ pub(crate) async fn hydrate_page(
     page: &mut crate::history::HistoryPage,
     budget: std::time::Duration,
 ) {
+    use futures_util::StreamExt;
     let Ok(directory) = crate::staging::adapter_staging_directory() else {
         return;
     };
     let directory = directory.join("native-media");
     // Enrichment is optional. Keep the validated history page even if a
     // download fails, and bound work independently of the history page size.
+    let targets: Vec<Download> = page.downloads.iter().take(8).cloned().collect();
     let enrich = async {
-        for reference in page.downloads.iter().take(8) {
-            let Ok(bytes) = reference.fetch(registration).await else {
-                continue;
-            };
+        let mut stream = futures_util::stream::iter(targets.into_iter().map(|reference| {
             let directory = directory.clone();
-            let result = tokio::task::spawn_blocking(move || stage_bytes(&bytes, &directory)).await;
-            if let Ok(Ok(path)) = result {
+            async move {
+                let bytes = reference.fetch(registration).await.ok()?;
+                let path = tokio::task::spawn_blocking(move || stage_bytes(&bytes, &directory))
+                    .await
+                    .ok()?
+                    .ok()?;
+                Some((reference, path))
+            }
+        }))
+        .buffer_unordered(4);
+        while let Some(item) = stream.next().await {
+            if let Some((reference, path)) = item {
                 reference.apply_path(&mut page.messages, path);
             }
         }
@@ -264,7 +267,12 @@ async fn download_at(
     {
         return Err(MediaError::TooLarge);
     }
-    let mut body = Zeroizing::new(Vec::new());
+    let initial_cap = response
+        .content_length()
+        .and_then(|size| usize::try_from(size).ok())
+        .map(|size| size.min(MAX_ENCODED_BYTES))
+        .unwrap_or(0);
+    let mut body = Zeroizing::new(Vec::with_capacity(initial_cap));
     while let Some(chunk) = response.chunk().await.map_err(|_| MediaError::Network)? {
         if chunk.len() > MAX_ENCODED_BYTES - body.len() {
             return Err(MediaError::TooLarge);
@@ -272,7 +280,12 @@ async fn download_at(
         body.extend_from_slice(&chunk);
     }
     match &reference.key {
-        Some(key) => decrypt(&body, key),
+        Some(key) => {
+            let key = key.clone();
+            tokio::task::spawn_blocking(move || decrypt(&body, &key))
+                .await
+                .map_err(|_| MediaError::Authentication)?
+        }
         None if body.is_empty() => Err(MediaError::Empty),
         None if body.len() > MAX_MEDIA_BYTES => Err(MediaError::TooLarge),
         // An encrypted-looking payload without a key must not be staged as

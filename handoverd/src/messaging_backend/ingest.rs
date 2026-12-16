@@ -489,19 +489,19 @@ async fn ingest_messages(
         MessagingAccountId::new(account.clone()),
         conversation.clone(),
     );
+    let existing_conversation = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .messaging()
+        .conversation(&conversation_id)
+        .cloned();
     let mut normalized = Vec::with_capacity(messages.len());
     for wire in messages {
         let wire = scrub_staged_paths(wire);
         match normalize_message(&conversation_id, wire) {
             Ok(mut message) => {
-                if let Some(conversation) = state
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .messaging()
-                    .conversation(&conversation_id)
-                    .cloned()
-                {
-                    resolve_sender(&mut message, &conversation);
+                if let Some(conversation) = &existing_conversation {
+                    resolve_sender(&mut message, conversation);
                 }
                 normalized.push(message);
             }
@@ -513,11 +513,6 @@ async fn ingest_messages(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .message_archive
         .clone();
-    if let Some(archive) = &archive
-        && archive.merge(normalized.clone()).await.is_err()
-    {
-        warn!("could not archive message updates");
-    }
     let expected = hub.expected_fetch(&account, &conversation).await;
     let fetch_matches = matches!((expected, fetch_id), (Some(a), Some(b)) if a == b);
     let is_page = generation.is_some()
@@ -542,6 +537,12 @@ async fn ingest_messages(
     } else {
         None
     };
+    if let Some(archive) = &archive
+        && archive_page.is_none()
+        && archive.merge(normalized.clone()).await.is_err()
+    {
+        warn!("could not archive message updates");
+    }
     let floor_key = if fetch_matches { fetch_id } else { None };
     if is_page {
         let floor_points: Vec<(Option<i64>, String)> = normalized

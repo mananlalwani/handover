@@ -18,6 +18,8 @@ mod contact_images;
 mod files;
 mod notification_reply;
 mod pages;
+use pages::toolbar_text;
+mod palette;
 mod phone;
 mod phone_audio;
 mod phone_files;
@@ -115,6 +117,7 @@ pub struct Window {
     page: Cell<Page>,
     devices: gtk::ListBox,
     tabs: Vec<(Page, gtk::ToggleButton)>,
+    nav_badges: Vec<(Page, gtk::Label)>,
     device_picker: gtk::MenuButton,
     device_name: gtk::Label,
     device_popover: gtk::Popover,
@@ -130,6 +133,8 @@ pub struct Window {
     service_status: gtk::Label,
     status_bar: gtk::Box,
     status: gtk::Label,
+    dismiss_status: gtk::Button,
+    filters: gtk::Box,
     search: gtk::SearchEntry,
     refresh: gtk::Button,
     commands: tokio::sync::mpsc::Sender<Command>,
@@ -137,6 +142,7 @@ pub struct Window {
     refresh_again: RefCell<BTreeSet<u8>>,
     next: Cell<u64>,
     notice_generation: Cell<u64>,
+    error_notice: RefCell<Option<String>>,
     progress_refresh: Cell<bool>,
     download_section: RefCell<Option<phone_files::DownloadSection>>,
     viewport: RefCell<Option<viewport::Viewport>>,
@@ -185,10 +191,11 @@ impl Window {
                 .child(&devices)
                 .build(),
         ));
-        let device_name = text("Choose a device", "device-title");
+        let device_name = gtk::Label::new(Some("Choose a device"));
+        device_name.set_xalign(0.0);
         device_name.set_wrap(false);
         device_name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        device_name.set_hexpand(false);
+        device_name.set_hexpand(true);
         device_name.set_max_width_chars(16);
         let device_label = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         device_label.append(&device_name);
@@ -203,7 +210,7 @@ impl Window {
         messages.add_css_class("nav-button");
         messages.set_tooltip_text(Some("Open Messages"));
         let messages_label = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        messages_label.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
+        messages_label.append(&gtk::Image::from_icon_name("user-available-symbolic"));
         messages_label.append(&text("Messages", "nav-label"));
         messages.set_child(Some(&messages_label));
         let rail = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -218,23 +225,11 @@ impl Window {
         rail.append(&brand_handle);
         rail.append(&device_picker);
         rail.append(&phone_pane);
-        let navigation = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let navigation = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let mut tabs = Vec::new();
+        let mut nav_badges = Vec::new();
         let mut first = None::<gtk::ToggleButton>;
-        for (page, icon) in [
-            (Page::Overview, "phone-symbolic"),
-            (
-                Page::Notifications,
-                "preferences-system-notifications-symbolic",
-            ),
-            (Page::Calls, "call-start-symbolic"),
-            (Page::Sharing, "folder-symbolic"),
-            (Page::Clipboard, "edit-paste-symbolic"),
-            (Page::Contacts, "system-users-symbolic"),
-            (Page::Media, "multimedia-player-symbolic"),
-            (Page::Connection, "network-wireless-symbolic"),
-            (Page::Settings, "preferences-system-symbolic"),
-        ] {
+        let mut add_tab = |container: &gtk::Box, page: Page, icon: &str| {
             let tab = gtk::ToggleButton::new();
             if let Some(first) = &first {
                 tab.set_group(Some(first));
@@ -244,20 +239,57 @@ impl Window {
             tab.add_css_class("nav-button");
             let label = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             label.append(&gtk::Image::from_icon_name(icon));
-            label.append(&text(page.name(), "nav-label"));
+            let title = text(page.name(), "nav-label");
+            title.set_hexpand(true);
+            title.set_wrap(false);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.append(&title);
+            let badge = toolbar_text("", "nav-badge");
+            badge.set_xalign(1.0);
+            badge.set_visible(false);
+            badge.set_valign(gtk::Align::Center);
+            label.append(&badge);
             tab.set_child(Some(&label));
             tab.update_property(&[gtk::accessible::Property::Label(page.name())]);
-            navigation.append(&tab);
+            container.append(&tab);
             tabs.push((page, tab));
+            nav_badges.push((page, badge));
+        };
+        for (page, icon) in [
+            (Page::Overview, "phone-symbolic"),
+            (
+                Page::Notifications,
+                "preferences-system-notifications-symbolic",
+            ),
+            (Page::Sharing, "folder-symbolic"),
+        ] {
+            add_tab(&navigation, page, icon);
         }
-        navigation.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         navigation.append(&messages);
+        navigation.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (page, icon) in [
+            (Page::Calls, "call-start-symbolic"),
+            (Page::Media, "multimedia-player-symbolic"),
+            (Page::Clipboard, "edit-paste-symbolic"),
+            (Page::Contacts, "system-users-symbolic"),
+        ] {
+            add_tab(&navigation, page, icon);
+        }
         let nav_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
             .child(&navigation)
             .build();
         rail.append(&nav_scroll);
+        let system_nav = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        system_nav.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (page, icon) in [
+            (Page::Connection, "network-wireless-symbolic"),
+            (Page::Settings, "preferences-system-symbolic"),
+        ] {
+            add_tab(&system_nav, page, icon);
+        }
+        rail.append(&system_nav);
         let service_status = text("Connecting…", "service-status");
         rail.append(&service_status);
         tabs[0].1.set_active(true);
@@ -283,19 +315,25 @@ impl Window {
         filters.append(&search);
         let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
         refresh.add_css_class("flat");
-        refresh.set_tooltip_text(Some("Refresh"));
+        refresh.set_tooltip_text(Some("Refresh (Ctrl+R)"));
+        refresh.update_property(&[gtk::accessible::Property::Label("Refresh")]);
         header.append(&refresh);
         header.append(&gtk::WindowControls::new(gtk::PackType::End));
         main.append(&filters);
         let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        body.set_margin_start(28);
-        body.set_margin_end(28);
         body.set_margin_top(18);
         body.set_margin_bottom(28);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(900)
+            .tightening_threshold(900)
+            .margin_start(24)
+            .margin_end(24)
+            .child(&body)
+            .build();
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(&body)
+            .child(&clamp)
             .build();
         main.append(&scroll);
         let status = gtk::Label::new(Some("Connecting to Handover…"));
@@ -309,12 +347,37 @@ impl Window {
         let dismiss_status = gtk::Button::from_icon_name("window-close-symbolic");
         dismiss_status.add_css_class("flat");
         dismiss_status.set_tooltip_text(Some("Dismiss notice"));
+        dismiss_status.update_property(&[gtk::accessible::Property::Label("Dismiss notice")]);
         status_bar.append(&dismiss_status);
         main.append(&status_bar);
         let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         layout.append(&rail);
         layout.append(&main);
-        window.set_child(Some(&layout));
+        let drop_overlay = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        drop_overlay.add_css_class("window-drop-overlay");
+        drop_overlay.set_halign(gtk::Align::Fill);
+        drop_overlay.set_valign(gtk::Align::Fill);
+        drop_overlay.set_can_target(false);
+        drop_overlay.set_visible(false);
+        let drop_card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        drop_card.add_css_class("window-drop-card");
+        drop_card.set_halign(gtk::Align::Center);
+        drop_card.set_valign(gtk::Align::Center);
+        drop_card.set_vexpand(true);
+        let drop_icon = gtk::Image::from_icon_name("document-send-symbolic");
+        drop_icon.set_pixel_size(40);
+        drop_card.append(&drop_icon);
+        let drop_title = text("Drop files to send to your phone", "empty-title");
+        drop_title.set_xalign(0.5);
+        drop_card.append(&drop_title);
+        let drop_sub = text("Release to stage files in Files", "card-subtitle");
+        drop_sub.set_xalign(0.5);
+        drop_card.append(&drop_sub);
+        drop_overlay.append(&drop_card);
+        let window_overlay = gtk::Overlay::new();
+        window_overlay.set_child(Some(&layout));
+        window_overlay.add_overlay(&drop_overlay);
+        window.set_child(Some(&window_overlay));
         let (commands, events) =
             connection::start(handover_ipc::socket_path().expect("Handover runtime directory"));
         let this = Rc::new(Self {
@@ -346,6 +409,7 @@ impl Window {
             page: Cell::new(Page::Overview),
             devices,
             tabs,
+            nav_badges,
             device_picker,
             device_name,
             device_popover,
@@ -361,6 +425,8 @@ impl Window {
             service_status,
             status_bar,
             status,
+            dismiss_status: dismiss_status.clone(),
+            filters,
             search,
             refresh: refresh.clone(),
             commands,
@@ -368,6 +434,7 @@ impl Window {
             refresh_again: RefCell::new(BTreeSet::new()),
             next: Cell::new(0),
             notice_generation: Cell::new(0),
+            error_notice: RefCell::default(),
             progress_refresh: Cell::new(false),
             download_section: RefCell::default(),
             viewport: RefCell::default(),
@@ -430,7 +497,7 @@ impl Window {
         let weak = Rc::downgrade(&this);
         dismiss_status.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.model.borrow_mut().notice.clear();
+                this.set_notice(String::new(), false);
                 this.render();
             }
         });
@@ -441,11 +508,30 @@ impl Window {
             }
         });
         let weak = Rc::downgrade(&this);
-        this.search.connect_search_changed(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.scroll.vadjustment().set_value(0.0);
-                this.schedule();
+        let search_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        this.search.connect_search_changed(move |entry| {
+            if let Some(source) = search_timer.borrow_mut().take() {
+                source.remove();
             }
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            this.scroll.vadjustment().set_value(0.0);
+            if entry.text().is_empty() {
+                this.schedule();
+                return;
+            }
+            let weak_inner = weak.clone();
+            let timer_ref = search_timer.clone();
+            *search_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                std::time::Duration::from_millis(150),
+                move || {
+                    timer_ref.borrow_mut().take();
+                    if let Some(this) = weak_inner.upgrade() {
+                        this.schedule();
+                    }
+                },
+            ));
         });
         let weak = Rc::downgrade(&this);
         messages.connect_clicked(move |_| {
@@ -455,16 +541,47 @@ impl Window {
         });
         let weak = Rc::downgrade(&this);
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            if key == gtk::gdk::Key::f
-                && mods.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-                && let Some(this) = weak.upgrade()
-                && this.search.is_visible()
-            {
-                this.search.grab_focus();
-                return glib::Propagation::Stop;
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let mods = mods & gtk::accelerator_get_default_mod_mask();
+            let control = mods == gtk::gdk::ModifierType::CONTROL_MASK;
+            match key {
+                gtk::gdk::Key::F5 if mods.is_empty() => this.refresh_page(),
+                gtk::gdk::Key::r if control => this.refresh_page(),
+                gtk::gdk::Key::w if control => this.window.close(),
+                gtk::gdk::Key::k if control => this.open_command_palette(),
+                gtk::gdk::Key::m if control => this.launch_messages(),
+                gtk::gdk::Key::_1 if control => this.navigate_tab_index(0),
+                gtk::gdk::Key::_2 if control => this.navigate_tab_index(1),
+                gtk::gdk::Key::_3 if control => this.navigate_tab_index(2),
+                gtk::gdk::Key::_4 if control => this.navigate_tab_index(3),
+                gtk::gdk::Key::_5 if control => this.navigate_tab_index(4),
+                gtk::gdk::Key::_6 if control => this.navigate_tab_index(5),
+                gtk::gdk::Key::_7 if control => this.navigate_tab_index(6),
+                gtk::gdk::Key::_8 if control => this.navigate_tab_index(7),
+                gtk::gdk::Key::_9 if control => this.navigate_tab_index(8),
+                gtk::gdk::Key::f if control && this.search.is_visible() => {
+                    this.search.grab_focus();
+                }
+                gtk::gdk::Key::Escape if mods.is_empty() && this.search.is_visible() => {
+                    let search_focused = gtk::prelude::GtkWindowExt::focus(&this.window)
+                        .is_some_and(|focus| {
+                            focus == this.search || focus.is_ancestor(&this.search)
+                        });
+                    if !search_focused && this.search.text().is_empty() {
+                        return glib::Propagation::Proceed;
+                    }
+                    this.search.set_text("");
+                    if search_focused {
+                        gtk::prelude::GtkWindowExt::set_focus(&this.window, None::<&gtk::Widget>);
+                    }
+                }
+                _ => return glib::Propagation::Proceed,
             }
-            glib::Propagation::Proceed
+            glib::Propagation::Stop
         });
         let weak = Rc::downgrade(&this);
         this.window.connect_close_request(move |_| {
@@ -475,8 +592,22 @@ impl Window {
             gtk::gdk::FileList::static_type(),
             gtk::gdk::DragAction::COPY,
         );
+        {
+            let overlay = drop_overlay.clone();
+            file_drop.connect_enter(move |_, _, _| {
+                overlay.set_visible(true);
+                gtk::gdk::DragAction::COPY
+            });
+        }
+        {
+            let overlay = drop_overlay.clone();
+            file_drop.connect_leave(move |_| {
+                overlay.set_visible(false);
+            });
+        }
         let weak = Rc::downgrade(&this);
         file_drop.connect_drop(move |_, value, _, _| {
+            drop_overlay.set_visible(false);
             if let (Some(this), Ok(files)) = (weak.upgrade(), value.get::<gtk::gdk::FileList>()) {
                 this.add_files(files.files())
             } else {
@@ -572,8 +703,8 @@ impl Window {
             .application()
             .and_then(|app| app.downcast::<adw::Application>().ok())
         else {
-            self.model.borrow_mut().notice = "Messages could not open.".into();
-            self.status.set_label(&self.model.borrow().notice);
+            self.set_notice("Messages could not open.".into(), true);
+            self.schedule_chrome();
             return;
         };
         if let Some(existing) = app
@@ -607,7 +738,7 @@ impl Window {
             return;
         }
         if !self.model.borrow().connected {
-            self.model.borrow_mut().notice = "Handover is offline. Nothing was submitted.".into();
+            self.set_notice("Handover is offline. Nothing was submitted.".into(), false);
             self.schedule();
             return;
         }
@@ -623,8 +754,10 @@ impl Window {
         {
             self.pending.borrow_mut().insert(id, request);
         } else {
-            self.model.borrow_mut().notice =
-                "Handover is busy. Nothing was submitted; try again shortly.".into();
+            self.set_notice(
+                "Handover is busy. Nothing was submitted; try again shortly.".into(),
+                true,
+            );
         }
         if read {
             self.schedule_chrome();
@@ -976,7 +1109,7 @@ impl Window {
                         });
                     }
                     Ok(Reply::Download) => {
-                        self.model.borrow_mut().notice.clear();
+                        self.set_notice(String::new(), false);
                         self.request(Request::Transfers);
                         self.transient_notice("Download queued. Progress is shown in Files.");
                     }
@@ -992,7 +1125,7 @@ impl Window {
                         self.transient_notice("Screen view requested. Review the notification on your phone. Close the viewer to stop sharing.");
                     }
                     Ok(Reply::Accepted) => {
-                        self.model.borrow_mut().notice.clear();
+                        self.set_notice(String::new(), false);
                         if matches!(
                             request,
                             Some(
@@ -1068,7 +1201,7 @@ impl Window {
                     Err(failure) if key == Some(4) => {
                         self.model.borrow_mut().audio_error = Some(failure.message)
                     }
-                    Err(failure) => self.model.borrow_mut().notice = failure.message,
+                    Err(failure) => self.set_notice(failure.message, true),
                 }
                 if let Some(key) = key
                     && self.refresh_again.borrow_mut().remove(&key)
@@ -1092,13 +1225,23 @@ impl Window {
             self.schedule_chrome();
         }
     }
+    fn set_notice(&self, notice: String, is_error: bool) {
+        self.notice_generation
+            .set(self.notice_generation.get().wrapping_add(1));
+        *self.error_notice.borrow_mut() = is_error.then(|| notice.clone());
+        self.model.borrow_mut().notice = notice;
+    }
+    fn navigate_tab_index(self: &Rc<Self>, index: usize) {
+        if let Some((page, _)) = self.tabs.get(index) {
+            self.navigate(*page);
+        }
+    }
     fn transient_notice(self: &Rc<Self>, notice: &str) {
-        let generation = self.notice_generation.get().wrapping_add(1);
-        self.notice_generation.set(generation);
-        self.model.borrow_mut().notice = notice.into();
+        self.set_notice(notice.into(), false);
+        let generation = self.notice_generation.get();
         let notice = notice.to_string();
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
+        glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
             if let Some(this) = weak.upgrade()
                 && this.notice_generation.get() == generation
                 && this.model.borrow().notice == notice
@@ -1127,10 +1270,14 @@ impl Window {
                 }),
             ServerPayload::NotificationAdded { .. }
             | ServerPayload::NotificationUpdated { .. }
-            | ServerPayload::NotificationRemoved { .. } => page == Page::Notifications,
+            | ServerPayload::NotificationRemoved { .. } => {
+                matches!(page, Page::Notifications | Page::Overview)
+            }
             ServerPayload::MediaAdded { .. }
             | ServerPayload::MediaUpdated { .. }
-            | ServerPayload::MediaRemoved { .. } => page == Page::Media,
+            | ServerPayload::MediaRemoved { .. } => {
+                matches!(page, Page::Media | Page::Overview)
+            }
             ServerPayload::CallUpdated { .. } | ServerPayload::CallRemoved { .. } => {
                 matches!(page, Page::Overview | Page::Calls)
             }
@@ -1270,6 +1417,37 @@ impl Window {
                     || (*page == Page::Sharing && self.page.get() == Page::PhoneFiles),
             );
         }
+        let notification_count = model
+            .notifications
+            .values()
+            .filter(|n| self.matches_device(&n.id.device_id))
+            .count();
+        let active_call = model.calls.iter().any(|(id, call)| {
+            self.matches_device(id) && matches!(call.phase, CallPhase::Ringing | CallPhase::OffHook)
+        });
+        let pending_pairing = model.pairing.len();
+        for (page, badge) in &self.nav_badges {
+            let (label, accent) = match page {
+                Page::Notifications if notification_count > 0 => (
+                    if notification_count > 99 {
+                        "99+".to_owned()
+                    } else {
+                        notification_count.to_string()
+                    },
+                    false,
+                ),
+                Page::Calls if active_call => ("●".to_owned(), true),
+                Page::Connection if pending_pairing > 0 => (pending_pairing.to_string(), true),
+                _ => (String::new(), false),
+            };
+            badge.set_visible(!label.is_empty());
+            badge.set_label(&label);
+            if accent {
+                badge.add_css_class("nav-badge-accent");
+            } else {
+                badge.remove_css_class("nav-badge-accent");
+            }
+        }
         self.description.set_label(self.page.get().description());
         self.service_status.set_visible(!model.connected);
         self.service_status.set_label(if model.connected {
@@ -1277,11 +1455,6 @@ impl Window {
         } else {
             "●  Service offline"
         });
-        if model.connected {
-            self.service_status.add_css_class("connected");
-        } else {
-            self.service_status.remove_css_class("connected");
-        }
         let selected = self
             .selected
             .borrow()
@@ -1303,6 +1476,19 @@ impl Window {
         }
         self.status_bar
             .set_visible(!model.connected || !model.notice.is_empty());
+        self.dismiss_status.set_visible(!model.notice.is_empty());
+        let is_error =
+            !model.notice.is_empty() && self.error_notice.borrow().as_ref() == Some(&model.notice);
+        if is_error && model.connected {
+            self.status_bar.add_css_class("error");
+        } else {
+            self.status_bar.remove_css_class("error");
+        }
+        if model.connected {
+            self.status_bar.remove_css_class("warning");
+        } else {
+            self.status_bar.add_css_class("warning");
+        }
         let status = if !model.connected {
             if model.notice.is_empty() {
                 "Reconnecting to Handover…".to_owned()
@@ -1340,10 +1526,12 @@ impl Window {
                 Page::PhoneFiles => "Filter phone files",
                 _ => "Search notifications",
             }));
-        self.search.set_visible(matches!(
+        let show_search = matches!(
             self.page.get(),
             Page::Notifications | Page::Contacts | Page::Clipboard | Page::PhoneFiles
-        ));
+        );
+        self.search.set_visible(show_search);
+        self.filters.set_visible(show_search);
         if !rebuild {
             self.rendering.set(false);
             return;
@@ -1384,6 +1572,14 @@ fn text(value: &str, class: &str) -> gtk::Label {
     label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     label.add_css_class(class);
     label
+}
+fn loading_row() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    row.append(&spinner);
+    row.append(&text("Loading…", "card-subtitle"));
+    row
 }
 fn card(title: &str, subtitle: &str) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 8);

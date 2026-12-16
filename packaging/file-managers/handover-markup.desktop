@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=image/png;
+Actions=MarkupOnPhone;
+X-KDE-Priority=TopLevel
+
+[Desktop Action MarkupOnPhone]
+Name=Mark up on Phone
+Icon=document-edit
+Exec=handoverctl markup auto %f

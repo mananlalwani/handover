@@ -9,6 +9,7 @@ mod imp {
         pub texture: RefCell<Option<gdk::Texture>>,
         pub requested: Cell<(i32, i32)>,
         pub thumbnail: Cell<bool>,
+        pub corner_radius: Cell<f32>,
         pub thumbnail_size: Cell<(i32, i32)>,
     }
     #[glib::object_subclass]
@@ -63,7 +64,10 @@ mod imp {
             let bounds =
                 gtk::graphene::Rect::new(0.0, 0.0, object.width() as f32, object.height() as f32);
             if self.thumbnail.get() {
-                snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(bounds, 12.0));
+                snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(
+                    bounds,
+                    self.corner_radius.get(),
+                ));
             } else {
                 snapshot.push_clip(&bounds);
             }
@@ -84,6 +88,7 @@ impl ImageCanvas {
         widget.set_hexpand(true);
         widget.set_vexpand(true);
         widget.add_css_class("image-canvas");
+        widget.set_corner_radius(12.0);
         widget
     }
     pub fn thumbnail(width: i32, height: i32) -> Self {
@@ -95,10 +100,17 @@ impl ImageCanvas {
         widget.add_css_class("image-thumbnail");
         widget
     }
+    pub fn set_corner_radius(&self, radius: f32) {
+        self.imp().corner_radius.set(radius);
+        self.queue_draw();
+    }
     pub fn texture(&self) -> Option<gdk::Texture> {
         self.imp().texture.borrow().clone()
     }
     pub fn set_texture(&self, texture: Option<&gdk::Texture>) {
+        if self.imp().texture.borrow().as_ref() == texture {
+            return;
+        }
         *self.imp().texture.borrow_mut() = texture.cloned();
         self.queue_draw();
     }

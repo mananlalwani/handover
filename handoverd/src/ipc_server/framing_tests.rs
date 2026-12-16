@@ -126,7 +126,8 @@ async fn lag_recovery_drops_stale_events_and_does_not_block_another_client() {
 
     // This test uses the current-thread runtime. With no await in this burst,
     // the real subscriber must lag beyond the broadcast channel's capacity.
-    for percentage in 0..100 {
+    for step in 0..(EVENT_CAPACITY + 16) {
+        let percentage = (step % 100) as u8;
         device.battery = Some(handover_core::BatteryState::new(percentage, false).unwrap());
         let event = StateEvent::Device(DeviceEvent::Updated(device.clone()));
         state.write().unwrap().apply(event.clone());

@@ -105,7 +105,7 @@ impl Window {
         self.list.append(&row);
     }
     pub(super) fn show_contact(self: &Rc<Self>, contact: &Contact) {
-        let window = gtk::Window::builder()
+        let window = adw::Window::builder()
             .application(&self.window.application().unwrap())
             .transient_for(&self.window)
             .title("Contact details")
@@ -245,6 +245,9 @@ impl Window {
                 .map(|account| account.label.as_str())
                 .unwrap_or("Messages");
             let open = gtk::Button::with_label(&format!("Open {name} · {account}"));
+            if let Some(label) = open.child().and_downcast::<gtk::Label>() {
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            }
             let weak = Rc::downgrade(self);
             let popup = window.downgrade();
             let id = chat.id.clone();
@@ -260,8 +263,12 @@ impl Window {
             });
             content.append(&open);
         }
-        window.set_child(Some(&content));
-        crate::messages::ui::close_on_escape(&window);
+        window.add_css_class("handover-messages");
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.set_content(Some(&content));
+        window.set_content(Some(&toolbar));
+        crate::messages::ui::close_on_escape(window.upcast_ref());
         window.present();
     }
 }

@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -13,6 +15,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 
 data class PendingUpdate(val uri: Uri, val versionCode: Long, val versionName: String)
 
@@ -28,6 +31,44 @@ object AppUpdater {
     private const val RECONNECT = "reconnect_after_update"
     private const val MAX_APK_BYTES = 100L * 1024 * 1024
     private const val STAGED_APK_NAME = "pending-update.apk"
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "handover-app-updater").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun inspectAsync(context: Context, uri: Uri, onResult: (PendingUpdate?) -> Unit) {
+        val appContext = context.applicationContext
+        worker.execute {
+            val result = runCatching { inspectAndRemember(appContext, uri) }.getOrNull()
+            onResult(result)
+        }
+    }
+
+    fun pendingAsync(context: Context, onResult: (PendingUpdate?) -> Unit) {
+        val appContext = context.applicationContext
+        worker.execute {
+            val result = runCatching { pending(appContext) }.getOrNull()
+            mainHandler.post { onResult(result) }
+        }
+    }
+
+    fun inspectAndInstallAsync(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
+        val appContext = context.applicationContext
+        worker.execute {
+            val verified = runCatching { inspectAndRemember(appContext, uri) }.getOrNull()
+            mainHandler.post {
+                if (verified == null) {
+                    onResult(false)
+                } else {
+                    val launched = runCatching {
+                        requestInstall(context, verified)
+                        true
+                    }.getOrDefault(false)
+                    onResult(launched)
+                }
+            }
+        }
+    }
 
     private fun stagedApkFile(context: Context): File =
         File(File(context.filesDir, "updates"), STAGED_APK_NAME)

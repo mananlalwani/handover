@@ -3441,6 +3441,7 @@ fn native_window_round_trips_real_frontend_actions() {
     .unwrap()
     .downcast::<gtk::MenuButton>()
     .unwrap();
+    failed_actions.popup();
     let failed_menu = failed_actions.popover().unwrap();
     let restore = find_widget(failed_menu.upcast_ref(), &|widget| {
         widget.has_css_class("review-failed-message")

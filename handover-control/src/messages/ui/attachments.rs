@@ -128,44 +128,101 @@ impl Window {
     pub(super) fn toggle_voice_recording(self: &Rc<Self>) {
         let recording = self.voice_recorder.borrow().is_recording();
         if recording {
-            let outcome = self.voice_recorder.borrow_mut().stop();
-            self.record_voice
-                .set_icon_name("audio-input-microphone-symbolic");
-            self.record_voice.remove_css_class("destructive-action");
-            self.record_voice
-                .set_tooltip_text(Some("Record voice message"));
-            match outcome {
-                Ok(path) => {
-                    let selected = self.model.borrow().selected.clone();
-                    if let Some(id) = selected {
-                        self.stage_files(id, &[gio::File::for_path(&path)]);
+            let active = self.voice_recorder.borrow_mut().take_active();
+            self.clear_voice_recording_controls();
+            let selected = self.model.borrow().selected.clone();
+            if let Some(active) = active {
+                let weak = Rc::downgrade(self);
+                glib::spawn_future_local(async move {
+                    let outcome = gio::spawn_blocking(move || active.finish())
+                        .await
+                        .unwrap_or_else(|_| Err("Voice recording failed.".into()));
+                    let Some(this) = weak.upgrade() else { return };
+                    match outcome {
+                        Ok(path) => {
+                            if let Some(id) = selected {
+                                this.stage_files(id, &[gio::File::for_path(&path)]);
+                            }
+                        }
+                        Err(error) => this.model.borrow_mut().notice = error,
                     }
-                }
-                Err(error) => {
-                    self.model.borrow_mut().notice = error;
-                    self.render_status();
-                }
+                    this.render_status();
+                });
             }
+            self.render_status();
             return;
         }
         if self.model.borrow().selected.is_none() {
             return;
         }
-        match self.voice_recorder.borrow_mut().start() {
-            Ok(()) => {
-                self.record_voice
-                    .set_icon_name("media-playback-stop-symbolic");
-                self.record_voice.add_css_class("destructive-action");
-                self.record_voice
-                    .set_tooltip_text(Some("Stop recording voice message"));
-                self.model.borrow_mut().notice =
-                    "Recording voice message… Click Stop to attach.".into();
-                self.render_status();
+        let outcome = self.voice_recorder.borrow_mut().start();
+        match outcome {
+            Ok(()) => self.show_voice_recording_controls(),
+            Err(error) => self.model.borrow_mut().notice = error,
+        }
+        self.render_status();
+    }
+
+    fn show_voice_recording_controls(self: &Rc<Self>) {
+        self.record_voice
+            .set_icon_name("media-playback-stop-symbolic");
+        self.record_voice.add_css_class("destructive-action");
+        self.record_voice
+            .set_tooltip_text(Some("Stop recording and attach voice message"));
+
+        let composer = self
+            .attachment_row
+            .parent()
+            .and_downcast::<gtk::Box>()
+            .expect("attachment preview belongs to the composer");
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        controls.add_css_class("voice-recording-controls");
+        let elapsed = gtk::Label::new(Some("Recording · 0:00"));
+        elapsed.add_css_class("caption");
+        elapsed.add_css_class("dim-label");
+        controls.append(&elapsed);
+        let cancel = gtk::Button::with_label("Cancel recording");
+        cancel.add_css_class("flat");
+        let weak = Rc::downgrade(self);
+        cancel.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                if let Some(active) = this.voice_recorder.borrow_mut().take_active() {
+                    std::mem::drop(gio::spawn_blocking(move || active.cancel()));
+                }
+                this.clear_voice_recording_controls();
+                this.render_status();
             }
-            Err(error) => {
-                self.model.borrow_mut().notice = error;
-                self.render_status();
-            }
+        });
+        controls.append(&cancel);
+        composer.insert_child_after(&controls, Some(&self.attachment_row));
+
+        let started = std::time::Instant::now();
+        let controls = controls.downgrade();
+        let elapsed = elapsed.downgrade();
+        glib::timeout_add_seconds_local(1, move || {
+            let Some(_) = controls.upgrade().filter(|row| row.parent().is_some()) else {
+                return glib::ControlFlow::Break;
+            };
+            let Some(elapsed) = elapsed.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let seconds = started.elapsed().as_secs();
+            elapsed.set_label(&format!("Recording · {}:{:02}", seconds / 60, seconds % 60));
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn clear_voice_recording_controls(&self) {
+        self.record_voice
+            .set_icon_name("audio-input-microphone-symbolic");
+        self.record_voice.remove_css_class("destructive-action");
+        self.record_voice
+            .set_tooltip_text(Some("Record voice message"));
+        if let Some(composer) = self.attachment_row.parent().and_downcast::<gtk::Box>()
+            && let Some(controls) = self.attachment_row.next_sibling()
+            && controls.has_css_class("voice-recording-controls")
+        {
+            composer.remove(&controls);
         }
     }
 
@@ -377,10 +434,14 @@ impl Window {
             .set_visible(attachment.is_some() || error.is_some());
         if let (Some(id), Some(error)) = (selected.clone(), error) {
             let message = gtk::Label::new(Some(&error));
+            message.add_css_class("error");
             message.set_wrap(true);
             message.set_max_width_chars(35);
+            message.set_xalign(0.0);
             self.attachment_row.append(&message);
             let reload = gtk::Button::with_label("Reload saved attachment");
+            reload.add_css_class("flat");
+            reload.set_halign(gtk::Align::Start);
             reload.set_sensitive(!self.attachment_saving(&id) && !self.attachment_loading(&id));
             let weak = Rc::downgrade(self);
             reload.connect_clicked(move |_| {

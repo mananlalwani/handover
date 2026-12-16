@@ -255,6 +255,11 @@ async fn receive(
         .kill_on_drop(true)
         .spawn()?;
     let mut input = child.stdin.take().ok_or("missing decoder input")?;
+    let decoded = child
+        .stdout
+        .take()
+        .ok_or("missing decoded video")?
+        .into_owned_fd()?;
     let control = backend.remote_desktop_sessions().iter().any(|session| {
         session.session_id == id
             && session.device_id.as_str() == format!("native:{peer}")
@@ -268,36 +273,35 @@ async fn receive(
             if control { "control" } else { "view" },
             id,
         ])
-        .stdin(Stdio::piped())
+        .stdin(Stdio::from(decoded))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let mut decoded = child.stdout.take().ok_or("missing decoded video")?;
-    let mut display = viewer.stdin.take().ok_or("missing viewer input")?;
-    let mut commands = viewer.stdout.take().ok_or("missing viewer commands")?;
+    let commands = viewer.stdout.take().ok_or("missing viewer commands")?;
     let mut workers = tokio::task::JoinSet::<Result<(), Error>>::new();
-    workers.spawn(async move {
-        tokio::io::copy(&mut decoded, &mut display).await?;
-        Ok(())
-    });
     let backend = backend.clone();
     let (owner, session) = (peer.to_owned(), id.to_owned());
     workers.spawn(async move {
+        use tokio::io::AsyncBufReadExt;
+        let mut reader = tokio::io::BufReader::new(commands);
+        let mut line = Vec::with_capacity(256);
         loop {
-            let mut line = Vec::new();
-            loop {
-                let byte = match commands.read_u8().await {
-                    Ok(byte) => byte,
-                    Err(_) => return Ok(()),
-                };
-                if byte == b'\n' {
-                    break;
-                }
-                if line.len() >= 4096 {
-                    return Err("oversized viewer command".into());
-                }
-                line.push(byte);
+            line.clear();
+            let mut limited = (&mut reader).take(4097);
+            let read = match limited.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => return Ok(()),
+                Ok(n) => n,
+            };
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            } else if read > 4096 {
+                return Err("oversized viewer command".into());
+            } else {
+                return Ok(());
+            }
+            if line.len() > 4096 {
+                return Err("oversized viewer command".into());
             }
             let command = serde_json::from_slice::<crate::remote_desktop::PhoneInput>(&line)?;
             // The authoritative broker checks the peer, session, phase and permission again.
@@ -317,7 +321,7 @@ async fn receive(
         .first()
         .copied()
         .ok_or("missing video SSRC")?;
-    let mut packet = vec![0u8; 65535];
+    let mut packet = vec![0u8; 2 + 65535];
     let result = loop {
         tokio::select! {
             _ = viewer.wait() => break Ok(()),
@@ -338,12 +342,11 @@ async fn receive(
                 Some(TrackRemoteEvent::OnRtpPacket(mut rtp)) => {
                     continuity.observe(rtp.header.sequence_number);
                     rtp.header.payload_type = 96;
-                    let size = rtp.marshal_to(&mut packet)?;
+                    let size = rtp.marshal_to(&mut packet[2..])?;
+                    packet[..2].copy_from_slice(&(size as u16).to_be_bytes());
                     // RFC 4571 framing over a private pipe, bounded by one RTP packet.
-                    tokio::time::timeout(Duration::from_secs(3), async {
-                        input.write_all(&(size as u16).to_be_bytes()).await?;
-                        input.write_all(&packet[..size]).await
-                    }).await??;
+                    tokio::time::timeout(Duration::from_secs(3), input.write_all(&packet[..2 + size]))
+                        .await??;
                 }
                 Some(TrackRemoteEvent::OnEnded | TrackRemoteEvent::OnError) | None => break Err("video ended".into()),
                 _ => {}

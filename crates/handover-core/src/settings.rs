@@ -5,6 +5,20 @@
 //! file is missing or partially written.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
+
+struct CachedSettings {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    settings: DesktopSettings,
+}
+
+fn settings_cache() -> &'static Mutex<Option<CachedSettings>> {
+    static CACHE: OnceLock<Mutex<Option<CachedSettings>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
 
 /// User-configurable desktop and messaging preferences shared by `handoverd`,
 /// `handover-control`, and `handover-messages`.
@@ -46,8 +60,29 @@ impl DesktopSettings {
         let Some(path) = settings_path() else {
             return Self::default();
         };
-        if let Ok(contents) = std::fs::read_to_string(&path) {
-            return Self::parse(&contents);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let modified = meta.modified().ok();
+            let len = meta.len();
+            if let Ok(guard) = settings_cache().lock()
+                && let Some(cached) = guard.as_ref()
+                && cached.path == path
+                && cached.modified == modified
+                && cached.len == len
+            {
+                return cached.settings;
+            }
+            if let Ok(contents) = std::fs::read_to_string(&path) {
+                let parsed = Self::parse(&contents);
+                if let Ok(mut guard) = settings_cache().lock() {
+                    *guard = Some(CachedSettings {
+                        path,
+                        modified,
+                        len,
+                        settings: parsed,
+                    });
+                }
+                return parsed;
+            }
         }
         // Migrate legacy messages.conf if present.
         if let Some(legacy) = path.parent().map(|dir| dir.join("messages.conf"))
@@ -79,6 +114,9 @@ impl DesktopSettings {
             let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
         }
         std::fs::rename(&tmp, &path)?;
+        if let Ok(mut guard) = settings_cache().lock() {
+            *guard = None;
+        }
         Ok(())
     }
 

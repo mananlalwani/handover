@@ -1,14 +1,18 @@
 package org.handover.android
 
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Switch
 import android.widget.TextView
 import java.util.concurrent.CompletableFuture
@@ -25,20 +29,27 @@ internal fun MainActivity.openNotificationForwarding() {
     val initialScan = scan(emptyList())
     val ink = palette.onSurface
     val muted = palette.onSurfaceVariant
-    val search = EditText(this).apply {
-        hint = "Search apps"
+    val search = styledEditText("Search apps").apply {
         setSingleLine(true)
         textSize = 16f
-        setTextColor(ink)
-        setHintTextColor(muted)
     }
     val summary = TextView(this).apply {
         text = "Loading apps…"
         textSize = 15f
         setTextColor(ink)
         setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, activity.dp(12), 0, activity.dp(4))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    val progress = ProgressBar(this, null, android.R.attr.progressBarStyleSmall).apply {
+        indeterminateTintList = ColorStateList.valueOf(palette.primary)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    val loadingRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(12), 0, dp(4))
+        addView(progress, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) })
+        addView(summary)
     }
     val matches = TextView(this).apply {
         textSize = 13f
@@ -58,12 +69,21 @@ internal fun MainActivity.openNotificationForwarding() {
         textSize = 14f
         setTextColor(muted)
     }
+    val enableAccess = actionButton("Enable notification access", primary = true) {
+        openNotificationAccessSettings()
+    }
+    refreshNotificationAccess = {
+        val enabled = HandoverNotificationService.isEnabled(activity)
+        access.text = if (enabled) "Notification access is on. Changes are saved automatically."
+        else "Notification access is off."
+        enableAccess.visibility = if (enabled) View.GONE else View.VISIBLE
+    }
     val page = featurePage(
         "Notifications",
         "Choose which apps send notifications to your laptop. Notifications stay on your phone when you block an app here.",
-        panel(access),
+        panel(access, enableAccess),
         actionButton("Phone Focus") { phoneFocusDialog() },
-        panel(search, summary, matches, actions, rows, more),
+        panel(search, loadingRow, matches, actions, rows, more),
         TextView(this).apply {
             text = "Allow all and Block all apply to every app in this list. New apps are allowed by default.\n\nMissing an app? Let it post a notification, then reopen this page. For chats connected separately on your laptop, use Mute in Messages."
             textSize = 13f
@@ -71,6 +91,7 @@ internal fun MainActivity.openNotificationForwarding() {
         },
     )
     var apps = emptyList<NotificationForwarding.App>()
+    var hasLoadedApps = false
     var limit = 100
     // Reuse the switches for overlapping results. Rebinding must never write preferences.
     val cached = android.util.LruCache<String, Pair<LinearLayout, Switch>>(100)
@@ -93,7 +114,7 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         updateSummary()
         matches.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
-        matches.text = "${filtered.size} matching apps"
+        matches.text = if (filtered.size == 1) "1 matching app" else "${filtered.size} matching apps"
         more.visibility = if (filtered.size > limit) View.VISIBLE else View.GONE
         val visible = filtered.take(limit)
         if (complete && visible == displayed) return
@@ -147,7 +168,9 @@ internal fun MainActivity.openNotificationForwarding() {
                             gravity = Gravity.CENTER_VERTICAL
                             minimumHeight = activity.dp(76)
                             setPadding(0, activity.dp(10), 0, activity.dp(10))
-                            background = activity.getDrawable(android.R.drawable.list_selector_background)
+                            background = RippleDrawable(
+                                ColorStateList.valueOf(palette.ripple), null, ColorDrawable(Color.WHITE),
+                            )
                             addView(ImageView(activity).apply {
                                 setImageDrawable(app.icon)
                                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -202,17 +225,13 @@ internal fun MainActivity.openNotificationForwarding() {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
             limit = 100
-            render()
+            if (hasLoadedApps) render()
         }
         override fun afterTextChanged(s: Editable?) = Unit
     })
     var loading = false
     fun open(initial: CompletableFuture<Result<List<NotificationForwarding.App>>>? = null) {
-        access.text = if (HandoverNotificationService.isEnabled(activity)) {
-            "Notification access is on. Changes are saved automatically."
-        } else {
-            "Notification access is off. Enable it in Permissions to start forwarding."
-        }
+        refreshNotificationAccess?.invoke()
         pagePositions.remove(page)
         showPage(page)
         if (search.text.isNotEmpty()) search.text.clear()
@@ -222,11 +241,14 @@ internal fun MainActivity.openNotificationForwarding() {
         }
         if (loading) return
         loading = true
+        progress.visibility = View.VISIBLE
         (initial ?: scan(apps)).thenAccept { result ->
             runOnUiThread {
                 loading = false
+                progress.visibility = View.GONE
                 if (isFinishing || isDestroyed || pageHost.getChildAt(0) !== page) return@runOnUiThread
                 result.onSuccess { fresh ->
+                    hasLoadedApps = true
                     // Always recheck installed apps and senders on reopen, but keep an
                     // unchanged list attached instead of inflating all its views again.
                     if (apps.isNotEmpty() && apps == fresh) {

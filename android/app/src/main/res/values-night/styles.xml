@@ -1,9 +1,5 @@
 <resources>
-    <style name="Theme.Handover" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans-serif</item>
-        <item name="android:colorAccent">#A8C7FA</item>
-        <item name="android:colorBackground">#111318</item>
-    </style>
+    <style name="Theme.Handover" parent="Theme.Handover.Dark" />
     <style name="Theme.Handover.ClipboardRead" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowIsFloating">true</item>

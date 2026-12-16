@@ -1,9 +1,10 @@
 package org.handover.android
 
 import android.app.Activity
+import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -31,14 +32,10 @@ private fun Activity.pageContent(
     val activity = this
     return LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        val back = activity.secondary(Button(activity).apply {
-            text = "‹  Handover"
+        val back = activity.backButton("‹  Handover", onBack).apply {
             contentDescription = "Back to Handover"
-            setOnClickListener { onBack() }
-        })
-        back.background = null
-        back.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-        back.setPadding(0, activity.dp(8), activity.dp(12), activity.dp(8))
+            setPadding(0, activity.dp(8), activity.dp(12), activity.dp(8))
+        }
         addView(back, LinearLayout.LayoutParams(-2, -2))
         addView(TextView(activity).apply {
             text = title
@@ -63,9 +60,12 @@ private fun Activity.pageContent(
 internal fun Activity.installPage(page: View): android.widget.ScrollView {
     val p = palette
     @Suppress("DEPRECATION")
-    window.statusBarColor = p.surface
+    window.statusBarColor = Color.TRANSPARENT
     @Suppress("DEPRECATION")
-    window.navigationBarColor = p.surface
+    window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = false
+    }
     androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !p.isDark
@@ -80,7 +80,7 @@ internal fun Activity.installPage(page: View): android.widget.ScrollView {
         setBackgroundColor(p.surface)
         addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
-    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
         val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
             androidx.core.view.WindowInsetsCompat.Type.displayCutout())
         val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())

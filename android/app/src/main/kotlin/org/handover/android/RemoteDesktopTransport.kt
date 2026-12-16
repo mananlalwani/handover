@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
+import org.webrtc.EglBase
 import org.webrtc.VideoSink
 import java.net.Socket
 import java.util.UUID
@@ -34,6 +35,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
     private var viewer: RemoteDesktopRtcSession? = null
     private var viewerState: ((String, Boolean) -> Unit)? = null
     private var viewerSink: VideoSink? = null
+    private var viewerEglContext: EglBase.Context? = null
     private var viewing = false
     private var permitted = false
     private var inputAllowed = false
@@ -41,7 +43,12 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
     private var offered = false
 
     /** Called by the visible viewer on the main thread. No automatic reconnect or consent reuse. */
-    fun beginViewer(mode: String, sink: VideoSink, state: (String, Boolean) -> Unit): String? {
+    fun beginViewer(
+        mode: String,
+        sink: VideoSink,
+        sharedEglContext: EglBase.Context? = null,
+        state: (String, Boolean) -> Unit,
+    ): String? {
         check(Looper.myLooper() == Looper.getMainLooper())
         val socket = transport.socket ?: return null
         if (
@@ -57,6 +64,7 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         owner = socket
         viewing = true
         viewerSink = sink
+        viewerEglContext = sharedEglContext
         viewerState = state
         permitted = false
         inputAllowed = false
@@ -108,48 +116,68 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
                     return
                 }
                 offered = true
-                try {
-                    viewer = RemoteDesktopRtcSession.receiver(
-                        context,
-                        id,
-                        requireNotNull(viewerSink),
-                        onLocalDescription = { type, description ->
-                            main.post {
-                                if (sessionId == id && owner === socket && viewing && type == "answer") {
-                                    send(socket, id, JSONObject().put("kind", "answer").put("sdp", description))
-                                }
-                            }
-                        },
-                        onState = { status ->
-                            main.post {
-                                if (sessionId == id && owner === socket && viewing) {
-                                    when (status) {
-                                        "connecting" -> Unit
-                                        "connected" -> {
-                                            connected = true
-                                            val label = if (inputAllowed) {
-                                                "Connected · Control allowed"
-                                            } else {
-                                                "Connected · View only"
-                                            }
-                                            viewerState?.invoke(label, inputAllowed)
-                                        }
-                                        else -> endViewer(id, "Screen sharing ended", "transport_failed")
+                val sink = viewerSink ?: run {
+                    endViewer(id, "Could not start screen viewer", "transport_failed")
+                    return
+                }
+                val sharedEgl = viewerEglContext
+                RemoteDesktopRtcSession.initExecutor.execute {
+                    val created = try {
+                        RemoteDesktopRtcSession.receiver(
+                            context,
+                            id,
+                            sink,
+                            sharedEgl,
+                            onLocalDescription = { type, description ->
+                                main.post {
+                                    if (sessionId == id && owner === socket && viewing && type == "answer") {
+                                        send(socket, id, JSONObject().put("kind", "answer").put("sdp", description))
                                     }
                                 }
-                            }
-                        },
-                        onRemoteInput = { /* No input is accepted by a viewer. */ },
-                    )
-                    viewer?.setRemoteDescription("offer", sdp) {
+                            },
+                            onState = { status ->
+                                main.post {
+                                    if (sessionId == id && owner === socket && viewing) {
+                                        when (status) {
+                                            "connecting" -> Unit
+                                            "connected" -> {
+                                                connected = true
+                                                val label = if (inputAllowed) {
+                                                    "Connected · Control allowed"
+                                                } else {
+                                                    "Connected · View only"
+                                                }
+                                                viewerState?.invoke(label, inputAllowed)
+                                            }
+                                            else -> endViewer(id, "Screen sharing ended", "transport_failed")
+                                        }
+                                    }
+                                }
+                            },
+                            onRemoteInput = { /* No input is accepted by a viewer. */ },
+                        )
+                    } catch (_: Exception) {
                         main.post {
                             if (sessionId == id && owner === socket && viewing) {
-                                viewer?.createAnswer()
+                                endViewer(id, "Could not start screen viewer", "transport_failed")
+                            }
+                        }
+                        return@execute
+                    }
+                    main.post {
+                        if (sessionId != id || owner !== socket || !viewing) {
+                            RemoteDesktopRtcSession.initExecutor.execute { created.stop() }
+                            return@post
+                        }
+                        viewer = created
+                        created.setRemoteDescription("offer", sdp) {
+                            main.post {
+                                if (sessionId == id && owner === socket && viewing) {
+                                    viewer?.createAnswer()
+                                }
                             }
                         }
                     }
-                } catch (_: Exception) {
-                    endViewer(id, "Could not start screen viewer", "transport_failed")
                 }
             }
             "stop" -> {
@@ -194,8 +222,12 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         reason: String = "Screen sharing ended",
         failure: String? = null,
         notifyPeer: Boolean = true,
+        onStopped: (() -> Unit)? = null,
     ) {
-        if (sessionId != id || !viewing) return
+        if (sessionId != id || !viewing) {
+            onStopped?.invoke()
+            return
+        }
         owner?.let {
             if (notifyPeer) {
                 send(
@@ -211,11 +243,18 @@ internal class RemoteDesktopTransport(private val transport: NativeTransport, co
         connected = false
         inputAllowed = false
         viewerSink = null
+        viewerEglContext = null
         val callback = viewerState
         viewerState = null
         val previous = viewer
         viewer = null
-        Thread({ previous?.stop() }, "handover-viewer-stop").start()
+        RemoteDesktopRtcSession.initExecutor.execute {
+            try {
+                previous?.stop()
+            } finally {
+                onStopped?.let { done -> main.post(done) }
+            }
+        }
         callback?.invoke(reason, false)
     }
 

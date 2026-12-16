@@ -103,6 +103,7 @@ impl NativeBackend {
                 mime: Some("image/png".into()),
                 path,
             });
+        inner.wake_peer(peer);
         inner.captures.insert(
             peer.into(),
             PendingCapture {
@@ -140,6 +141,7 @@ impl NativeBackend {
             request_id: id.clone(),
             scan,
         });
+        inner.wake_peer(peer);
         inner.captures.insert(
             peer.into(),
             PendingCapture {

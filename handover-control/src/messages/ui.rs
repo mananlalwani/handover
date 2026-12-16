@@ -159,6 +159,7 @@ pub struct Window {
     outbox: gtk::Box,
     scroll: gtk::ScrolledWindow,
     stack: gtk::Stack,
+    drop_overlay: gtk::Box,
     compose: gtk::TextView,
     send: gtk::Button,
     attach: gtk::Button,
@@ -237,6 +238,7 @@ struct ThreadHeaderWidgets {
     connection_status: gtk::Box,
     find_button: gtk::Button,
     media_button: gtk::Button,
+    details_button: gtk::MenuButton,
     details: gtk::Popover,
 }
 
@@ -307,7 +309,7 @@ fn build_sidebar() -> SidebarWidgets {
         .build();
     sidebar_header.append(&menu_button);
     sidebar.append(&sidebar_handle);
-    let tools = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let tools = gtk::Box::new(gtk::Orientation::Vertical, 6);
     tools.add_css_class("sidebar-tools");
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Search"));
@@ -315,6 +317,7 @@ fn build_sidebar() -> SidebarWidgets {
     tools.append(&search);
     let chat_filter =
         gtk::DropDown::from_strings(&["Chats", "Unread", "Archived", "All conversations"]);
+    chat_filter.update_property(&[gtk::accessible::Property::Label("Conversation filter")]);
     chat_filter.set_tooltip_text(Some(
         "Organization on this computer. Search includes archived conversations.",
     ));
@@ -333,6 +336,10 @@ fn build_sidebar() -> SidebarWidgets {
     sidebar.append(&scroll);
     let pagination = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     pagination.set_halign(gtk::Align::Center);
+    pagination.set_margin_top(6);
+    pagination.set_margin_bottom(6);
+    pagination.set_margin_start(10);
+    pagination.set_margin_end(10);
     let previous = gtk::Button::with_label("Previous");
     let next = gtk::Button::with_label("More results");
     previous.add_css_class("flat");
@@ -371,18 +378,20 @@ fn build_sidebar() -> SidebarWidgets {
     }
 }
 
-fn build_thread_header(window: &adw::ApplicationWindow) -> ThreadHeaderWidgets {
+fn build_thread_header() -> ThreadHeaderWidgets {
     let content_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     content_header.add_css_class("app-chrome");
     content_header.add_css_class("thread-chrome");
     let handle = gtk::WindowHandle::new();
     handle.set_child(Some(&content_header));
-    let title = gtk::Label::new(Some("Messages"));
+    let title = gtk::Label::new(None);
     title.set_xalign(0.0);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("contact-name");
     let subtitle = gtk::Label::new(None);
     subtitle.set_xalign(0.0);
+    subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    subtitle.set_single_line_mode(true);
     subtitle.add_css_class("contact-subtitle");
     let typing_indicator = gtk::Label::new(None);
     typing_indicator.add_css_class("typing-indicator");
@@ -410,6 +419,7 @@ fn build_thread_header(window: &adw::ApplicationWindow) -> ThreadHeaderWidgets {
     connection_status.set_size_request(6, 6);
     connection_status.set_valign(gtk::Align::Center);
     connection_status.add_css_class("connection-indicator");
+    connection_status.update_property(&[gtk::accessible::Property::Label("Connection status")]);
     content_header.append(&connection_status);
     let find_button = gtk::Button::from_icon_name("system-search-symbolic");
     find_button.set_tooltip_text(Some("Find in conversation (Ctrl+F)"));
@@ -426,16 +436,15 @@ fn build_thread_header(window: &adw::ApplicationWindow) -> ThreadHeaderWidgets {
         .popover(&details)
         .build();
     content_header.append(&details_button);
-    let close = gtk::Button::from_icon_name("window-close-symbolic");
-    close.set_tooltip_text(Some("Close window"));
-    close.add_css_class("chrome-close");
-    let weak_window = window.downgrade();
-    close.connect_clicked(move |_| {
-        if let Some(window) = weak_window.upgrade() {
-            window.close();
-        }
-    });
-    content_header.append(&close);
+    let window_controls = gtk::WindowControls::new(gtk::PackType::End);
+    content_header.append(&window_controls);
+    for button in [
+        find_button.upcast_ref::<gtk::Widget>(),
+        media_button.upcast_ref(),
+        details_button.upcast_ref(),
+    ] {
+        button.set_visible(false);
+    }
     ThreadHeaderWidgets {
         handle,
         title,
@@ -445,6 +454,7 @@ fn build_thread_header(window: &adw::ApplicationWindow) -> ThreadHeaderWidgets {
         connection_status,
         find_button,
         media_button,
+        details_button,
         details,
     }
 }
@@ -456,11 +466,13 @@ fn build_composer() -> ComposerWidgets {
     composer_typing.add_css_class("typing-indicator");
     composer_typing.add_css_class("composer-typing-indicator");
     composer_typing.set_xalign(0.0);
-    composer_typing.set_margin_start(40);
+    composer_typing.set_margin_start(14);
     composer_typing.set_single_line_mode(true);
     composer_typing.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    composer_typing.set_height_request(18);
-    composer_area.append(&composer_typing);
+    composer_typing.set_visible(false);
+    composer_typing.connect_label_notify(|label| {
+        label.set_visible(!label.label().is_empty());
+    });
     let status = gtk::Label::new(None);
     status.set_xalign(0.5);
     status.set_wrap(true);
@@ -488,16 +500,16 @@ fn build_composer() -> ComposerWidgets {
     attach.set_tooltip_text(Some("Attach a file"));
     attach.add_css_class("flat");
     attach.add_css_class("circular");
-    attach.set_valign(gtk::Align::Center);
+    attach.set_valign(gtk::Align::End);
     let record_voice = gtk::Button::from_icon_name("audio-input-microphone-symbolic");
     record_voice.set_tooltip_text(Some("Record voice message"));
     record_voice.add_css_class("flat");
     record_voice.add_css_class("circular");
-    record_voice.set_valign(gtk::Align::Center);
+    record_voice.set_valign(gtk::Align::End);
     let emoji_button = gtk::MenuButton::builder()
         .icon_name("face-smile-symbolic")
         .tooltip_text("Insert emoji")
-        .valign(gtk::Align::Center)
+        .valign(gtk::Align::End)
         .build();
     emoji_button.add_css_class("flat");
     emoji_button.add_css_class("circular");
@@ -514,6 +526,7 @@ fn build_composer() -> ComposerWidgets {
         .left_margin(8)
         .right_margin(8)
         .build();
+    compose.update_property(&[gtk::accessible::Property::Label("Message")]);
     compose.set_tooltip_text(Some("Enter to send · Shift+Enter for a new line"));
     let compose_scroll = gtk::ScrolledWindow::builder()
         .min_content_height(18)
@@ -538,10 +551,13 @@ fn build_composer() -> ComposerWidgets {
     send.set_tooltip_text(Some("Send message · Enter"));
     send.add_css_class("suggested-action");
     send.add_css_class("circular");
-    send.set_valign(gtk::Align::Center);
+    send.set_valign(gtk::Align::End);
     composer.append(&send);
-    composer.set_hexpand(true);
-    composer_row.append(&composer);
+    let composer_column = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    composer_column.set_hexpand(true);
+    composer_column.append(&composer_typing);
+    composer_column.append(&composer);
+    composer_row.append(&composer_column);
     composer_area.append(&composer_row);
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let draft_status = gtk::Label::new(None);
@@ -599,13 +615,15 @@ impl Window {
         paned.set_shrink_start_child(false);
         let sidebar = build_sidebar();
         paned.set_start_child(Some(&sidebar.sidebar));
+        let composer = build_composer();
         let find = crate::messages::conversation_find::Find::new(
             handover_ipc::socket_path().expect("runtime directory"),
+            &composer.compose,
         );
         let content = adw::ToolbarView::new();
         content.add_css_class("conversation-pane");
         content.set_hexpand(true);
-        let header = build_thread_header(&window);
+        let header = build_thread_header();
         content.add_top_bar(&header.handle);
         content.add_top_bar(&find.bar);
         let context_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -656,6 +674,10 @@ impl Window {
         let selection_copy = gtk::Button::with_label("Copy");
         let selection_save = gtk::Button::with_label("Save files");
         let selection_done = gtk::Button::with_label("Done");
+        for button in [&selection_all, &selection_copy, &selection_save] {
+            button.add_css_class("flat");
+        }
+        selection_done.add_css_class("suggested-action");
         selection_bar.append(&selection_count);
         for button in [
             &selection_all,
@@ -683,6 +705,17 @@ impl Window {
         help.add_css_class("dim-label");
         empty.append(&help);
         stack.add_named(&empty, Some("empty"));
+        stack.connect_visible_child_name_notify({
+            let find = header.find_button.clone();
+            let media = header.media_button.clone();
+            let details = header.details_button.clone();
+            move |stack| {
+                let thread_visible = stack.visible_child_name().as_deref() == Some("thread");
+                find.set_visible(thread_visible);
+                media.set_visible(thread_visible);
+                details.set_visible(thread_visible);
+            }
+        });
         let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let thread = gtk::Box::new(gtk::Orientation::Vertical, 0);
         thread.add_css_class("message-thread");
@@ -743,10 +776,33 @@ impl Window {
         activity_clamp.set_tightening_threshold(600);
         activity_clamp.set_child(Some(&outbox));
         body.append(&activity_clamp);
-        let composer = build_composer();
         body.append(&composer.clamp);
         stack.add_named(&body, Some("thread"));
-        content.set_content(Some(&stack));
+        let drop_overlay = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        drop_overlay.add_css_class("messages-drop-overlay");
+        drop_overlay.set_halign(gtk::Align::Fill);
+        drop_overlay.set_valign(gtk::Align::Fill);
+        drop_overlay.set_can_target(false);
+        drop_overlay.set_visible(false);
+        let drop_card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        drop_card.add_css_class("messages-drop-card");
+        drop_card.set_halign(gtk::Align::Center);
+        drop_card.set_valign(gtk::Align::Center);
+        drop_card.set_vexpand(true);
+        let drop_icon = gtk::Image::from_icon_name("mail-attachment-symbolic");
+        drop_icon.set_pixel_size(34);
+        drop_card.append(&drop_icon);
+        let drop_title = gtk::Label::new(Some("Drop files to attach"));
+        drop_title.add_css_class("empty-title");
+        drop_card.append(&drop_title);
+        let drop_sub = gtk::Label::new(Some("Up to 10 files at a time"));
+        drop_sub.add_css_class("dim-label");
+        drop_card.append(&drop_sub);
+        drop_overlay.append(&drop_card);
+        let content_overlay = gtk::Overlay::new();
+        content_overlay.set_child(Some(&stack));
+        content_overlay.add_overlay(&drop_overlay);
+        content.set_content(Some(&content_overlay));
         paned.set_end_child(Some(&content));
         toolbar.set_content(Some(&paned));
         window.set_content(Some(&toolbar));
@@ -819,6 +875,7 @@ impl Window {
             outbox,
             scroll,
             stack,
+            drop_overlay,
             compose: composer.compose,
             send: composer.send,
             attach: composer.attach,
@@ -1299,13 +1356,23 @@ impl Window {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let no_mods = !modifiers.intersects(
+                gtk::gdk::ModifierType::SHIFT_MASK
+                    | gtk::gdk::ModifierType::CONTROL_MASK
+                    | gtk::gdk::ModifierType::ALT_MASK
+                    | gtk::gdk::ModifierType::SUPER_MASK,
+            );
+            if key == gtk::gdk::Key::Escape
+                && no_mods
+                && !composing.get()
+                && let Some(this) = weak.upgrade()
+                && this.reply_row.is_visible()
+            {
+                this.set_reply(None);
+                return glib::Propagation::Stop;
+            }
             if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
-                && !modifiers.intersects(
-                    gtk::gdk::ModifierType::SHIFT_MASK
-                        | gtk::gdk::ModifierType::CONTROL_MASK
-                        | gtk::gdk::ModifierType::ALT_MASK
-                        | gtk::gdk::ModifierType::SUPER_MASK,
-                )
+                && no_mods
                 && !composing.get()
             {
                 if let Some(this) = weak.upgrade() {
@@ -1366,11 +1433,32 @@ impl Window {
             gtk::gdk::FileList::static_type(),
             gtk::gdk::DragAction::COPY,
         );
+        {
+            let weak = Rc::downgrade(self);
+            drop_target.connect_enter(move |_, _, _| {
+                if let Some(this) = weak.upgrade()
+                    && this.model.borrow().selected.is_some()
+                {
+                    this.drop_overlay.set_visible(true);
+                    return gtk::gdk::DragAction::COPY;
+                }
+                gtk::gdk::DragAction::empty()
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            drop_target.connect_leave(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.drop_overlay.set_visible(false);
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         drop_target.connect_drop(move |_, value, _, _| {
             let Some(this) = weak.upgrade() else {
                 return false;
             };
+            this.drop_overlay.set_visible(false);
             let Ok(files) = value.get::<gtk::gdk::FileList>() else {
                 return false;
             };
@@ -1458,6 +1546,7 @@ impl Window {
             ("select-messages", 9),
             ("shortcuts", 10),
             ("reload-organization", 11),
+            ("new-conversation", 12),
         ] {
             let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(self);
@@ -1486,6 +1575,11 @@ impl Window {
                         10 => this.show_shortcuts(),
                         11 => {
                             this.request(Request::Settings);
+                        }
+                        12 => {
+                            if this.new_conversation.is_sensitive() {
+                                this.open_new_conversation_dialog();
+                            }
                         }
                         _ => this.about(),
                     }
@@ -1517,7 +1611,7 @@ impl Window {
 
         let page = adw::PreferencesPage::new();
         page.set_title("Messages");
-        page.set_icon_name(Some("mail-unread-symbolic"));
+        page.set_icon_name(Some("user-available-symbolic"));
 
         let accounts_group = adw::PreferencesGroup::builder()
             .title("Accounts")
@@ -1983,11 +2077,11 @@ fn sidebar_time(time: Option<i64>) -> String {
     else {
         return String::new();
     };
-    let format = glib::DateTime::now_local().ok().map_or("%b %e", |now| {
+    let format = glib::DateTime::now_local().ok().map_or("%b %-d", |now| {
         if now.year() == time.year() && now.day_of_year() == time.day_of_year() {
             "%H:%M"
         } else {
-            "%b %e"
+            "%b %-d"
         }
     });
     time.format(format)
@@ -1998,7 +2092,7 @@ fn sidebar_time(time: Option<i64>) -> String {
 fn message_time(time: i64) -> String {
     glib::DateTime::from_unix_local(time / 1_000_000)
         .ok()
-        .and_then(|time| time.format("%a, %b %e · %H:%M").ok())
+        .and_then(|time| time.format("%a, %b %-d · %H:%M").ok())
         .map(|time| time.to_string())
         .unwrap_or_default()
 }

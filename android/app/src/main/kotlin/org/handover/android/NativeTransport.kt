@@ -150,6 +150,7 @@ class NativeTransport(internal val context: Context) {
     internal val targets = ConnectionTargets<android.net.Network>()
     internal val reconnectSignal = Object()
     internal var networkRevision = 0L
+    internal var reconnectAttempt = 0
     @Volatile internal var attemptSocket: Socket? = null
     @Volatile internal var connectionNetwork: android.net.Network? = null
     @Volatile internal var activeTarget: ConnectionTargets.Target<android.net.Network>? = null
@@ -164,6 +165,7 @@ class NativeTransport(internal val context: Context) {
     internal var clipboardLogGeneration = 0L
     internal var wakeLock: android.os.PowerManager.WakeLock? = null
     internal var connectionWakeLock: android.os.PowerManager.WakeLock? = null
+    internal var connectionWakeLockUntilMs = 0L
 
     /** Reconnects to a stored endpoint after a restart when already paired. */
     fun connectToSavedEndpoint() = synchronized(pairingLock) {
@@ -376,9 +378,21 @@ class NativeTransport(internal val context: Context) {
         }
     }
 
-    private fun wakeReconnect() = synchronized(reconnectSignal) {
+    internal fun wakeReconnect(resetBackoff: Boolean = true) = synchronized(reconnectSignal) {
+        if (resetBackoff) reconnectAttempt = 0
         networkRevision++
         reconnectSignal.notifyAll()
+    }
+
+    internal fun resetReconnectBackoff() = synchronized(reconnectSignal) {
+        reconnectAttempt = 0
+    }
+
+    internal fun onUiVisibilityChanged(visible: Boolean) {
+        nearby.setUiVisible(visible)
+        if (visible && running && socket == null) {
+            wakeReconnect(resetBackoff = true)
+        }
     }
 
     internal fun networkChanged(lost: android.net.Network? = null) {
@@ -388,11 +402,18 @@ class NativeTransport(internal val context: Context) {
                 closeSocketQuietly(attemptSocket, socket)
             }
         }
-        wakeReconnect()
+        if (running && socket == null) nearby.startWindow()
+        wakeReconnect(resetBackoff = true)
     }
 
     internal fun awaitReconnect(revision: Long) = synchronized(reconnectSignal) {
-        if (running && networkRevision == revision) reconnectSignal.wait(RECONNECT_DELAY_MS)
+        if (running && networkRevision == revision) {
+            val baseMs = RECONNECT_BACKOFF_MS[reconnectAttempt.coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)]
+            reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
+            val jitterFactor = 0.8 + (Math.random() * 0.4)
+            val delayMs = (baseMs * jitterFactor).toLong().coerceAtLeast(500L)
+            reconnectSignal.wait(delayMs)
+        }
     }
 
     @Synchronized internal fun startWorker() {
@@ -857,9 +878,10 @@ class NativeTransport(internal val context: Context) {
         private const val MAX_URL_BYTES = 8 * 1024
         private const val MAX_NAME_BYTES = 255
         internal const val STREAM_BUFFER_BYTES = 32 * 1024
+        internal const val TLS_STREAM_BUFFER_BYTES = 64 * 1024
         internal const val SHARE_CHANNEL = "handover_received_shares"
         const val ACTION_REMOTE_RESULT = "org.handover.android.REMOTE_RESULT"
-        private const val RECONNECT_DELAY_MS = 2_000L
+        private val RECONNECT_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L, 60_000L)
 
         const val ACTION_SHARE_RECEIVED = "org.handover.android.SHARE_RECEIVED"
         const val ACTION_TRANSFER_RESULT = "org.handover.android.TRANSFER_RESULT"
@@ -905,11 +927,21 @@ class NativeTransport(internal val context: Context) {
             resolver: ContentResolver, uri: Uri, requestedName: String?,
             rejected: (String) -> Unit = {},
         ): Pair<String, Long>? {
-            val safe = (if (requestedName != null) safeFileName(requestedName) else shareDisplayName(resolver, uri))
-                ?: return null.also { rejected("invalid_resource") }
-            val queriedSize = resolver.query(uri, arrayOf("_size"), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
-            } ?: -1L
+            var queriedName: String? = null
+            var queriedSize = -1L
+            val projection = if (requestedName == null) arrayOf("_display_name", "_size") else arrayOf("_size")
+            resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    if (requestedName == null) {
+                        if (!cursor.isNull(0)) queriedName = cursor.getString(0)
+                        if (cursor.columnCount > 1 && !cursor.isNull(1)) queriedSize = cursor.getLong(1)
+                    } else {
+                        if (!cursor.isNull(0)) queriedSize = cursor.getLong(0)
+                    }
+                }
+            }
+            val rawName = requestedName ?: queriedName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "shared-file"
+            val safe = safeFileName(rawName) ?: return null.also { rejected("invalid_resource") }
             val size = if (queriedSize >= 0) queriedSize else
                 resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
             if (size < 0) return null.also { rejected("unreadable") }

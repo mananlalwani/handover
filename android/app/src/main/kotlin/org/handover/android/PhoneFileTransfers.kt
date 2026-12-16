@@ -300,7 +300,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                         }
                     }
                     progress()
-                    val buffer = ByteArray(32 * 1024)
+                    val buffer = ByteArray(STAGING_BUFFER_BYTES)
                     if (channel == null) {
                         synchronized(this) {
                             if (stagedHandles >= 8) throw IOException("staging handles full")
@@ -318,23 +318,42 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                     } else {
                         channel.position(0)
                     }
-                    val stagedOut = temp?.outputStream()
+                    val stagedOut = temp?.let { java.io.BufferedOutputStream(it.outputStream(), STAGING_BUFFER_BYTES) }
+                    var lastCheckBytes = 0L
+                    var lastCheckNanos = System.nanoTime()
+                    var lastSpaceCheckBytes = 0L
+                    var lastSpaceCheckNanos = lastCheckNanos
                     try {
                         while (true) {
-                            preparingActive()
+                            if (prep.cancelled.get() || preparing[id] !== prep) {
+                                throw IOException("preparation cancelled")
+                            }
+                            val now = System.nanoTime()
+                            if (now > deadline) throw SocketTimeoutException()
+                            if (total - lastCheckBytes >= ACTIVE_CHECK_BYTES || now - lastCheckNanos >= ACTIVE_CHECK_NANOS) {
+                                preparingActive()
+                                lastCheckBytes = total
+                                lastCheckNanos = now
+                            }
                             val n = source.input.read(buffer)
-                            preparingActive()
                             if (n < 0) break
                             if (n == 0) continue
                             if (n.toLong() > MAX_BYTES - total) throw TooLarge()
-                            synchronized(this) {
-                                if (temp != null && n > transport.context.cacheDir.usableSpace) {
-                                    throw IOException("storage")
-                                }
-                                if (temp != null && stagedBytes + n > MAX_STAGED) {
-                                    throw IOException("storage")
-                                }
-                                if (temp != null) {
+                            if (temp != null) {
+                                val afterRead = System.nanoTime()
+                                val checkSpace = total - lastSpaceCheckBytes >= ACTIVE_CHECK_BYTES ||
+                                    afterRead - lastSpaceCheckNanos >= ACTIVE_CHECK_NANOS
+                                synchronized(this) {
+                                    if (checkSpace) {
+                                        if (n > transport.context.cacheDir.usableSpace) {
+                                            throw IOException("storage")
+                                        }
+                                        lastSpaceCheckBytes = total
+                                        lastSpaceCheckNanos = afterRead
+                                    }
+                                    if (stagedBytes + n > MAX_STAGED) {
+                                        throw IOException("storage")
+                                    }
                                     stagedBytes += n
                                     prep.reserved += n
                                 }
@@ -344,6 +363,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                             total += n
                             progress()
                         }
+                        stagedOut?.flush()
                     } finally {
                         stagedOut?.close()
                     }
@@ -487,11 +507,12 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                         h.channel?.position(off)
                         var done = 0
                         while (done < data.size) {
-                            active(h.session, deadline)
+                            if (System.nanoTime() > deadline) throw SocketTimeoutException()
                             val n = h.stream.read(data, done, data.size - done)
                             if (n < 0) throw Changed()
                             if (n > 0) done += n
                         }
+                        active(h.session, deadline)
                         h.lastUse = System.nanoTime()
                     }
                     synchronized(h.readCountLock) { h.reads-- }
@@ -661,7 +682,7 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
                     var bytes = 0
                     var next = offset
                     while (next < snapshot.entries.size && array.length() < 128) {
-                        active(snapshot.session, pageDeadline)
+                        if (System.nanoTime() > pageDeadline) throw SocketTimeoutException()
                         val item = snapshot.entries[next]
                         val entry = JSONObject()
                             .put("name", item.name)
@@ -753,6 +774,9 @@ internal class PhoneFileTransfers(private val transport: NativeTransport) : Clos
     companion object {
         const val READ_WINDOW = 8
         private val processCleanup = AtomicBoolean()
+        private const val STAGING_BUFFER_BYTES = 256 * 1024
+        private const val ACTIVE_CHECK_BYTES = 4L * 1024 * 1024
+        private const val ACTIVE_CHECK_NANOS = 250_000_000L
         private const val MAX_BYTES = 8L * 1024 * 1024 * 1024
         private const val MAX_STAGED = 16L * 1024 * 1024 * 1024
         private const val MAX_SNAPSHOT_BYTES = 8L * 1024 * 1024

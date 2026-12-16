@@ -19,9 +19,13 @@ impl Window {
             conversations
                 .sort_by_key(|conversation| std::cmp::Reverse(conversation.last_activity_at));
             let eligible = conversations.into_iter().take(512).collect::<Vec<_>>();
+            let eligible_ids: std::collections::HashSet<&ConversationId> = eligible
+                .iter()
+                .map(|conversation| &conversation.id)
+                .collect();
             self.previewed
                 .borrow_mut()
-                .retain(|id| eligible.iter().any(|conversation| &conversation.id == id));
+                .retain(|id| eligible_ids.contains(id));
             eligible
                 .into_iter()
                 .filter(|conversation| {
@@ -210,34 +214,48 @@ impl Window {
         placeholder.set_margin_top(36);
         placeholder.set_margin_start(24);
         placeholder.set_margin_end(24);
-        let icon = gtk::Image::from_icon_name(if query_empty {
-            "chat-message-new-symbolic"
+        let (icon, title, description) = if model.accounts.is_empty() {
+            ("chat-message-new-symbolic", "No messaging accounts", None)
+        } else if !query_empty {
+            (
+                "edit-find-symbolic",
+                "No saved matches",
+                Some("Only history saved on this computer is searched."),
+            )
         } else {
-            "edit-find-symbolic"
-        });
+            match self.chat_filter.selected() {
+                1 => ("chat-message-new-symbolic", "No unread conversations", None),
+                2 => (
+                    "chat-message-new-symbolic",
+                    "No archived conversations",
+                    None,
+                ),
+                _ => ("chat-message-new-symbolic", "No conversations yet", None),
+            }
+        };
+        let icon = gtk::Image::from_icon_name(icon);
         icon.set_pixel_size(32);
         icon.add_css_class("dim-label");
         placeholder.append(&icon);
-        let title = gtk::Label::new(Some(if model.accounts.is_empty() {
-            "No messaging accounts"
-        } else if query_empty {
-            "No conversations yet"
-        } else {
-            "No saved matches"
-        }));
+        let title = gtk::Label::new(Some(title));
         title.add_css_class("heading");
         title.set_wrap(true);
         placeholder.append(&title);
-        let description = gtk::Label::new(Some(if model.accounts.is_empty() {
-            "Connect an account from the menu to get started."
-        } else {
-            "Only history saved on this computer is searched."
-        }));
-        description.set_wrap(true);
-        description.set_justify(gtk::Justification::Center);
-        description.add_css_class("dim-label");
-        description.add_css_class("caption");
-        placeholder.append(&description);
+        if let Some(description) = description {
+            let description = gtk::Label::new(Some(description));
+            description.set_wrap(true);
+            description.set_justify(gtk::Justification::Center);
+            description.add_css_class("dim-label");
+            description.add_css_class("caption");
+            placeholder.append(&description);
+        }
+        if model.accounts.is_empty() {
+            let connect = gtk::Button::with_label("Connect Google Messages…");
+            connect.set_action_name(Some("win.connect-account"));
+            connect.set_halign(gtk::Align::Center);
+            connect.add_css_class("suggested-action");
+            placeholder.append(&connect);
+        }
         self.list.set_placeholder(Some(&placeholder));
     }
 
@@ -371,8 +389,18 @@ impl Window {
                 }
             };
             item.text = preview.replace(['\n', '\t'], " ");
+            let mut accessible_label = item.appearance.title.clone();
+            for (active, suffix) in [
+                (item.appearance.unread, ", unread"),
+                (item.appearance.pinned, ", pinned"),
+                (item.appearance.muted, ", muted"),
+            ] {
+                if active {
+                    accessible_label.push_str(suffix);
+                }
+            }
             item.row
-                .update_property(&[gtk::accessible::Property::Label(&item.appearance.title)]);
+                .update_property(&[gtk::accessible::Property::Label(&accessible_label)]);
             self.sidebar_previews.borrow_mut().push(item);
         }
         if !query.is_empty() {
@@ -522,6 +550,7 @@ impl Window {
             if let Some(text) = label.parent().and_downcast::<gtk::Box>()
                 && let Some(top) = text.first_child().and_downcast::<gtk::Box>()
             {
+                let date = top.last_child();
                 for (enabled, icon, description) in [
                     (
                         appearance.pinned,
@@ -538,7 +567,9 @@ impl Window {
                         let icon = gtk::Image::from_icon_name(icon);
                         icon.set_tooltip_text(Some(description));
                         icon.add_css_class("dim-label");
-                        top.append(&icon);
+                        icon.set_pixel_size(12);
+                        let preceding = date.as_ref().and_then(gtk::Widget::prev_sibling);
+                        top.insert_child_after(&icon, preceding.as_ref());
                     }
                 }
             }
@@ -568,6 +599,12 @@ impl Window {
         heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
         heading.add_css_class("conversation-name");
         top.append(&heading);
+        if unread {
+            let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            dot.add_css_class("unread-dot");
+            dot.set_valign(gtk::Align::Center);
+            top.append(&dot);
+        }
         let date = gtk::Label::new(Some(time));
         date.add_css_class("conversation-time");
         top.append(&date);
@@ -582,12 +619,6 @@ impl Window {
         detail.add_css_class("conversation-preview");
         text.append(&detail);
         row.append(&text);
-        if unread {
-            let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            dot.add_css_class("unread-dot");
-            dot.set_valign(gtk::Align::Center);
-            row.append(&dot);
-        }
         (row, detail)
     }
     pub(super) fn render_editor(&self) {
@@ -634,6 +665,8 @@ impl Window {
         self.typing_indicator.set_tooltip_text(typing.as_deref());
         self.composer_typing
             .set_label(typing.as_deref().unwrap_or(""));
+        self.composer_typing
+            .set_visible(typing.as_deref().is_some_and(|text| !text.is_empty()));
         self.composer_typing.set_tooltip_text(typing.as_deref());
         self.subtitle.set_visible(typing.is_none());
         self.typing_indicator
@@ -881,6 +914,25 @@ impl Window {
         );
     }
 
+    pub(super) fn render_draft_status(&self) {
+        let model = self.model.borrow();
+        if let Some(selected) = model.selected.as_ref()
+            && let Some(text) = self.send_draft_preview(&model, selected)
+        {
+            for preview in self.sidebar_previews.borrow_mut().iter_mut() {
+                if &preview.conversation == selected && preview.text != text {
+                    preview.text = text.clone();
+                    if let Some(label) = preview.label.upgrade() {
+                        label.set_label(&text);
+                        label.set_tooltip_text(Some(&text));
+                    }
+                    break;
+                }
+            }
+        }
+        self.render_composer_status(&model);
+    }
+
     pub(super) fn render_status(&self) {
         {
             let model = self.model.borrow();
@@ -925,7 +977,7 @@ impl Window {
             .selected
             .as_ref()
             .map(|id| self.conversation_label(&model, id))
-            .unwrap_or_else(|| "Messages".into());
+            .unwrap_or_default();
         self.title.set_label(&title);
         let unread = model
             .conversations
@@ -1010,22 +1062,33 @@ impl Window {
                 }
         });
         let history_error = self.history_error.borrow();
+        let empty_thread = model.selected.is_some()
+            && model.anchor.is_none()
+            && model.messages.is_empty()
+            && !fetching
+            && !self.loading_latest.get()
+            && history_error.is_none();
         self.history_indicator
-            .set_visible(fetching || history_error.is_some());
+            .set_visible(fetching || history_error.is_some() || empty_thread);
+        if empty_thread {
+            self.history_indicator.remove_css_class("history-indicator");
+            self.history_label.add_css_class("dim-label");
+        } else {
+            self.history_indicator.add_css_class("history-indicator");
+            self.history_label.remove_css_class("dim-label");
+        }
         self.history_indicator
             .set_can_target(history_error.is_some());
         self.history_spinner.set_visible(fetching);
         self.history_spinner.set_spinning(fetching);
         self.history_label
-            .set_label(
-                history_error
-                    .as_deref()
-                    .unwrap_or(if model.messages.is_empty() {
-                        "Loading messages…"
-                    } else {
-                        "Loading earlier messages…"
-                    }),
-            );
+            .set_label(history_error.as_deref().unwrap_or(if empty_thread {
+                "No messages yet"
+            } else if model.messages.is_empty() {
+                "Loading messages…"
+            } else {
+                "Loading earlier messages…"
+            }));
         self.history_retry.set_visible(history_error.is_some());
         self.history_retry
             .set_sensitive(model.connected && !fetching);

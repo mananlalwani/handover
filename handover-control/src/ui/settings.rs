@@ -8,19 +8,33 @@ impl Window {
         let connected = self.model.borrow().connected;
 
         // 0. Accounts
-        let accounts_card = card(
+        let (accounts_card, account_rows) = settings_card(
             "Accounts",
             "Google Messages accounts connected to Handover on this computer",
         );
         let accounts_snapshot = self.model.borrow().messaging_accounts.clone();
         match accounts_snapshot {
             None => {
-                accounts_card.append(&text("Loading accounts…", "card-subtitle"));
+                if self
+                    .pending
+                    .borrow()
+                    .values()
+                    .any(|request| matches!(request, Request::MessagingAccounts))
+                {
+                    account_rows.append(&inset(super::loading_row(), 0, 14));
+                } else {
+                    account_rows.append(&inset(
+                        text("Refresh to load accounts.", "card-subtitle"),
+                        0,
+                        14,
+                    ));
+                }
             }
             Some(accounts) if accounts.is_empty() => {
-                accounts_card.append(&text(
-                    "No Google Messages accounts connected.",
-                    "card-subtitle",
+                account_rows.append(&inset(
+                    text("No Google Messages accounts connected.", "card-subtitle"),
+                    0,
+                    14,
                 ));
             }
             Some(accounts) => {
@@ -34,11 +48,10 @@ impl Window {
                     row.add_css_class("settings-row");
                     let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
                     copy.set_hexpand(true);
-                    copy.append(&text(&account.label, "body-copy"));
-                    copy.append(&text(
-                        &format!("{status} · {}", account.id),
-                        "card-subtitle",
-                    ));
+                    copy.append(&text(&account.label, "row-title"));
+                    let status = text(status, "card-subtitle");
+                    status.set_tooltip_text(Some(account.id.as_str()));
+                    copy.append(&status);
                     row.append(&copy);
 
                     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -84,7 +97,7 @@ impl Window {
                     });
                     actions.append(&sign_out);
                     row.append(&actions);
-                    accounts_card.append(&row);
+                    account_rows.append(&row);
                 }
             }
         }
@@ -106,35 +119,38 @@ impl Window {
             }
         });
         account_footer.append(&pairing_button);
-        accounts_card.append(&account_footer);
+        accounts_card.append(&inset(account_footer, 8, 18));
         self.body.append(&accounts_card);
 
         // 1. Desktop integration
-        let desktop = card(
+        let (desktop, desktop_rows) = settings_card(
             "Desktop integration",
             "Automatic behavior on this Linux desktop when your phone is connected",
         );
-        desktop.append(&self.settings_switch_row(
+        desktop_rows.append(&self.settings_switch_row(
             "Auto-pause media on phone call",
             "Pause local Linux media players when your phone rings or is in a call, and resume when the call ends.",
             prefs.auto_pause_media_on_call,
             |settings, value| settings.auto_pause_media_on_call = value,
         ));
-        desktop.append(&self.settings_switch_row(
+        let (threshold_row, threshold) =
+            self.low_battery_threshold_row(prefs.low_battery_threshold, prefs.battery_alerts);
+        desktop_rows.append(&self.settings_switch_row(
             "Phone battery alerts",
             "Show a desktop notification when a connected phone drops to low battery or reaches 100%.",
             prefs.battery_alerts,
-            |settings, value| settings.battery_alerts = value,
+            move |settings, value| {
+                settings.battery_alerts = value;
+                threshold.set_sensitive(value);
+            },
         ));
-        desktop.append(
-            &self.low_battery_threshold_row(prefs.low_battery_threshold, prefs.battery_alerts),
-        );
+        desktop_rows.append(&threshold_row);
 
         let sleep_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         sleep_row.add_css_class("settings-row");
         let sleep_copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
         sleep_copy.set_hexpand(true);
-        sleep_copy.append(&text("Desktop idle inhibitor", "body-copy"));
+        sleep_copy.append(&text("Desktop sleep policy", "row-title"));
         sleep_copy.append(&text(
             "Override whether Handover keeps this computer awake.",
             "card-subtitle",
@@ -150,33 +166,33 @@ impl Window {
             sleep_controls.append(&self.button(label, connected, Request::Screensaver(policy)));
         }
         sleep_row.append(&sleep_controls);
-        desktop.append(&sleep_row);
+        desktop_rows.append(&sleep_row);
         self.body.append(&desktop);
 
         // 2. Notifications & Messages
-        let messaging = card(
+        let (messaging, messaging_rows) = settings_card(
             "Notifications & Messages",
             "Desktop notification actions and Google Messages attachment handling",
         );
-        messaging.append(&self.settings_switch_row(
+        messaging_rows.append(&self.settings_switch_row(
             "Focus",
             "Mute new Handover phone, message and battery alerts on this desktop. Sync continues.",
             prefs.focus,
             |settings, value| settings.focus = value,
         ));
-        messaging.append(&self.settings_switch_row(
+        messaging_rows.append(&self.settings_switch_row(
             "One-click OTP copy",
             "Detect verification codes in incoming notifications and add a Copy action.",
             prefs.otp_notifications,
             |settings, value| settings.otp_notifications = value,
         ));
-        messaging.append(&self.settings_switch_row(
+        messaging_rows.append(&self.settings_switch_row(
             "Inline reply on Messages notifications",
             "Reply directly from Google Messages desktop notification toasts when supported.",
             prefs.inline_reply_messages,
             |settings, value| settings.inline_reply_messages = value,
         ));
-        messaging.append(&self.settings_switch_row(
+        messaging_rows.append(&self.settings_switch_row(
             "Auto-download message attachments",
             "Automatically download incoming photos, voice notes, and files in Handover Messages.",
             prefs.auto_download_media,
@@ -185,7 +201,7 @@ impl Window {
         self.body.append(&messaging);
 
         // 3. Clipboard & File Sharing
-        let sharing = card(
+        let (sharing, sharing_rows) = settings_card(
             "Clipboard & File sharing",
             "Background clipboard mirroring and read-only desktop folder access",
         );
@@ -193,13 +209,17 @@ impl Window {
         mirror_row.add_css_class("settings-row");
         let mirror_copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
         mirror_copy.set_hexpand(true);
-        mirror_copy.append(&text("Background clipboard mirroring", "body-copy"));
+        let mirror_title = text("Background clipboard mirroring", "row-title");
+        mirror_copy.append(&mirror_title);
         mirror_copy.append(&text(
             "Automatically send copied Linux text to connected phones (text only, off by default).",
             "card-subtitle",
         ));
         mirror_row.append(&mirror_copy);
         let mirror_switch = gtk::Switch::new();
+        mirror_switch.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+            mirror_title.upcast_ref()
+        ])]);
         mirror_switch.set_valign(gtk::Align::Center);
         let mirror_enabled = self.model.borrow().clipboard_mirror;
         mirror_switch.set_sensitive(connected && mirror_enabled.is_some());
@@ -214,7 +234,7 @@ impl Window {
             glib::Propagation::Proceed
         });
         mirror_row.append(&mirror_switch);
-        sharing.append(&mirror_row);
+        sharing_rows.append(&mirror_row);
 
         let selected_native = self.selected.borrow().clone().and_then(|id| {
             id.as_str()
@@ -228,7 +248,7 @@ impl Window {
             folder_copy.set_hexpand(true);
             folder_copy.append(&text(
                 &format!("Shared desktop folder ({})", self.model.borrow().name(&id)),
-                "body-copy",
+                "row-title",
             ));
             let current = tools::read_desktop_browse_root(&peer);
             folder_copy.append(&text(
@@ -292,29 +312,42 @@ impl Window {
                 folder_actions.append(&stop);
             }
             folder_row.append(&folder_actions);
-            sharing.append(&folder_row);
+            sharing_rows.append(&folder_row);
         }
         self.body.append(&sharing);
 
         // 4. Custom commands
-        let commands_card = card(
+        let (commands_card, command_rows) = settings_card(
             "Custom commands",
             "Commands exposed to your phone from custom-commands.toml",
         );
         let model = self.model.borrow();
         match &model.commands {
-            None => commands_card.append(&text(
-                "Refresh to load configured commands.",
-                "card-subtitle",
+            None if self
+                .pending
+                .borrow()
+                .values()
+                .any(|request| matches!(request, Request::Tools)) =>
+            {
+                command_rows.append(&inset(super::loading_row(), 0, 14));
+            }
+            None => command_rows.append(&inset(
+                text("Refresh to load configured commands.", "card-subtitle"),
+                0,
+                14,
             )),
             Some(commands) if commands.is_empty() => {
-                commands_card.append(&text("No commands configured.", "card-subtitle"));
+                command_rows.append(&inset(
+                    text("No commands configured.", "card-subtitle"),
+                    0,
+                    14,
+                ));
             }
             Some(commands) => {
                 for command in commands {
                     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
                     row.add_css_class("settings-row");
-                    let name = text(&command.name, "body-copy");
+                    let name = text(&command.name, "row-title");
                     name.set_hexpand(true);
                     row.append(&name);
                     row.append(&self.button(
@@ -322,7 +355,7 @@ impl Window {
                         model.connected,
                         Request::RunCommand(command.name.clone()),
                     ));
-                    commands_card.append(&row);
+                    command_rows.append(&row);
                 }
             }
         }
@@ -351,7 +384,7 @@ impl Window {
                 this.schedule_chrome();
             }
         });
-        commands_card.append(&open_config);
+        commands_card.append(&inset(open_config, 8, 18));
         self.body.append(&commands_card);
     }
 
@@ -366,10 +399,12 @@ impl Window {
         row.add_css_class("settings-row");
         let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
         copy.set_hexpand(true);
-        copy.append(&text(title, "body-copy"));
+        let title = text(title, "row-title");
+        copy.append(&title);
         copy.append(&text(subtitle, "card-subtitle"));
         row.append(&copy);
         let switch = gtk::Switch::new();
+        switch.update_relation(&[gtk::accessible::Relation::LabelledBy(&[title.upcast_ref()])]);
         switch.set_valign(gtk::Align::Center);
         switch.set_active(initial);
         let weak = Rc::downgrade(self);
@@ -381,8 +416,6 @@ impl Window {
             {
                 this.model.borrow_mut().notice = "Could not save settings.".into();
                 this.schedule_chrome();
-            } else if let Some(this) = weak.upgrade() {
-                this.schedule();
             }
             glib::Propagation::Proceed
         });
@@ -390,12 +423,17 @@ impl Window {
         row
     }
 
-    fn low_battery_threshold_row(self: &Rc<Self>, current: u8, alerts_enabled: bool) -> gtk::Box {
+    fn low_battery_threshold_row(
+        self: &Rc<Self>,
+        current: u8,
+        alerts_enabled: bool,
+    ) -> (gtk::Box, gtk::DropDown) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.add_css_class("settings-row");
         let copy = gtk::Box::new(gtk::Orientation::Vertical, 2);
         copy.set_hexpand(true);
-        copy.append(&text("Low-battery alert threshold", "body-copy"));
+        let title = text("Low-battery alert threshold", "row-title");
+        copy.append(&title);
         copy.append(&text(
             "Notify when a discharging phone drops to or below this level.",
             "card-subtitle",
@@ -408,6 +446,7 @@ impl Window {
         let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
         let dropdown = gtk::DropDown::from_strings(&label_refs);
         dropdown.set_valign(gtk::Align::Center);
+        dropdown.update_relation(&[gtk::accessible::Relation::LabelledBy(&[title.upcast_ref()])]);
         dropdown.set_sensitive(alerts_enabled);
         let selected_idx = LOW_BATTERY_OPTIONS
             .iter()
@@ -431,6 +470,26 @@ impl Window {
             }
         });
         row.append(&dropdown);
-        row
+        (row, dropdown)
     }
+}
+
+fn settings_card(title: &str, subtitle: &str) -> (gtk::Box, gtk::Box) {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("detail-list");
+    let header = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    header.append(&text(title, "card-title"));
+    header.append(&text(subtitle, "card-subtitle"));
+    card.append(&inset(header, 18, 4));
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.append(&rows);
+    (card, rows)
+}
+
+fn inset(widget: impl IsA<gtk::Widget>, top: i32, bottom: i32) -> impl IsA<gtk::Widget> {
+    widget.set_margin_start(16);
+    widget.set_margin_end(16);
+    widget.set_margin_top(top);
+    widget.set_margin_bottom(bottom);
+    widget
 }

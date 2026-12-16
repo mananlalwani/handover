@@ -126,20 +126,25 @@ fn identify(bytes: &[u8], name: &str) -> (&'static str, i32) {
         ("application/pdf", 25)
     } else if bytes.starts_with(b"PK\x03\x04") {
         ("application/zip", 35)
-    } else if std::str::from_utf8(bytes).is_ok() {
+    } else {
         let extension = Path::new(name)
             .extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        match extension.as_str() {
-            "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => ("text/x-c++src", 0),
-            "c" | "h" => ("text/x-csrc", 0),
-            "txt" | "md" | "csv" | "log" => ("text/plain", 0),
-            _ => ("application/octet-stream", 0),
+        let text_mime = match extension.as_str() {
+            "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some(("text/x-c++src", 0)),
+            "c" | "h" => Some(("text/x-csrc", 0)),
+            "txt" | "md" | "csv" | "log" => Some(("text/plain", 0)),
+            _ => None,
+        };
+        if let Some(mime) = text_mime
+            && std::str::from_utf8(bytes).is_ok()
+        {
+            mime
+        } else {
+            ("application/octet-stream", 0)
         }
-    } else {
-        ("application/octet-stream", 0)
     }
 }
 
@@ -154,8 +159,8 @@ pub(crate) async fn upload_staged(
     let metadata = registration
         .media_upload_metadata()
         .map_err(|_| MediaError::CredentialUnavailable)?;
-    let http = crate::client(true).map_err(|_| MediaError::Network)?;
-    upload_at(&http, ENDPOINT, prepared, &metadata).await
+    let http = crate::media::shared_http_client().map_err(|_| MediaError::Network)?;
+    upload_at(http, ENDPOINT, prepared, &metadata).await
 }
 
 fn upload_url(base: &str, value: &str) -> Result<Zeroizing<String>, MediaError> {

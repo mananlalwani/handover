@@ -40,7 +40,7 @@ pub(crate) const MAX_RECEIVED_BYTES: u64 = 1024 * 1024 * 1024;
 pub(crate) const MAX_RECEIVED_FILES: usize = 1024;
 /// Received shares older than this are garbage collected.
 pub(crate) const RECEIVED_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-pub(crate) const SHARE_BUFFER: usize = 32 * 1024;
+pub(crate) const SHARE_BUFFER: usize = 128 * 1024;
 pub(crate) const MAX_PENDING_SHARES_PER_PEER: usize = 32;
 pub(crate) const SHARE_RESULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const INBOUND_TRANSFER_DEADLINE: Duration = Duration::from_secs(120);

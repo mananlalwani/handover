@@ -90,7 +90,7 @@ private fun resolveTreePath(resolver: ContentResolver, root: Uri, path: String, 
         resolver.query(children, documentColumns, null, null, null, cancellation)?.use { cursor ->
             var scanned = 0
             while (cursor.moveToNext()) {
-                active()
+                if ((scanned and 255) == 0) active()
                 if (++scanned > 100_000) throw IOException("directory exceeds scan bound")
                 if (cursor.getString(cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)) == part) {
                     require(matched == null)
@@ -114,8 +114,9 @@ private fun NativeTransport.listSharedPhoneDirectory(scope: PhoneFileScope, path
     val entries = mutableListOf<PhoneFileEntry>()
     context.contentResolver.query(children, documentColumns, null, null, null, cancellation)?.use { cursor ->
         var scanned = 0
-        while (scanned++ < limit && cursor.moveToNext()) {
-            active()
+        while (scanned < limit && cursor.moveToNext()) {
+            if ((scanned and 255) == 0) active()
+            scanned++
             val item = document(cursor, root)
             if (item.virtual || runCatching { safeTreePathParts(item.name).single() }.isFailure) continue
             entries += PhoneFileEntry(item.name, item.directory, item.size)

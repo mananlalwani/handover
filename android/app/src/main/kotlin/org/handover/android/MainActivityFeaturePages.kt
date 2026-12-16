@@ -1,35 +1,46 @@
 package org.handover.android
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
-import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.Switch
 
 @SuppressLint("SetTextI18n")
 internal fun MainActivity.buildConnectionPage(): View {
     val start = actionButton("Enable Handover connection", primary = true) { startHandoverConnection() }
     val revoke = actionButton("Unpair this desktop") {
-        startService(Intent(this, HandoverForegroundService::class.java).setAction(HandoverForegroundService.ACTION_REVOKE))
+        AlertDialog.Builder(this)
+            .setTitle("Unpair this desktop?")
+            .setMessage("You’ll need to pair the desktop again to use Handover with it.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Unpair") { _, _ ->
+                startService(Intent(this, HandoverForegroundService::class.java)
+                    .setAction(HandoverForegroundService.ACTION_REVOKE))
+            }
+            .show()
     }
-    val address = EditText(this).apply {
-        hint = "Laptop IP or MagicDNS name"
+    val address = styledEditText("Laptop IP or MagicDNS name").apply {
         inputType = android.text.InputType.TYPE_CLASS_TEXT
         setSingleLine(true)
     }
     val manualConnect = actionButton("Connect to address") {
+        val target = address.text.toString().trim()
+        if (target.isEmpty()) {
+            address.error = "Enter a laptop IP or MagicDNS name"
+            address.requestFocus()
+            return@actionButton
+        }
         val service = Intent(this, HandoverForegroundService::class.java)
             .setAction(HandoverForegroundService.ACTION_CONNECT)
-            .putExtra(HandoverForegroundService.EXTRA_ADDRESS, address.text.toString().trim())
+            .putExtra(HandoverForegroundService.EXTRA_ADDRESS, target)
         startForegroundService(service)
     }
     return featurePage(
@@ -41,15 +52,20 @@ internal fun MainActivity.buildConnectionPage(): View {
     )
 }
 
+@SuppressLint("InlinedApi")
+internal fun MainActivity.openNotificationAccessSettings() {
+    val component = ComponentName(this, HandoverNotificationService::class.java)
+    val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
+    runCatching { startActivity(detail) }.getOrElse {
+        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+}
+
 @SuppressLint("SetTextI18n", "InlinedApi")
 internal fun MainActivity.buildPermissionsPage(): View {
     val notificationAccess = actionButton("Enable notification access") {
-        val component = ComponentName(this, HandoverNotificationService::class.java)
-        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
-        runCatching { startActivity(detail) }.getOrElse {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
+        openNotificationAccessSettings()
     }
     val appNotificationAccess = actionButton("Enable app notifications") {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -182,7 +198,16 @@ internal fun MainActivity.buildActivityPage(): View = featurePage(
         }
     }.also { awakeSwitch = it }),
     panel(sectionTitle("Recent transfers"), transferStatus,
-        actionButton("Clear all") { TransferHistory.clear(this); refreshStatus() }),
+        actionButton("Clear all") {
+            AlertDialog.Builder(this)
+                .setTitle("Clear transfer history?")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear all") { _, _ ->
+                    TransferHistory.clear(this)
+                    refreshStatus()
+                }
+                .show()
+        }),
 )
 
 internal fun MainActivity.buildDiagnosticsPage(): View = featurePage(
@@ -202,15 +227,37 @@ internal fun MainActivity.buildDiagnosticsPage(): View = featurePage(
 )
 
 internal fun MainActivity.buildUpdatesPage(): View {
-    val installUpdate = actionButton("Install downloaded update", primary = true) {
-        val update = AppUpdater.pending(this)
-        if (update == null) toast("No verified update is ready", long = true)
-        else AppUpdater.requestInstall(this, update)
+    val installUpdate = actionButton("Install downloaded update", primary = true) { button ->
+        button.isEnabled = false
+        AppUpdater.pendingAsync(this) { update ->
+            if (isFinishing || isDestroyed) return@pendingAsync
+            cachedPendingUpdate = update
+            refreshUpdateActions?.invoke(update != null)
+            if (update == null) toast("No verified update is ready", long = true)
+            else AppUpdater.requestInstall(this, update)
+        }
     }
     val scanUpdates = actionButton("Scan received APKs") { scanForUpdates() }
     val checkGitHub = actionButton(
         if (BuildConfig.BUILD_TYPE == "dev") "Get latest Dev build from laptop" else "Check GitHub releases",
     ) { button -> checkGitHubUpdates(button) }
+    refreshUpdateActions = { hasPendingUpdate ->
+        installUpdate.isEnabled = hasPendingUpdate
+        if (hasPendingUpdate) {
+            installUpdate.setHandoverStyle(palette.primary, palette.onPrimary)
+            checkGitHub.setHandoverStyle(palette.secondaryContainer, palette.onSecondaryContainer)
+        } else {
+            installUpdate.setHandoverStyle(palette.secondaryContainer, palette.onSecondaryContainer)
+            checkGitHub.setHandoverStyle(palette.primary, palette.onPrimary)
+        }
+    }
+    refreshUpdateActions?.invoke(cachedPendingUpdate != null)
+    val generation = ++pendingUpdateGeneration
+    AppUpdater.pendingAsync(this) { pending ->
+        if (isFinishing || isDestroyed || generation != pendingUpdateGeneration) return@pendingAsync
+        cachedPendingUpdate = pending
+        refreshUpdateActions?.invoke(pending != null)
+    }
     return featurePage(
         "Updates",
         if (BuildConfig.BUILD_TYPE == "dev") "Pull a Dev build from your paired laptop. No release or ADB connection is needed after initial setup."
@@ -222,12 +269,11 @@ internal fun MainActivity.buildUpdatesPage(): View {
 
 internal fun MainActivity.buildVolumePage(): View = featurePage(
     "System volume", "Control the default Linux audio output.",
-    panel(sectionTitle("Volume"), LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        listOf("− 5%" to "down", "+ 5%" to "up", "Mute" to "toggle_mute").forEach { (label, op) ->
-            addView(actionButton(label) { HandoverForegroundService.volume(op) }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-    }),
+    panel(sectionTitle("Volume"), buttonRow(
+        actionButton("− 5%") { HandoverForegroundService.volume("down") },
+        actionButton("+ 5%") { HandoverForegroundService.volume("up") },
+        actionButton("Mute") { HandoverForegroundService.volume("toggle_mute") },
+    )),
 )
 
 internal fun MainActivity.buildContactsPage(): View = featurePage(
@@ -239,7 +285,12 @@ internal fun MainActivity.buildContactsPage(): View = featurePage(
         },
         actionButton("Sync contacts now") {
             if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                HandoverForegroundService.syncContacts()
+                if (HandoverForegroundService.connectionState() == "connected") {
+                    HandoverForegroundService.syncContacts()
+                    toast("Contacts sync requested")
+                } else {
+                    toast("Connect to your laptop first")
+                }
             } else {
                 requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), MainActivity.CONTACTS_PERMISSION_REQUEST)
             }
@@ -262,6 +313,5 @@ internal fun MainActivity.buildContactsPage(): View = featurePage(
                     }
                 }
             }, "handover-contacts-dump").apply { isDaemon = true }.start()
-        },
-        actionButton("Send current clipboard to Linux") { HandoverForegroundService.sendClipboard() }),
+        }),
 )

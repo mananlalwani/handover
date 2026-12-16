@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
@@ -125,6 +126,7 @@ internal fun NativeTransport.streamOutboundFile(
     digest: java.security.MessageDigest? = null,
     beforeHeader: () -> Unit = {},
 ) {
+    extendConnectionWakeLock(TRANSFER_TIMEOUT_MS)
     context.contentResolver.openInputStream(uri)?.use { input ->
         withPairedOutput(session) { beforeHeader(); write(it, header) }
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
@@ -197,12 +199,14 @@ private fun NativeTransport.receiveRegularFile(input: BufferedInputStream, trans
     val destination = uniqueDestination(root, name)
     val temporary = File(root, ".${name}.${java.util.UUID.randomUUID()}.part")
     val deadline = inboundTransferDeadline()
+    val timeoutTracker = InboundTimeoutTracker(this, deadline)
     try {
         FileOutputStream(temporary).use { outputStream ->
-            copyTransferBytes(input, outputStream, size, "interrupted file transfer") {
-                checkInboundTransferDeadline(deadline)
-                configureInboundReadTimeout(deadline)
+            val buffered = BufferedOutputStream(outputStream, FILE_OUTPUT_BUFFER_BYTES)
+            copyTransferBytes(input, buffered, size, "interrupted file transfer") {
+                timeoutTracker.checkAndConfigure()
             }
+            buffered.flush()
             outputStream.fd.sync()
         }
         try {
@@ -244,6 +248,29 @@ internal fun copyTransferBytes(
 }
 
 internal class InboundTransferTimeout : java.io.IOException("inbound transfer deadline exceeded")
+
+internal const val FILE_OUTPUT_BUFFER_BYTES = 64 * 1024
+
+internal class InboundTimeoutTracker(
+    private val transport: NativeTransport,
+    private val deadlineNanos: Long,
+) {
+    private var lastConfiguredMs = SOCKET_READ_TIMEOUT_MS.toInt()
+    private var lastUpdateNanos = 0L
+
+    fun checkAndConfigure() {
+        val now = System.nanoTime()
+        if (transferDeadlineExpired(deadlineNanos, now)) throw InboundTransferTimeout()
+        val remainingMs = remainingTransferTimeoutMillis(deadlineNanos, now).toInt()
+        if (remainingMs < SOCKET_READ_TIMEOUT_MS.toInt() && remainingMs < lastConfiguredMs) {
+            if (lastUpdateNanos == 0L || now - lastUpdateNanos >= 1_000_000_000L || remainingMs <= 1_000) {
+                transport.socket?.soTimeout = remainingMs
+                lastConfiguredMs = remainingMs
+                lastUpdateNanos = now
+            }
+        }
+    }
+}
 
 internal fun NativeTransport.inboundTransferDeadline(): Long =
     System.nanoTime() + INBOUND_TRANSFER_TIMEOUT_MS * 1_000_000L
@@ -298,11 +325,12 @@ private fun NativeTransport.receiveClipboardFileWithinQuota(
         return
     }
     val deadline = inboundTransferDeadline()
+    val timeoutTracker = InboundTimeoutTracker(this, deadline)
     try {
-        context.contentResolver.openOutputStream(uri)?.use { output ->
+        context.contentResolver.openOutputStream(uri)?.use { rawOutput ->
+            val output = BufferedOutputStream(rawOutput, FILE_OUTPUT_BUFFER_BYTES)
             copyTransferBytes(input, output, size, "interrupted clipboard transfer") {
-                checkInboundTransferDeadline(deadline)
-                configureInboundReadTimeout(deadline)
+                timeoutTracker.checkAndConfigure()
             }
             output.flush()
         } ?: throw java.io.IOException("clipboard output unavailable")
@@ -340,12 +368,14 @@ private fun NativeTransport.receivePublicDownload(
         return
     }
     val deadline = inboundTransferDeadline()
+    val timeoutTracker = InboundTimeoutTracker(this, deadline)
     try {
-        resolver.openOutputStream(destination, "w")!!.use { output ->
+        resolver.openOutputStream(destination, "w")!!.use { rawOutput ->
+            val output = BufferedOutputStream(rawOutput, FILE_OUTPUT_BUFFER_BYTES)
             copyTransferBytes(input, output, size, "interrupted file transfer") {
-                checkInboundTransferDeadline(deadline)
-                configureInboundReadTimeout(deadline)
+                timeoutTracker.checkAndConfigure()
             }
+            output.flush()
         }
         resolver.update(destination, ContentValues().apply {
             put(MediaStore.Downloads.IS_PENDING, 0)
@@ -396,34 +426,51 @@ internal fun NativeTransport.notifyReceived(kind: String, value: String, url: St
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
     } else {
-        val update = file?.let { AppUpdater.inspectAndRemember(context, it) }
-        builder.setContentTitle(if (update != null) "${context.getString(R.string.app_name)} update ready" else "File received from $source")
-            .setContentText(if (update != null) "Version ${update.versionName.ifEmpty { update.versionCode.toString() }} · tap to install" else value)
-        if (file != null) {
-            val mime = context.contentResolver.getType(file)
+        val mime = file?.let {
+            context.contentResolver.getType(it)
                 ?: java.net.URLConnection.guessContentTypeFromName(value)
                 ?: "application/octet-stream"
-            val isApk = value.endsWith(".apk", ignoreCase = true) ||
+        } ?: "application/octet-stream"
+        val isApk = file != null && (
+            value.endsWith(".apk", ignoreCase = true) ||
                 mime.equals("application/vnd.android.package-archive", ignoreCase = true)
-            val intent = when {
-                update != null -> AppUpdater.installIntent(context, update)
-                isApk -> null
-                else -> Intent(Intent.ACTION_VIEW).setDataAndType(file, mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        if (file != null && isApk) {
+            val notificationId = (System.currentTimeMillis() and 0x7fffffff).toInt()
+            val appContext = context.applicationContext
+            AppUpdater.inspectAsync(appContext, file) { update ->
+                val apkBuilder = android.app.Notification.Builder(appContext, SHARE_CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setAutoCancel(true)
+                    .setContentTitle(if (update != null) "${appContext.getString(R.string.app_name)} update ready" else "File received from $source")
+                    .setContentText(if (update != null) "Version ${update.versionName.ifEmpty { update.versionCode.toString() }} · tap to install" else value)
+                if (update != null) {
+                    apkBuilder.setContentIntent(PendingIntent.getActivity(
+                        appContext, file.hashCode(), AppUpdater.installIntent(appContext, update),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ))
+                }
+                appContext.getSystemService(NotificationManager::class.java)
+                    .notify(notificationId, apkBuilder.build())
             }
-            if (!isApk && update == null && file.scheme == "content") {
+            return
+        }
+        builder.setContentTitle("File received from $source")
+            .setContentText(value)
+        if (file != null) {
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(file, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (file.scheme == "content") {
                 val chooser = PendingIntent.getActivity(context, file.hashCode(), receivedFileChooser(file, mime),
                     PendingIntent.FLAG_IMMUTABLE)
                 val action = android.app.Notification.Action.Builder(null, "Share", chooser)
                 if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
                 builder.addAction(action.build())
             }
-            if (intent != null) {
-                builder.setContentIntent(PendingIntent.getActivity(
-                    context, file.hashCode(), intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                ))
-            }
+            builder.setContentIntent(PendingIntent.getActivity(
+                context, file.hashCode(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ))
         }
     }
     manager.notify((System.currentTimeMillis() and 0x7fffffff).toInt(), builder.build())

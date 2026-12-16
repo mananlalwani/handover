@@ -79,59 +79,192 @@ impl Window {
         let model = self.model.borrow();
         let selected = self.selected.borrow().clone();
         let Some(device) = selected.as_ref().and_then(|id| model.devices.get(id)) else {
-            let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
-            panel.add_css_class("detail-list");
-            for device in model.devices.values() {
-                let button = gtk::Button::with_label(&device.name);
-                let weak = Rc::downgrade(self);
-                let id = device.id.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.select_device(Some(id.clone()));
-                        this.render();
-                    }
-                });
-                panel.append(&button);
-            }
-            self.body.append(&panel);
             if model.devices.is_empty() {
                 self.body.append(&empty(
                     "phone-symbolic",
                     "Connect your phone",
                     "Open Handover on Android, tap Pair desktop, then confirm the code in Devices & pairing.",
                 ));
+            } else {
+                let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                panel.add_css_class("detail-list");
+                for device in model.devices.values() {
+                    let button = gtk::Button::new();
+                    button.add_css_class("flat");
+                    button.add_css_class("settings-row");
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    row.append(&gtk::Image::from_icon_name("phone-symbolic"));
+                    let labels = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                    labels.set_hexpand(true);
+                    labels.append(&text(&device.name, "card-title"));
+                    labels.append(&text(
+                        if model.ready(&device.id) {
+                            "Online"
+                        } else {
+                            "Offline"
+                        },
+                        "card-subtitle",
+                    ));
+                    row.append(&labels);
+                    row.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+                    button.set_child(Some(&row));
+                    button.update_property(&[gtk::accessible::Property::Label(&device.name)]);
+                    let weak = Rc::downgrade(self);
+                    let id = device.id.clone();
+                    button.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.select_device(Some(id.clone()));
+                            this.render();
+                        }
+                    });
+                    panel.append(&button);
+                }
+                self.body.append(&panel);
             }
             return;
         };
-        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        let ready = model.ready(&device.id);
+        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         hero.add_css_class("phone-identity");
         let icon = gtk::Image::from_icon_name("phone-symbolic");
-        icon.set_pixel_size(40);
+        icon.set_pixel_size(32);
+        icon.set_valign(gtk::Align::Center);
         hero.append(&icon);
-        let labels = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        labels.append(&text(&device.name, "device-heading"));
-        labels.append(&text(
-            if model.ready(&device.id) {
-                "Connected to this computer"
-            } else {
-                "Offline · Open Handover on the phone to reconnect"
-            },
-            "card-subtitle",
-        ));
-        hero.append(&labels);
+        let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        labels.set_valign(gtk::Align::Center);
         labels.set_hexpand(true);
+        labels.append(&text(&device.name, "device-heading"));
+        let status_copy = if ready {
+            if let Some(battery) = device.battery {
+                format!(
+                    "Connected · {}%{}",
+                    battery.percentage(),
+                    if battery.charging { " charging" } else { "" }
+                )
+            } else {
+                "Connected".to_owned()
+            }
+        } else {
+            "Offline · Open Handover on the phone to reconnect".to_owned()
+        };
+        labels.append(&text(&status_copy, "card-subtitle"));
+        hero.append(&labels);
+        let hero_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        hero_actions.set_valign(gtk::Align::Center);
         let view = self.button(
             "View phone screen",
-            model.ready(&device.id),
+            ready,
             Request::ViewPhoneScreen(device.id.clone()),
         );
         view.set_tooltip_text(Some(
             "Request a read-only screen view. Your phone asks for approval before sharing.",
         ));
-        view.set_valign(gtk::Align::Center);
         view.add_css_class("suggested-action");
-        hero.append(&view);
+        hero_actions.append(&view);
+        hero.append(&hero_actions);
         self.body.append(&hero);
+
+        // Quiet Now Playing row when the selected phone has an active media session.
+        if let Some(session) = model
+            .media
+            .values()
+            .filter(|m| m.id.device_id == device.id)
+            .max_by_key(|m| m.playback == PlaybackState::Playing)
+        {
+            let playing = session.playback == PlaybackState::Playing;
+            let glance = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            glance.add_css_class("detail-list");
+            glance.add_css_class("settings-row");
+            let art_icon = gtk::Image::from_icon_name("multimedia-player-symbolic");
+            art_icon.add_css_class("dim-label");
+            glance.append(&art_icon);
+            let info = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            info.set_hexpand(true);
+            let title_text = session
+                .title
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(&session.application);
+            let title_lbl = text(title_text, "row-title");
+            title_lbl.set_wrap(false);
+            title_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            info.append(&title_lbl);
+            let artist = session.artist.as_deref().filter(|a| !a.is_empty());
+            let app = (!session.application.is_empty()).then_some(session.application.as_str());
+            let subtitle = match (artist, app) {
+                (Some(a), Some(p)) => format!("{a} · {p}"),
+                (Some(a), None) => a.to_owned(),
+                (None, Some(p)) => p.to_owned(),
+                (None, None) => if playing { "Playing" } else { "Paused" }.to_owned(),
+            };
+            let sub_lbl = text(&subtitle, "card-subtitle");
+            sub_lbl.set_wrap(false);
+            sub_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            info.append(&sub_lbl);
+            glance.append(&info);
+            let controls = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+            controls.set_valign(gtk::Align::Center);
+            for (icon_name, tooltip, cmd) in [
+                (
+                    "media-skip-backward-symbolic",
+                    "Previous track",
+                    MediaCommand::Previous {
+                        id: session.id.clone(),
+                    },
+                ),
+                (
+                    if playing {
+                        "media-playback-pause-symbolic"
+                    } else {
+                        "media-playback-start-symbolic"
+                    },
+                    if playing { "Pause" } else { "Play" },
+                    if playing {
+                        MediaCommand::Pause {
+                            id: session.id.clone(),
+                        }
+                    } else {
+                        MediaCommand::Play {
+                            id: session.id.clone(),
+                        }
+                    },
+                ),
+                (
+                    "media-skip-forward-symbolic",
+                    "Next track",
+                    MediaCommand::Next {
+                        id: session.id.clone(),
+                    },
+                ),
+            ] {
+                let btn = gtk::Button::from_icon_name(icon_name);
+                btn.add_css_class("flat");
+                btn.set_tooltip_text(Some(tooltip));
+                btn.set_sensitive(ready && !self.busy());
+                let weak = Rc::downgrade(self);
+                btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade()
+                        && !this.busy()
+                    {
+                        this.request(Request::Media(cmd.clone()));
+                    }
+                });
+                controls.append(&btn);
+            }
+            let open_media = gtk::Button::from_icon_name("go-next-symbolic");
+            open_media.add_css_class("flat");
+            open_media.set_tooltip_text(Some("Open Media"));
+            let weak = Rc::downgrade(self);
+            open_media.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.navigate(Page::Media);
+                }
+            });
+            controls.append(&open_media);
+            glance.append(&controls);
+            self.body.append(&glance);
+        }
+
         let tools = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .min_children_per_line(1)
@@ -140,8 +273,14 @@ impl Window {
             .row_spacing(12)
             .build();
         for (title, actions) in [
-            ("Send to phone", self.share_actions(&device.id)),
-            ("Capture on phone", self.capture_actions(&device.id)),
+            (
+                "Send to phone",
+                self.share_actions(&device.id).upcast::<gtk::Widget>(),
+            ),
+            (
+                "Capture on phone",
+                self.capture_actions(&device.id).upcast::<gtk::Widget>(),
+            ),
         ] {
             let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
             group.append(&text(title, "list-heading"));
@@ -150,10 +289,16 @@ impl Window {
         }
         self.body.append(&tools);
         self.body.append(&text("Device controls", "list-heading"));
-        self.body.append(&self.phone_controls(&device.id));
+        let controls = self.phone_primary_controls(&device.id);
+        let secondary = self.phone_secondary_controls(&device.id);
+        while let Some(row) = secondary.first_child() {
+            secondary.remove(&row);
+            controls.append(&row);
+        }
+        self.body.append(&controls);
         self.body.append(&self.remote_input(&device.id));
     }
-    fn share_actions(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
+    fn share_actions(self: &Rc<Self>, id: &DeviceId) -> gtk::FlowBox {
         let model = self.model.borrow();
         let ready = model.ready(id);
         let files = ready
@@ -161,7 +306,13 @@ impl Window {
                 .devices
                 .get(id)
                 .is_some_and(|d| d.capabilities.contains(&Capability::FileTransfer));
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .column_spacing(4)
+            .row_spacing(4)
+            .build();
         for (label, icon, kind) in [
             ("Send file", "folder-open-symbolic", 0),
             ("Send link", "insert-link-symbolic", 1),
@@ -198,15 +349,63 @@ impl Window {
         let previous = self.notification_rows.take();
         let model = self.model.borrow();
         let query = self.search.text().to_lowercase();
-        let mut notes = model
+        let all_device_notes: Vec<_> = model
             .notifications
             .values()
+            .filter(|n| self.matches_device(&n.id.device_id))
+            .collect();
+        let mut app_names: Vec<String> = all_device_notes
+            .iter()
+            .filter(|n| !n.app_name.is_empty())
+            .map(|n| n.app_name.clone())
+            .collect();
+        app_names.sort();
+        app_names.dedup();
+        if app_names.len() > 1 {
+            let filter_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            filter_bar.add_css_class("app-filter-bar");
+            let all_btn = gtk::Button::with_label("All");
+            all_btn.add_css_class("flat");
+            all_btn.add_css_class("filter-chip");
+            if query.is_empty() {
+                all_btn.add_css_class("selected");
+            }
+            let weak = Rc::downgrade(self);
+            all_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.search.set_text("");
+                }
+            });
+            filter_bar.append(&all_btn);
+            for app in app_names.iter().take(6) {
+                let chip = gtk::Button::with_label(app);
+                chip.add_css_class("flat");
+                chip.add_css_class("filter-chip");
+                if query == app.to_lowercase() {
+                    chip.add_css_class("selected");
+                }
+                let weak = Rc::downgrade(self);
+                let target = app.clone();
+                chip.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        if this.search.text().eq_ignore_ascii_case(&target) {
+                            this.search.set_text("");
+                        } else {
+                            this.search.set_text(&target);
+                        }
+                    }
+                });
+                filter_bar.append(&chip);
+            }
+            self.body.append(&filter_bar);
+        }
+        let mut notes = all_device_notes
+            .into_iter()
             .filter(|n| {
-                self.matches_device(&n.id.device_id)
-                    && (query.is_empty()
-                        || format!("{} {} {}", n.app_name, n.title, n.body)
-                            .to_lowercase()
-                            .contains(&query))
+                query.is_empty()
+                    || format!("{} {} {}", n.app_name, n.title, n.body)
+                        .to_lowercase()
+                        .contains(&query)
             })
             .collect::<Vec<_>>();
         notes.sort_by(|a, b| (&a.app_name, &a.id).cmp(&(&b.app_name, &b.id)));
@@ -379,36 +578,40 @@ impl Window {
             ));
         }
     }
+    pub(super) fn prompt_phone_capture(self: &Rc<Self>, device: DeviceId, scan: bool) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Save phone capture in…")
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |result| {
+                if let (Some(this), Ok(folder)) = (weak.upgrade(), result) {
+                    if let Some(path) = folder
+                        .path()
+                        .and_then(|p| p.into_os_string().into_string().ok())
+                    {
+                        this.request(Request::Capture(device, path, scan));
+                    } else {
+                        this.transient_notice("Choose a local folder.");
+                    }
+                }
+            },
+        );
+    }
     fn capture_actions(self: &Rc<Self>, id: &DeviceId) -> gtk::Box {
         let capture = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         for (label, scan) in [("Take photo…", false), ("Scan document…", true)] {
             let button = gtk::Button::with_label(label);
+            button.add_css_class("share-action");
             button.set_sensitive(self.model.borrow().ready(id) && !self.busy());
             let weak = Rc::downgrade(self);
             let device = id.clone();
             button.connect_clicked(move |_| {
-                let Some(this) = weak.upgrade() else { return };
-                let dialog = gtk::FileDialog::builder()
-                    .title("Save phone capture in…")
-                    .build();
-                let device = device.clone();
-                let weak = weak.clone();
-                dialog.select_folder(
-                    Some(&this.window),
-                    None::<&gio::Cancellable>,
-                    move |result| {
-                        if let (Some(this), Ok(folder)) = (weak.upgrade(), result) {
-                            if let Some(path) = folder
-                                .path()
-                                .and_then(|p| p.into_os_string().into_string().ok())
-                            {
-                                this.request(Request::Capture(device, path, scan));
-                            } else {
-                                this.transient_notice("Choose a local folder.");
-                            }
-                        }
-                    },
-                );
+                if let Some(this) = weak.upgrade() {
+                    this.prompt_phone_capture(device.clone(), scan);
+                }
             });
             button.set_tooltip_text(Some(if scan {
                 "Choose where to save the PDF, then scan and review pages on the phone."
@@ -478,8 +681,9 @@ impl Window {
                     &progress.device_id,
                     "Sending".into(),
                     format!(
-                        "{} of {} bytes · Awaiting confirmation",
-                        progress.bytes_sent, progress.total_bytes
+                        "{} of {} · Awaiting confirmation",
+                        transfer_size(progress.bytes_sent),
+                        transfer_size(progress.total_bytes)
                     ),
                 ),
                 TransferActivityEvent::Result { result } => (
@@ -510,9 +714,11 @@ impl Window {
                         } => (
                             "Checking source",
                             format!(
-                                "{basename} · {}{} bytes checked",
-                                processed_bytes,
-                                total_bytes.map(|n| format!(" of {n}")).unwrap_or_default()
+                                "{basename} · {}{} checked",
+                                transfer_size(*processed_bytes),
+                                total_bytes
+                                    .map(|n| format!(" of {}", transfer_size(n)))
+                                    .unwrap_or_default()
                             ),
                         ),
                         FileDownloadState::Receiving => {
@@ -584,8 +790,12 @@ impl Window {
                 let mut progress = Vec::new();
                 if p.total_bytes.is_some() || p.received_bytes > 0 {
                     progress.push(match p.total_bytes {
-                        Some(total) => format!("{} / {} bytes", p.received_bytes, total),
-                        None => format!("{} bytes", p.received_bytes),
+                        Some(total) => format!(
+                            "{} / {}",
+                            transfer_size(p.received_bytes),
+                            transfer_size(total)
+                        ),
+                        None => transfer_size(p.received_bytes),
                     });
                 }
                 if p.total_files.is_some() || p.completed_files > 0 {
@@ -597,12 +807,7 @@ impl Window {
                 if !progress.is_empty() {
                     card.append(&text(&progress.join(" · "), "card-subtitle"));
                 }
-                if let FileDownloadState::Paused { reason } = &download.state {
-                    card.append(&text(
-                        &format!("Paused: {}", super::download_failure(*reason)),
-                        "card-subtitle",
-                    ));
-                }
+                let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 for control in [DownloadControl::Resume, DownloadControl::Cancel] {
                     if download.controls.contains(&control) {
                         let label = if control == DownloadControl::Resume {
@@ -628,8 +833,11 @@ impl Window {
                                 ));
                             }
                         });
-                        card.append(&button);
+                        actions.append(&button);
                     }
+                }
+                if actions.first_child().is_some() {
+                    card.append(&actions);
                 }
             }
             // Paths are not opened automatically. The user chooses whether to reveal a received file.
@@ -641,6 +849,7 @@ impl Window {
                     },
             } = &item.event
             {
+                let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 let file = std::path::Path::new(path);
                 if file
                     .extension()
@@ -676,21 +885,21 @@ impl Window {
                             .default_width(720)
                             .default_height(440)
                             .build();
+                        window.add_css_class("control");
                         if !file.path().is_some_and(|path| {
                             path.symlink_metadata().is_ok_and(|meta| meta.is_file())
                         }) {
-                            window.set_child(Some(&gtk::Label::new(Some(
-                                "This file is no longer available.",
-                            ))));
+                            window
+                                .set_child(Some(&media_error("This file is no longer available.")));
                             window.present();
                             return;
                         }
                         let stream = gtk::MediaFile::for_file(&file);
                         let video = gtk::Video::for_media_stream(Some(&stream));
                         video.set_vexpand(true);
-                        let error = gtk::Label::new(Some(
+                        let error = media_error(
                             "Playback unavailable. Check the file and installed codecs.",
-                        ));
+                        );
                         error.set_visible(false);
                         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
                         content.append(&video);
@@ -707,7 +916,7 @@ impl Window {
                             glib::Propagation::Proceed
                         });
                     });
-                    card.append(&play);
+                    actions.append(&play);
                 }
                 let path = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
                 if let Some(path) = path {
@@ -719,7 +928,10 @@ impl Window {
                             None::<&gio::AppLaunchContext>,
                         );
                     });
-                    card.append(&open);
+                    actions.append(&open);
+                }
+                if actions.first_child().is_some() {
+                    card.append(&actions);
                 }
             }
             if let TransferActivityEvent::Download {
@@ -772,23 +984,40 @@ impl Window {
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("send", "Send");
         dialog.set_close_response("cancel");
-        dialog.set_default_response(Some("cancel"));
+        dialog.set_default_response(Some("send"));
+        dialog.set_response_appearance("send", adw::ResponseAppearance::Suggested);
         let entry = gtk::Entry::new();
         entry.set_placeholder_text(Some(if kind == 0 {
             "https://…"
         } else {
             "Text to send to your phone"
         }));
-        entry.set_margin_start(20);
-        entry.set_margin_end(20);
-        entry.set_margin_top(20);
-        entry.set_margin_bottom(20);
-        dialog.set_extra_child(Some(&entry));
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_start(20);
+        content.set_margin_end(20);
+        content.set_margin_top(20);
+        content.set_margin_bottom(20);
+        let error = text(
+            "Device disconnected. Reconnect before sending.",
+            "transfer-error",
+        );
+        error.set_visible(false);
+        content.append(&entry);
+        content.append(&error);
+        dialog.set_extra_child(Some(&content));
         dialog.set_response_enabled("send", false);
         let weak_dialog = dialog.downgrade();
         entry.connect_changed(move |entry| {
             if let Some(dialog) = weak_dialog.upgrade() {
                 dialog.set_response_enabled("send", !entry.text().trim().is_empty());
+            }
+        });
+        let weak_dialog = dialog.downgrade();
+        entry.connect_activate(move |entry| {
+            if !entry.text().trim().is_empty()
+                && let Some(dialog) = weak_dialog.upgrade()
+            {
+                dialog.response("send");
             }
         });
         if kind == 1 {
@@ -817,9 +1046,8 @@ impl Window {
                     return;
                 }
                 if !this.model.borrow().ready(&id) {
-                    entry.set_placeholder_text(Some(
-                        "Device disconnected. Reconnect before sending.",
-                    ));
+                    error.set_visible(true);
+                    entry.grab_focus();
                     return;
                 }
                 this.request(if kind == 0 {
@@ -900,17 +1128,25 @@ impl Window {
                     label.set_selectable(true);
                     row.append(&label);
                     let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+                    copy.set_valign(gtk::Align::Center);
                     copy.set_tooltip_text(Some("Copy"));
                     copy.update_property(&[gtk::accessible::Property::Label("Copy address")]);
                     copy.add_css_class("flat");
                     let value = address.clone();
                     let clipboard = this.window.clipboard();
-                    copy.connect_clicked(move |_| clipboard.set_text(&value));
+                    let weak = Rc::downgrade(this);
+                    copy.connect_clicked(move |_| {
+                        clipboard.set_text(&value);
+                        if let Some(this) = weak.upgrade() {
+                            this.transient_notice("Copied to clipboard");
+                        }
+                    });
                     row.append(&copy);
                     if contact.phones.contains(address)
                         && let Some(number) = dial_number(address)
                     {
                         let call = gtk::Button::with_label("Call…");
+                        call.set_valign(gtk::Align::Center);
                         call.set_sensitive(
                             model.ready(&contact.device_id)
                                 && model
@@ -929,6 +1165,18 @@ impl Window {
                             }
                         });
                         row.append(&call);
+                        let msg = gtk::Button::from_icon_name("user-available-symbolic");
+                        msg.set_valign(gtk::Align::Center);
+                        msg.add_css_class("flat");
+                        msg.set_tooltip_text(Some("Open Messages"));
+                        msg.update_property(&[gtk::accessible::Property::Label("Open Messages")]);
+                        let weak = Rc::downgrade(this);
+                        msg.connect_clicked(move |_| {
+                            if let Some(this) = weak.upgrade() {
+                                this.launch_messages();
+                            }
+                        });
+                        row.append(&msg);
                     }
                     card.append(&row);
                 }
@@ -973,11 +1221,10 @@ impl Window {
         {
             count += 1;
             let panel = gtk::Box::new(gtk::Orientation::Vertical, 18);
-            panel.add_css_class("device-panel");
+            panel.add_css_class("card");
             let header = gtk::Box::new(gtk::Orientation::Horizontal, 16);
             let icon = gtk::Image::from_icon_name("audio-x-generic-symbolic");
             icon.set_pixel_size(32);
-            icon.add_css_class("device-icon");
             header.append(&icon);
             let identity = gtk::Box::new(gtk::Orientation::Vertical, 5);
             identity.set_hexpand(true);
@@ -1033,7 +1280,11 @@ impl Window {
             } else if session.controls.contains(&MediaControl::PlayPause) {
                 commands.push((
                     "Play / pause",
-                    "media-playback-start-symbolic",
+                    if session.playback == PlaybackState::Playing {
+                        "media-playback-pause-symbolic"
+                    } else {
+                        "media-playback-start-symbolic"
+                    },
                     MediaCommand::PlayPause {
                         id: session.id.clone(),
                     },
@@ -1126,6 +1377,7 @@ impl Window {
                 false,
                 Request::Pair(peer.id.clone(), peer.code.clone()),
             );
+            approve.set_halign(gtk::Align::Start);
             approve.add_css_class("suggested-action");
             let weak = approve.downgrade();
             let enabled = model.connected && !self.busy();
@@ -1254,6 +1506,14 @@ impl Window {
                     ));
                 }
             });
+            let save = save_name.downgrade();
+            name.connect_activate(move |_| {
+                if let Some(button) = save.upgrade()
+                    && button.is_sensitive()
+                {
+                    button.emit_clicked();
+                }
+            });
             name_actions.append(&save_name);
             let reset_name = gtk::Button::with_label("Use phone name");
             reset_name.set_sensitive(model.connected && !self.busy());
@@ -1266,6 +1526,8 @@ impl Window {
             name_actions.append(&reset_name);
             card.append(&name_actions);
             let forget = gtk::Button::with_label("Forget device…");
+            forget.set_halign(gtk::Align::Start);
+            forget.add_css_class("destructive-action");
             forget.set_sensitive(model.connected && !self.busy());
             let weak = Rc::downgrade(self);
             let id = peer.id.clone();
@@ -1302,7 +1564,17 @@ impl Window {
         }
         self.desktop_tools();
         let help = gtk::Expander::new(Some("Phone not finding this computer?"));
-        help.set_child(Some(&text("Connect both devices to the same network. On the phone, enter this computer's address with port 24837.","card-subtitle")));
+        let instructions: String = model
+            .pairing_info
+            .as_ref()
+            .and_then(|info| info.endpoints.first())
+            .map_or_else(
+                || "Connect both devices to the same network. On the phone, enter this computer's address with port 24837.".into(),
+                |endpoint| format!("Connect both devices to the same network. On the phone, enter {endpoint}."),
+            );
+        let instructions = text(&instructions, "card-subtitle");
+        instructions.set_selectable(true);
+        help.set_child(Some(&instructions));
         self.body.append(&help);
     }
 }
@@ -1319,7 +1591,20 @@ pub(super) fn failure(value: ShareFailure) -> &'static str {
     }
 }
 
-fn toolbar_text(value: &str, class: &str) -> gtk::Label {
+fn transfer_size(bytes: u64) -> String {
+    glib::format_size_full(bytes, glib::FormatSizeFlags::IEC_UNITS).into()
+}
+
+fn media_error(message: &str) -> gtk::Label {
+    let label = text(message, "transfer-error");
+    label.set_margin_start(16);
+    label.set_margin_end(16);
+    label.set_margin_top(12);
+    label.set_margin_bottom(12);
+    label
+}
+
+pub(super) fn toolbar_text(value: &str, class: &str) -> gtk::Label {
     let label = text(value, class);
     label.set_wrap(false);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);

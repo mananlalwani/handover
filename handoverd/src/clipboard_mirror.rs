@@ -155,6 +155,7 @@ async fn read_mirror_bundle() -> Option<(String, Option<String>, Option<String>)
 }
 
 pub(crate) async fn run(mirror: Arc<Mirror>, state: Arc<RwLock<crate::state::StateStore>>) {
+    use tokio::io::{AsyncBufReadExt, BufReader};
     let mut enabled = mirror.enabled.subscribe();
     let mut connected = mirror.connected.subscribe();
     loop {
@@ -170,54 +171,90 @@ pub(crate) async fn run(mirror: Arc<Mirror>, state: Arc<RwLock<crate::state::Sta
             }
             continue;
         }
+        // Prefer event-driven Wayland clipboard watching (`wl-paste --watch`)
+        // to avoid waking the CPU every 3 seconds when idle.
+        let watcher = tokio::process::Command::new("wl-paste")
+            .args(["--watch", "echo", "x"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn();
+        if let Ok(mut child) = watcher
+            && let Some(stdout) = child.stdout.take()
+        {
+            let mut lines = BufReader::new(stdout).lines();
+            loop {
+                let next = tokio::select! {
+                    _ = enabled.changed() => break,
+                    _ = connected.changed() => break,
+                    line = lines.next_line() => line,
+                };
+                match next {
+                    Ok(Some(_)) => sync_once(&mirror, &state).await,
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            if *enabled.borrow() && *connected.borrow() {
+                tokio::select! {
+                    _ = enabled.changed() => {}
+                    _ = connected.changed() => {}
+                    _ = tokio::time::sleep(POLL_INTERVAL) => {}
+                }
+            }
+            continue;
+        }
         tokio::select! {
             _ = enabled.changed() => continue,
             _ = connected.changed() => continue,
             _ = tokio::time::sleep(POLL_INTERVAL) => {}
         }
-        let Some((text, html, uri)) = read_mirror_bundle().await else {
-            continue;
-        };
-        if !mirror.enabled() {
-            continue;
-        }
-        let Some(hash) = mirror.check(&text, &html, &uri) else {
-            continue;
-        };
-        let peers: Vec<String> = state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .devices()
-            .into_iter()
-            .filter(|device| {
-                device.connected && device.paired && device.id.as_str().starts_with("native:")
-            })
-            .map(|device| {
-                device
-                    .id
-                    .as_str()
-                    .strip_prefix("native:")
-                    .unwrap_or_default()
-                    .to_owned()
-            })
-            .collect();
-        let mut forwarded = false;
-        if let Some(native) = crate::native_backend() {
-            for peer in &peers {
-                if native
-                    .clipboard_set(peer, &text, html.clone(), uri.clone())
-                    .is_ok()
-                {
-                    forwarded = true;
-                }
+        sync_once(&mirror, &state).await;
+    }
+}
+
+async fn sync_once(mirror: &Arc<Mirror>, state: &Arc<RwLock<crate::state::StateStore>>) {
+    let Some((text, html, uri)) = read_mirror_bundle().await else {
+        return;
+    };
+    if !mirror.enabled() {
+        return;
+    }
+    let Some(hash) = mirror.check(&text, &html, &uri) else {
+        return;
+    };
+    let peers: Vec<String> = state
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .devices()
+        .into_iter()
+        .filter(|device| {
+            device.connected && device.paired && device.id.as_str().starts_with("native:")
+        })
+        .map(|device| {
+            device
+                .id
+                .as_str()
+                .strip_prefix("native:")
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    let mut forwarded = false;
+    if let Some(native) = crate::native_backend() {
+        for peer in &peers {
+            if native
+                .clipboard_set(peer, &text, html.clone(), uri.clone())
+                .is_ok()
+            {
+                forwarded = true;
             }
         }
-        if forwarded {
-            mirror.note_forwarded(hash);
-        }
-        // When nothing forwards, the hash stays unrecorded so a later poll
-        // retries once a phone is reachable. The phone's applied/rejected
-        // result arrives as its own device command event.
+    }
+    if forwarded {
+        mirror.note_forwarded(hash);
     }
 }
 

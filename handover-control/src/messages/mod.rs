@@ -110,5 +110,7 @@ pub(crate) fn run(args: &[String]) -> gtk::glib::ExitCode {
     application.set_accels_for_action("win.next", &["<Alt>Down"]);
     application.set_accels_for_action("win.back-context", &["<Alt>Left"]);
     application.set_accels_for_action("win.select-messages", &["<Control><Shift>m"]);
+    application.set_accels_for_action("win.new-conversation", &["<Control>n"]);
+    application.set_accels_for_action("win.preferences", &["<Control>comma"]);
     application.run_with_args(args)
 }

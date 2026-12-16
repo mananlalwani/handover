@@ -236,6 +236,7 @@ impl Route {
 
     fn restore_mutes(&mut self, sinks: &[Sink]) -> io::Result<()> {
         let names: Vec<_> = self.journal.muted.keys().cloned().collect();
+        let mut dirty = false;
         for name in names {
             let saved = &self.journal.muted[&name];
             if sinks
@@ -245,6 +246,9 @@ impl Route {
                 self.run(&["set-sink-mute", &name, if saved.mute { "1" } else { "0" }])?;
             }
             self.journal.muted.remove(&name);
+            dirty = true;
+        }
+        if dirty {
             self.save()?;
         }
         Ok(())
@@ -357,6 +361,7 @@ impl Route {
                 sink.name == self.journal.sink && sink.owner_module == Some(self.journal.module)
             })
             .ok_or_else(|| io::Error::other("phone output disappeared"))?;
+        let mut dirty = false;
         let exclusive = self.settings.output == AudioOutputMode::Phone
             && self.settings.source == AudioSourceSelection::All;
         if exclusive {
@@ -377,7 +382,7 @@ impl Route {
                             mute: sink.mute,
                         },
                     );
-                    self.save()?;
+                    dirty = true;
                 }
                 if !sink.mute {
                     self.run(&["set-sink-mute", &sink.name, "1"])?;
@@ -398,7 +403,7 @@ impl Route {
                 .any(|input| input.index == *index && input.matches(saved))
         });
         if self.journal.inputs.len() != saved_count {
-            self.save()?;
+            dirty = true;
         }
         for input in inputs {
             if input.is_mirror(self.journal.mirror.as_ref()) {
@@ -419,7 +424,7 @@ impl Route {
                     self.run(&["move-sink-input", &input.index.to_string(), &destination])?;
                 }
                 if self.journal.inputs.remove(&input.index).is_some() {
-                    self.save()?;
+                    dirty = true;
                 }
                 continue;
             }
@@ -437,7 +442,7 @@ impl Route {
                     application: Some(input.application().id),
                 },
             );
-            self.save()?;
+            dirty = true;
             if self
                 .run(&[
                     "move-sink-input",
@@ -450,8 +455,14 @@ impl Route {
                     .iter()
                     .any(|current| current.index == input.index && current.client == input.client)
             {
+                if dirty {
+                    let _ = self.save();
+                }
                 return Err(io::Error::other("could not route app audio"));
             }
+        }
+        if dirty {
+            self.save()?;
         }
         Ok(())
     }

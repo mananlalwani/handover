@@ -186,13 +186,71 @@ impl LiveState {
         replace: bool,
     ) -> Result<(), ProbeError> {
         self.apply_capabilities(records);
-        let mut known = if replace {
-            Vec::new()
-        } else {
-            self.known.clone()
+        if replace {
+            let mut known = Vec::with_capacity(records.len());
+            merge(&mut known, records)?;
+            self.known = known;
+            return Ok(());
+        }
+        // Validate count and total serialized byte budget before mutating self.known.
+        struct CountingWriter(usize);
+        impl std::io::Write for CountingWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 += buf.len();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let json_len = |record: &Conversation| -> Result<usize, ProbeError> {
+            let mut counter = CountingWriter(0);
+            serde_json::to_writer(&mut counter, record).map_err(|_| ProbeError::NativeError)?;
+            Ok(counter.0)
         };
-        merge(&mut known, records)?;
-        self.known = known;
+        let mut index = std::collections::HashMap::<
+            &handover_core::messaging::ConversationId,
+            usize,
+        >::with_capacity(self.known.len());
+        let mut total_size = 0usize;
+        for (pos, existing) in self.known.iter().enumerate() {
+            index.insert(&existing.id, pos);
+            total_size = total_size.saturating_add(json_len(existing)?);
+        }
+        let mut new_count = 0usize;
+        let mut seen_new = std::collections::HashSet::new();
+        for record in records.iter() {
+            if let Some(&pos) = index.get(&record.id) {
+                total_size = total_size.saturating_sub(json_len(&self.known[pos])?);
+                total_size = total_size.saturating_add(json_len(record)?);
+            } else {
+                if seen_new.insert(&record.id) {
+                    new_count += 1;
+                    if self.known.len() + new_count > 10_000 {
+                        return Err(ProbeError::SessionProtocol(SessionError::PaginationLimit));
+                    }
+                }
+                total_size = total_size.saturating_add(json_len(record)?);
+            }
+            if total_size > 16 * 1024 * 1024 {
+                return Err(ProbeError::SessionProtocol(SessionError::PaginationLimit));
+            }
+        }
+        let mut owned_index = std::collections::HashMap::<
+            handover_core::messaging::ConversationId,
+            usize,
+        >::with_capacity(self.known.len() + new_count);
+        for (pos, existing) in self.known.iter().enumerate() {
+            owned_index.insert(existing.id.clone(), pos);
+        }
+        for record in records.iter() {
+            if let Some(&pos) = owned_index.get(&record.id) {
+                self.known[pos] = record.clone();
+            } else {
+                owned_index.insert(record.id.clone(), self.known.len());
+                self.known.push(record.clone());
+            }
+        }
         Ok(())
     }
 
@@ -205,21 +263,39 @@ impl LiveState {
 }
 
 fn merge(known: &mut Vec<Conversation>, records: &[Conversation]) -> Result<(), ProbeError> {
+    struct CountingWriter(usize);
+    impl std::io::Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut index =
+        std::collections::HashMap::<handover_core::messaging::ConversationId, usize>::with_capacity(
+            known.len() + records.len(),
+        );
+    for (pos, existing) in known.iter().enumerate() {
+        index.insert(existing.id.clone(), pos);
+    }
     for record in records {
-        if let Some(previous) = known.iter_mut().find(|previous| previous.id == record.id) {
-            *previous = record.clone();
+        if let Some(&pos) = index.get(&record.id) {
+            known[pos] = record.clone();
         } else {
             if known.len() >= 10_000 {
                 return Err(ProbeError::SessionProtocol(SessionError::PaginationLimit));
             }
+            index.insert(record.id.clone(), known.len());
             known.push(record.clone());
         }
     }
     let mut size = 0usize;
     for record in known {
-        size += serde_json::to_vec(record)
-            .map_err(|_| ProbeError::NativeError)?
-            .len();
+        let mut counter = CountingWriter(0);
+        serde_json::to_writer(&mut counter, record).map_err(|_| ProbeError::NativeError)?;
+        size += counter.0;
         if size > 16 * 1024 * 1024 {
             return Err(ProbeError::SessionProtocol(SessionError::PaginationLimit));
         }

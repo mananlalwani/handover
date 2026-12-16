@@ -26,15 +26,47 @@ struct Config {
     endpoint: String,
 }
 
+type DirectRcsIndex = std::collections::HashMap<String, Option<(String, String)>>;
+
+fn build_direct_rcs_index(records: &[Conversation]) -> DirectRcsIndex {
+    let mut index = DirectRcsIndex::new();
+    for conversation in records {
+        if conversation.kind != ConversationKind::Direct
+            || conversation.transport != TransportKind::Rcs
+        {
+            continue;
+        }
+        let mut peers = conversation
+            .participants
+            .iter()
+            .filter(|participant| !participant.is_self);
+        let Some(peer) = peers.next() else {
+            continue;
+        };
+        if peers.next().is_some() {
+            continue;
+        }
+        let Some(address) = peer.address.as_deref() else {
+            continue;
+        };
+        let entry = (conversation.id.local_id.clone(), peer.local_id.clone());
+        index
+            .entry(address.to_owned())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(entry));
+    }
+    index
+}
+
 pub(crate) struct Context {
     settings: watch::Sender<Option<Config>>,
-    conversations: watch::Sender<Vec<Conversation>>,
+    conversations: watch::Sender<std::sync::Arc<DirectRcsIndex>>,
 }
 impl Default for Context {
     fn default() -> Self {
         Self {
             settings: watch::channel(None).0,
-            conversations: watch::channel(Vec::new()).0,
+            conversations: watch::channel(std::sync::Arc::new(DirectRcsIndex::new())).0,
         }
     }
 }
@@ -54,7 +86,8 @@ impl Context {
         }
     }
     pub(crate) fn conversations(&self, records: &[Conversation]) {
-        self.conversations.send_replace(records.to_vec());
+        self.conversations
+            .send_replace(std::sync::Arc::new(build_direct_rcs_index(records)));
     }
     pub(crate) async fn run(
         &self,
@@ -455,6 +488,7 @@ fn typing(record: &crate::receive::ReceiveRecord) -> Result<Option<TypingEvent>,
     }))
 }
 
+#[cfg(test)]
 fn bind<'a>(known: &'a [Conversation], sender: &str) -> Option<(&'a str, &'a str)> {
     let mut matches = known
         .iter()
@@ -501,7 +535,7 @@ async fn receive(
     transport: &Transport,
     config: &Config,
     registration: &Registration,
-    known: watch::Receiver<Vec<Conversation>>,
+    known: watch::Receiver<std::sync::Arc<DirectRcsIndex>>,
     events: &mpsc::Sender<LiveOutput>,
     active: &mut BTreeMap<String, (String, tokio::time::Instant)>,
 ) -> Result<(), ProbeError> {
@@ -547,7 +581,10 @@ async fn receive(
                         diagnostic(events, HelperDiagnostic::TypingReceiveOpen).await?;
                         continue;
                     };
-                    let binding = bind(&known.borrow(), &event.sender).map(|(conversation, participant)| (conversation.to_owned(), participant.to_owned()));
+                    let binding = known
+                        .borrow()
+                        .get(event.sender.as_str())
+                        .and_then(|entry| entry.clone());
                     let Some((conversation, participant)) = binding else { continue; };
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| ProbeError::NativeError)?;
                     if let Some(remaining) = fresh(&event, now, latest.get(&conversation).copied()) {

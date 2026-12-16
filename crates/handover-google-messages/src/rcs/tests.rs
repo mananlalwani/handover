@@ -263,7 +263,9 @@ async fn receive_publishes_before_ack_and_expires_without_an_idle_packet() {
         token: Zeroizing::new(vec![1, 2, 3]),
         lifetime: Duration::from_secs(3600),
     };
-    let (_, known) = watch::channel(vec![conversation("thread")]);
+    let (_, known) = watch::channel(std::sync::Arc::new(build_direct_rcs_index(&[
+        conversation("thread"),
+    ])));
     let (events, mut outputs) = mpsc::channel(1);
     let mut active = BTreeMap::new();
     let network = receive(

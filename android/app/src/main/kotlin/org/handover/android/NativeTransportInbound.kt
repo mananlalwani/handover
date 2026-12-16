@@ -200,6 +200,7 @@ private fun NativeTransport.handleAudioInbound(type: String, message: JSONObject
         "audio_rtc_offer" -> {
             val id = message.optString("stream_id")
             if (serverFingerprint != null && serverId != null && isTransferId(id) && preferences.getString("audio_pause_request", null) == null) {
+                extendConnectionWakeLock(30_000L)
                 stopLaptopAudio()
                 realtimeAudio.acceptOffer(id, message.optString("sdp"), message.optString("profile", "balanced"))
             }
@@ -311,7 +312,7 @@ private fun NativeTransport.handleDeviceControlInbound(type: String, message: JS
         "contacts_request" -> {
             if (serverFingerprint == null) return true
             contactsChunkedSupported = message.optBoolean("chunked", false)
-            requestContactsSync(contactsChunkedSupported)
+            contactRefresh.dispatchSync(contactsChunkedSupported)
         }
         "clipboard_set" -> {
             if (serverFingerprint != null) {
@@ -503,6 +504,7 @@ private fun NativeTransport.handleShareInbound(
         }
         "share_file" -> {
             if (serverFingerprint == null) return
+            extendConnectionWakeLock(NativeTransport.INBOUND_TRANSFER_TIMEOUT_MS)
             val transferId = message.optString("transfer_id")
             val name = safeFileName(message.optString("name")) ?: run {
                 sendTransferFailureAndClose(transferId, TRANSFER_INVALID_RESOURCE); return

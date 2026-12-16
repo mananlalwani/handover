@@ -38,7 +38,10 @@ pub fn load_photo(avatar: &adw::Avatar, cache_key: &str, photo: Option<&str>) {
     if photo.len() > encoded_limit() {
         return;
     }
-    let key = format!("{cache_key}:{photo}");
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(photo, &mut hasher);
+    let digest = std::hash::Hasher::finish(&hasher);
+    let key = format!("{cache_key}:{digest:016x}:{}", photo.len());
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         if let Some(texture) = state.cached(&key) {

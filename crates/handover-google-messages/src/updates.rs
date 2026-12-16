@@ -69,18 +69,23 @@ pub(crate) fn decode_with_actors(
             if batch.records.len() > 1024 {
                 return Err(invalid());
             }
-            let mut records = Vec::<Conversation>::new();
+            let mut records = Vec::<Conversation>::with_capacity(batch.records.len());
+            let mut record_index = std::collections::HashMap::<
+                handover_core::messaging::ConversationId,
+                usize,
+            >::with_capacity(batch.records.len());
             for bytes in &batch.records {
                 if bytes.is_empty() || bytes.len() > 64 * 1024 {
                     return Err(invalid());
                 }
                 let (record, actors) = crate::conversation::project(account, bytes)?;
                 identities.remember(record.id.clone(), actors);
-                if let Some(previous) = records.iter().find(|item| item.id == record.id) {
-                    if previous != &record {
+                if let Some(&pos) = record_index.get(&record.id) {
+                    if records[pos] != record {
                         return Err(invalid());
                     }
                 } else {
+                    record_index.insert(record.id.clone(), records.len());
                     records.push(record);
                 }
             }
@@ -91,10 +96,20 @@ pub(crate) fn decode_with_actors(
             if batch.records.len() > 500 {
                 return Err(invalid());
             }
+            let known_map: std::collections::HashMap<&str, &Conversation> = known
+                .iter()
+                .filter(|item| item.id.account_id.as_str() == account)
+                .map(|item| (item.id.local_id.as_str(), item))
+                .collect();
             let mut complete = true;
-            let mut messages = Vec::<CoreMessage>::new();
+            let mut messages = Vec::<CoreMessage>::with_capacity(batch.records.len());
+            let mut message_index =
+                std::collections::HashMap::<MessageId, usize>::with_capacity(batch.records.len());
             let mut statuses = Vec::<(MessageId, &'static str)>::new();
+            let mut status_index = std::collections::HashMap::<MessageId, usize>::new();
             let mut correlations = Vec::<(String, MessageId)>::new();
+            let mut corr_by_req = std::collections::HashMap::<String, usize>::new();
+            let mut corr_by_id = std::collections::HashMap::<MessageId, usize>::new();
             let raw = Zeroizing::new(std::mem::take(&mut batch.records));
             for bytes in raw.iter() {
                 if bytes.len() > 64 * 1024 {
@@ -102,14 +117,9 @@ pub(crate) fn decode_with_actors(
                 }
                 let thread = Thread::decode(bytes.as_slice()).map_err(|_| invalid())?;
                 let thread_id = thread.conversation_id();
-                let conversation = known
-                    .iter()
-                    .find(|item| {
-                        item.id.account_id.as_str() == account && item.id.local_id == thread_id
-                    })
-                    .ok_or(ProbeError::SessionProtocol(
-                        SessionError::UnknownUpdateConversation,
-                    ))?;
+                let conversation = *known_map.get(thread_id).ok_or(ProbeError::SessionProtocol(
+                    SessionError::UnknownUpdateConversation,
+                ))?;
                 let records =
                     match crate::history::decode_records(conversation, vec![bytes.to_vec()]) {
                         Ok(records) => records,
@@ -128,36 +138,40 @@ pub(crate) fn decode_with_actors(
                 for record in records {
                     let outgoing = record.sender.is_self;
                     let id = record.id.clone();
-                    if let Some(previous) = messages.iter().find(|item| item.id == record.id) {
-                        if previous != &record {
+                    if let Some(&pos) = message_index.get(&record.id) {
+                        if messages[pos] != record {
                             return Err(invalid());
                         }
                     } else {
+                        message_index.insert(record.id.clone(), messages.len());
                         messages.push(record);
                     }
                     let lifecycle = thread.status.as_ref().and_then(|value| status(value.code));
                     if outgoing && lifecycle.is_some() {
                         if let Some(request_id) = crate::send::operation_id(&thread.temporary) {
-                            if let Some((previous_request, previous)) =
-                                correlations.iter().find(|(request, previous)| {
-                                    *request == request_id || *previous == id
-                                })
-                            {
+                            let existing = corr_by_req
+                                .get(&request_id)
+                                .copied()
+                                .or_else(|| corr_by_id.get(&id).copied());
+                            if let Some(pos) = existing {
+                                let (previous_request, previous) = &correlations[pos];
                                 if *previous != id || *previous_request != request_id {
                                     return Err(invalid());
                                 }
                             } else {
+                                let pos = correlations.len();
+                                corr_by_req.insert(request_id.clone(), pos);
+                                corr_by_id.insert(id.clone(), pos);
                                 correlations.push((request_id, id.clone()));
                             }
                         }
                         if let Some(status) = lifecycle {
-                            if let Some((_, previous)) =
-                                statuses.iter().find(|(previous_id, _)| *previous_id == id)
-                            {
-                                if *previous != status {
+                            if let Some(&pos) = status_index.get(&id) {
+                                if statuses[pos].1 != status {
                                     return Err(invalid());
                                 }
                             } else {
+                                status_index.insert(id.clone(), statuses.len());
                                 statuses.push((id, status));
                             }
                         }

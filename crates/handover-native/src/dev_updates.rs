@@ -74,6 +74,7 @@ impl NativeBackend {
             let queue = inner.outbox.entry(peer.to_owned()).or_default();
             if queue.len() < crate::limits::MAX_OUTBOX_PER_PEER {
                 queue.insert(0, reply);
+                inner.wake_peer(peer);
             }
         }
     }

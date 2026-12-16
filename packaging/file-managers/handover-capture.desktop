@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=ScanDocumentFromPhone;TakePhotoFromPhone;
+X-KDE-Priority=TopLevel
+
+[Desktop Action ScanDocumentFromPhone]
+Name=Scan document from Phone here
+Icon=scanner
+Exec=handoverctl capture auto %f --scan
+
+[Desktop Action TakePhotoFromPhone]
+Name=Take photo from Phone here
+Icon=camera-photo
+Exec=handoverctl capture auto %f
