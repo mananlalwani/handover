@@ -50,6 +50,17 @@ internal object ContinuePage {
             }
     }
 
+    internal fun launcherAppName(context: Context, appId: String): String {
+        if (appId.length > 255 || !launcherId.matches(appId)) return appId
+        val manager = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appId)
+        val resolved = manager.queryIntentActivities(intent, 0)
+            .firstOrNull { it.activityInfo.packageName == appId && it.activityInfo.exported && it.activityInfo.enabled }
+            ?: return appId
+        val label = resolved.loadLabel(manager).toString().filterNot { it.isISOControl() }.trim()
+        return label.takeIf { it.isNotEmpty() && it.toByteArray().size <= 256 } ?: appId
+    }
+
     internal fun launcherIntent(context: Context, appId: String): Intent? {
         if (appId.length > 255 || !launcherId.matches(appId)) return null
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appId)
@@ -65,7 +76,7 @@ internal object ContinuePage {
         if (!connected() || appId.length > 255 || !launcherId.matches(appId)) return
         val app = AppRequest(appId, connected)
         offer(context, Page(UUID.randomUUID().toString(), session.fingerprint, "", "Open phone app",
-            appId, SystemClock.elapsedRealtime() + TIMEOUT, launch = app))
+            launcherAppName(context, appId), SystemClock.elapsedRealtime() + TIMEOUT, launch = app))
     }
     private var pending: Page? = null
     private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }

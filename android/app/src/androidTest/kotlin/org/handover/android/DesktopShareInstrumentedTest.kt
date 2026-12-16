@@ -35,6 +35,8 @@ class DesktopShareInstrumentedTest {
         assertEquals(context.packageName, intent.component?.packageName)
         assertNull(intent.data)
         assertNull(intent.extras)
+        assertEquals(context.getString(R.string.app_name), ContinuePage.launcherAppName(context, context.packageName))
+        assertEquals("org.example.missing_1412", ContinuePage.launcherAppName(context, "org.example.missing_1412"))
         assertNull(ContinuePage.launcherIntent(context, "org.example.missing_1412"))
         assertNull(ContinuePage.launcherIntent(context, "intent://launch"))
         assertNull(ContinuePage.launcherIntent(context, context.packageName + "/.MainActivity"))

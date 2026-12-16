@@ -189,7 +189,7 @@ class MainActivity : android.app.Activity() {
         val pdf = page.withoutPageNumber() != null
         continueCard.addView(panel(
             sectionTitle("Continue from Linux · ${page.peer.take(8)}"),
-            TextView(this).apply { text = "${page.origin}\n${page.title}".trimEnd() },
+            description("${page.origin}\n${page.title}".trimEnd()),
             actionButton(when {
                 pdf -> "Open at requested page"
                 page.launch != null -> "Open app"
