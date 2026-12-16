@@ -37,6 +37,8 @@ private fun Activity.pageContent(
             setOnClickListener { onBack() }
         })
         back.background = null
+        back.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        back.setPadding(0, activity.dp(8), activity.dp(12), activity.dp(8))
         addView(back, LinearLayout.LayoutParams(-2, -2))
         addView(TextView(activity).apply {
             text = title

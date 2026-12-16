@@ -9,6 +9,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -18,10 +21,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.CheckBox
-import android.view.View
+import android.widget.LinearLayout
+import android.widget.Switch
 
 /** In-process consent handoff. Capture grants are single-use and never persisted. */
 internal object RemoteDesktopCapture {
@@ -198,8 +202,8 @@ class RemoteDesktopConsentActivity : Activity() {
         if (RemoteDesktopCapture.reviewId() != sessionId) finish()
     }
     private var enableControl: Button? = null
-    private var control: CheckBox? = null
-    private var audio: CheckBox? = null
+    private var control: Switch? = null
+    private var audio: Switch? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -209,40 +213,66 @@ class RemoteDesktopConsentActivity : Activity() {
             finish()
             return
         }
-        fun option(label: String) = CheckBox(this).apply {
+        val p = palette
+        fun divider() = View(this).apply {
+            setBackgroundColor(p.divider)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(1))
+        }
+        fun option(label: String) = Switch(this).apply {
             text = label
             textSize = 15f
             minHeight = dp(48)
-            setTextColor(android.content.res.ColorStateList(
-                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-                intArrayOf(palette.disabledText, palette.onSurface),
-            ))
-            buttonTintList = android.content.res.ColorStateList.valueOf(palette.primary)
-        }
-        fun action(label: String, click: () -> Unit) = secondary(Button(this).apply {
-            text = label
-            setOnClickListener { click() }
-        })
-
-        val sections = mutableListOf<View>()
-        if (Build.VERSION.SDK_INT >= 34) {
-            sections += panel(
-                sectionTitle("View only"),
-                description("Share one app or the full screen without sound or remote control."),
-                primary(Button(this).apply {
-                    text = "Choose what to share"
-                    setOnClickListener {
-                        val manager = getSystemService(MediaProjectionManager::class.java)
-                        startActivityForResult(manager.createScreenCaptureIntent(), 82)
-                    }
-                }),
+            switchPadding = dp(12)
+            setTextColor(
+                ColorStateList(
+                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                    intArrayOf(p.disabledText, p.onSurface),
+                ),
+            )
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(p.primary, p.onSurfaceVariant),
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(p.selectedChip, p.outline),
             )
         }
+        fun action(label: String, click: () -> Unit) = secondary(
+            Button(this).apply {
+                text = label
+                setOnClickListener { click() }
+            },
+        )
+        fun dismissButton(label: String, click: () -> Unit) = secondary(
+            Button(this).apply {
+                text = label
+                setOnClickListener { click() }
+            },
+        ).apply {
+            background = RippleDrawable(
+                ColorStateList.valueOf(p.ripple),
+                GradientDrawable().apply {
+                    setColor(android.graphics.Color.TRANSPARENT)
+                    cornerRadius = dp(14).toFloat()
+                    setStroke(dp(1), p.outline)
+                },
+                null,
+            )
+            setTextColor(p.onSurfaceVariant)
+        }
+
+        val sections = mutableListOf<View>()
         val input = option("Allow remote control")
         control = input
-        val options = mutableListOf<View>(sectionTitle("Entire screen"), description("Everything visible on your screen will be shared. Control allows taps, swipes and typing."), input)
+        val options = mutableListOf<View>(
+            sectionTitle("Entire screen"),
+            description("Everything visible on your screen will be shared. Control allows taps, swipes and typing."),
+            divider(),
+            input,
+        )
         if (request.audio != null) {
-            val sound = option("Include media and game audio from all apps that allow it")
+            val sound = option("Share media and game audio")
             audio = sound
             sound.setOnCheckedChangeListener { box, enabled ->
                 if (enabled && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -251,29 +281,40 @@ class RemoteDesktopConsentActivity : Activity() {
                 }
             }
             options += sound
+            options += description("Includes audio from apps that allow playback capture.")
         }
         val setup = action("Set up remote control") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         enableControl = setup
-        options += primary(Button(this).apply {
-            text = "Share entire screen"
-            setOnClickListener {
-                val manager = getSystemService(MediaProjectionManager::class.java)
-                val capture = if (Build.VERSION.SDK_INT >= 34) {
-                    manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                } else {
-                    manager.createScreenCaptureIntent()
+        options += primary(
+            Button(this).apply {
+                text = "Share entire screen"
+                setOnClickListener {
+                    val manager = getSystemService(MediaProjectionManager::class.java)
+                    val capture = if (Build.VERSION.SDK_INT >= 34) {
+                        manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    } else {
+                        manager.createScreenCaptureIntent()
+                    }
+                    startActivityForResult(capture, 81)
                 }
-                startActivityForResult(capture, 81)
-            }
-        })
+            },
+        )
         options += setup
         sections += panel(*options.toTypedArray())
-        sections += action("Cancel") {
-            RemoteDesktopCapture.cancel(sessionId)
-            finish()
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            sections += panel(
+                sectionTitle("View only"),
+                description("Share a single app or your screen without sound or remote control."),
+                action("Choose what to share") {
+                    val manager = getSystemService(MediaProjectionManager::class.java)
+                    startActivityForResult(manager.createScreenCaptureIntent(), 82)
+                },
+            )
         }
+
         val keyboard = action("Set up remote keyboard") {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         }
@@ -282,16 +323,28 @@ class RemoteDesktopConsentActivity : Activity() {
         }
         keyboard.visibility = View.GONE
         select.visibility = View.GONE
-        val expand = secondary(Button(this).apply {
-            text = "Keyboard settings"
-            setOnClickListener {
-                val open = keyboard.visibility == View.GONE
-                keyboard.visibility = if (open) View.VISIBLE else View.GONE
-                select.visibility = keyboard.visibility
-                text = if (open) "Hide keyboard settings" else "Keyboard settings"
-            }
-        })
-        sections += panel(expand, keyboard, select)
+        val expand = secondary(
+            Button(this).apply {
+                text = "Keyboard settings"
+                setOnClickListener {
+                    val open = keyboard.visibility == View.GONE
+                    keyboard.visibility = if (open) View.VISIBLE else View.GONE
+                    select.visibility = keyboard.visibility
+                    text = if (open) "Hide keyboard settings" else "Keyboard settings"
+                }
+            },
+        )
+        sections += panel(
+            sectionTitle("Remote keyboard"),
+            description("Optional setup to type from your paired desktop."),
+            expand,
+            keyboard,
+            select,
+        )
+        sections += dismissButton("Cancel") {
+            RemoteDesktopCapture.cancel(sessionId)
+            finish()
+        }
         showTool("Share phone screen", "${request.peerName} wants to see your screen.", *sections.toTypedArray())
     }
 

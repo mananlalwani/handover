@@ -28,7 +28,7 @@ class RemoteDesktopCaptureInstrumentedTest {
                     fun button(label: String) = all.filterIsInstance<android.widget.Button>().single { it.text == label }
                     assertTrue(button("Share entire screen").isShown)
                     assertFalse(button("Select keyboard").isShown)
-                    assertTrue(all.filterIsInstance<android.widget.CheckBox>().none { it.isChecked })
+                    assertTrue(all.filterIsInstance<android.widget.CompoundButton>().none { it.isChecked })
                     button("Keyboard settings").performClick()
                     assertTrue(button("Select keyboard").isShown)
                     button("Cancel").performClick()
