@@ -82,7 +82,9 @@ internal object PhoneCapture {
         pending = null
         timer?.let(main::removeCallbacks)
         context.getSystemService(NotificationManager::class.java).cancel(NOTICE)
-        ioExecutor.execute { runCatching { old.folder.deleteRecursively() } }
+        val trash = File(old.folder.parentFile, ".deleting-${old.folder.name}-${System.nanoTime()}")
+        val target = if (old.folder.renameTo(trash)) trash else old.folder
+        ioExecutor.execute { runCatching { target.deleteRecursively() } }
         main.post { changed?.invoke() }
     }
 

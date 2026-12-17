@@ -70,11 +70,17 @@ class NotificationForwardingInstrumentedTest {
             }
             val key = manager.activeNotifications.first { it.tag == tag }.key
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun clickMenu(activity: MainActivity, label: String) {
+                    val title = views(activity.window.decorView).filterIsInstance<TextView>()
+                        .first { it.isShown && it.text.toString() == label }
+                    var target: View? = title
+                    while (target != null && !target.isClickable) target = target.parent as? View
+                    requireNotNull(target) { "No clickable ancestor for $label" }.performClick()
+                }
                 fun openPicker() {
                     scenario.onActivity { activity ->
-                        val title = views(activity.window.decorView).filterIsInstance<TextView>()
-                            .first { it.text.toString() == "Notifications" }
-                        (title.parent as View).performClick()
+                        clickMenu(activity, "Phone sharing")
+                        clickMenu(activity, "Notifications")
                         views(activity.window.decorView).filterIsInstance<EditText>()
                             .first { it.hint.toString() == "Search apps" }.setText(context.packageName)
                     }
@@ -137,11 +143,17 @@ class NotificationForwardingInstrumentedTest {
         assertTrue("Fixture needs several apps to test filtered bulk changes", apps.size > 1)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun clickMenu(activity: MainActivity, label: String) {
+                    val title = views(activity.window.decorView).filterIsInstance<TextView>()
+                        .first { it.isShown && it.text.toString() == label }
+                    var target: View? = title
+                    while (target != null && !target.isClickable) target = target.parent as? View
+                    requireNotNull(target) { "No clickable ancestor for $label" }.performClick()
+                }
                 fun openPicker() {
                     scenario.onActivity { activity ->
-                        val title = views(activity.window.decorView).filterIsInstance<TextView>()
-                            .first { it.text.toString() == "Notifications" }
-                        (title.parent as View).performClick()
+                        clickMenu(activity, "Phone sharing")
+                        clickMenu(activity, "Notifications")
                         views(activity.window.decorView).filterIsInstance<EditText>()
                             .first { it.hint.toString() == "Search apps" }.setText(context.packageName)
                     }

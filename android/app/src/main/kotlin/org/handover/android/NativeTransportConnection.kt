@@ -198,17 +198,16 @@ internal fun NativeTransport.holdConnectionWakeLock(setup: Boolean = false): Uni
         // Bounded initial-sync burst after pairing; auto-releases once idle so Doze is not blocked.
         15_000L
     }
-    val lock = connectionWakeLock ?: context.getSystemService(android.os.PowerManager::class.java)
+    val previous = connectionWakeLock
+    val lock = context.getSystemService(android.os.PowerManager::class.java)
         .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Handover:connection")
-        .apply {
-            setReferenceCounted(false)
-            connectionWakeLock = this
-        }
+        .apply { setReferenceCounted(false) }
     runCatching {
-        if (lock.isHeld) lock.release()
         lock.acquire(durationMs)
+        connectionWakeLock = lock
         connectionWakeLockUntilMs = SystemClock.elapsedRealtime() + durationMs
     }
+    runCatching { if (previous?.isHeld == true) previous.release() }
 }
 
 internal fun NativeTransport.extendConnectionWakeLock(durationMs: Long): Unit = synchronized(this) {

@@ -23,6 +23,15 @@ class MainActivityNavigationInstrumentedTest {
         if (root is ViewGroup) for (index in 0 until root.childCount) yieldAll(views(root.getChildAt(index)))
     }
 
+    private fun clickableRow(root: View, label: String): View {
+        val entry = views(root).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == label }
+            ?: views(root).filterIsInstance<TextView>().first { it.text.toString() == label }
+        var target: View? = entry
+        while (target != null && !target.isClickable) target = target.parent as? View
+        return requireNotNull(target) { "No clickable ancestor for $label" }
+    }
+
     @Test
     fun sharingToolsUseFeatureNavigationAndScrollableControls() {
         fun <T : android.app.Activity> checkPage(type: Class<T>, title: String, action: String) {
@@ -115,22 +124,20 @@ class MainActivityNavigationInstrumentedTest {
                 assertEquals(setOf("home"), activity.pagesByKey.keys)
                 val home = activity.pageHost
                 val search = views(home).filterIsInstance<android.widget.SearchView>().single()
-                fun row(label: String) = views(home).filterIsInstance<TextView>()
-                    .first { it.text.toString() == label }.parent as View
                 search.setQuery(" CAMERA ", false)
-                assertTrue(row("Phone webcam").isShown)
-                assertTrue(!row("Phone microphone").isShown)
+                assertTrue(clickableRow(home, "Phone webcam").isShown)
+                assertTrue(!clickableRow(home, "Phone microphone").isShown)
                 search.setQuery("nothing matches", false)
                 assertTrue(views(home).filterIsInstance<TextView>().any { it.isShown && it.text.startsWith("No matching tools") })
                 search.setQuery("storage", false)
-                val files = row("Files, power & commands")
+                val files = clickableRow(home, "Files, power & commands")
                 assertTrue(files.isShown)
                 files.performClick()
                 assertEquals(setOf("home", "feature:Files & commands"), activity.pagesByKey.keys)
                 views(home).first { it.contentDescription == "Back to Handover" }.performClick()
                 search.setQuery("", false)
-                assertTrue(row("Phone microphone").isShown)
-                assertTrue(row("Permissions").isShown)
+                assertTrue(clickableRow(home, "Phone sharing").isShown)
+                assertTrue(clickableRow(home, "Settings").isShown)
             }
         }
     }
@@ -142,8 +149,8 @@ class MainActivityNavigationInstrumentedTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             try {
                 scenario.onActivity { activity ->
-                    val entry = views(activity.pageHost).filterIsInstance<TextView>().first { it.text == "Phone screen" }
-                    (entry.parent as View).performClick()
+                    clickableRow(activity.pageHost, "Phone sharing").performClick()
+                    clickableRow(activity.pageHost, "Phone screen").performClick()
                     val labels = views(activity.pageHost).filterIsInstance<TextView>().map { it.text.toString() }.toList()
                     assertTrue("Accessibility settings" in labels && "Select keyboard" in labels)
                     assertTrue("Review request" !in labels)
@@ -157,8 +164,8 @@ class MainActivityNavigationInstrumentedTest {
                     assertTrue(views(activity.pageHost).filterIsInstance<TextView>().any {
                         it.text == "Review screen sharing request" && it.isShown
                     })
-                    val entry = views(activity.pageHost).filterIsInstance<TextView>().first { it.text == "Phone screen" }
-                    (entry.parent as View).performClick()
+                    clickableRow(activity.pageHost, "Phone sharing").performClick()
+                    clickableRow(activity.pageHost, "Phone screen").performClick()
                     views(activity.pageHost).filterIsInstance<TextView>().single { it.text == "Decline" }.performClick()
                 }
                 instrumentation.waitForIdleSync()
@@ -183,38 +190,45 @@ class MainActivityNavigationInstrumentedTest {
                 homePosition = activity.pageScroll!!.scrollY
                 assertTrue(homePosition > 0)
             }
-            val destinations = listOf(
-                "Notifications" to "Notifications",
-                "Contacts" to "Contacts",
-                "Phone apps" to "Phone apps",
-                "Phone screen" to "Phone screen",
-                "Activity" to "Activity",
-                "Remote desktop" to "Remote desktop",
-                "Presentation" to "Presentation remote",
-                "Files, power & commands" to "Files & commands",
-                "Laptop audio" to "Laptop audio",
-                "System volume" to "System volume",
-                "Connection" to "Connection",
-                "Permissions" to "Permissions",
-                "Updates" to "Updates",
-                "Diagnostics" to "Diagnostics",
+            val categories = listOf(
+                "Phone sharing" to listOf(
+                    "Notifications" to "Notifications",
+                    "Contacts" to "Contacts",
+                    "Phone apps" to "Phone apps",
+                    "Phone screen" to "Phone screen",
+                    "Activity" to "Activity",
+                ),
+                "Control your laptop" to listOf(
+                    "Remote desktop" to "Remote desktop",
+                    "Presentation" to "Presentation remote",
+                    "Files, power & commands" to "Files & commands",
+                    "Laptop audio" to "Laptop audio",
+                    "System volume" to "System volume",
+                ),
+                "Settings" to listOf(
+                    "Connection" to "Connection",
+                    "Permissions" to "Permissions",
+                    "Updates" to "Updates",
+                    "Diagnostics" to "Diagnostics",
+                ),
             )
-            destinations.forEach { (label, title) ->
-                scenario.onActivity { activity ->
-                    val entry = views(activity.pageHost).filterIsInstance<TextView>()
-                        .first { it.text.toString() == label }
-                    (entry.parent as View).performClick()
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    assertEquals("$label starts at the top", 0, activity.pageScroll!!.scrollY)
-                    assertTrue("$label opens its page", views(activity.pageHost).filterIsInstance<TextView>()
-                        .any { it.text.toString() == title && androidx.core.view.ViewCompat.isAccessibilityHeading(it) })
-                    views(activity.pageHost).first { it.contentDescription == "Back to Handover" }.performClick()
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    assertEquals("$label returns to the previous home position", homePosition, activity.pageScroll!!.scrollY)
+            categories.forEach { (category, destinations) ->
+                destinations.forEach { (label, title) ->
+                    scenario.onActivity { activity ->
+                        clickableRow(activity.pageHost, category).performClick()
+                        clickableRow(activity.pageHost, label).performClick()
+                    }
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity { activity ->
+                        assertEquals("$label starts at the top", 0, activity.pageScroll!!.scrollY)
+                        assertTrue("$label opens its page", views(activity.pageHost).filterIsInstance<TextView>()
+                            .any { it.text.toString() == title && androidx.core.view.ViewCompat.isAccessibilityHeading(it) })
+                        views(activity.pageHost).first { it.contentDescription == "Back to Handover" }.performClick()
+                    }
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity { activity ->
+                        assertEquals("$label returns to the previous home position", homePosition, activity.pageScroll!!.scrollY)
+                    }
                 }
             }
         }
@@ -225,9 +239,8 @@ class MainActivityNavigationInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                val entry = views(activity.pageHost).filterIsInstance<TextView>()
-                    .first { it.text.toString() == "Permissions" }
-                (entry.parent as View).performClick()
+                clickableRow(activity.pageHost, "Settings").performClick()
+                clickableRow(activity.pageHost, "Permissions").performClick()
             }
             instrumentation.waitForIdleSync()
             scenario.onActivity { activity -> activity.pageScroll!!.scrollTo(0, 240) }
@@ -256,9 +269,8 @@ class MainActivityNavigationInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                val entry = views(activity.pageHost).filterIsInstance<TextView>()
-                    .first { it.text.toString() == "Notifications" }
-                (entry.parent as View).performClick()
+                clickableRow(activity.pageHost, "Phone sharing").performClick()
+                clickableRow(activity.pageHost, "Notifications").performClick()
             }
             instrumentation.waitForIdleSync()
             val focusDeadline = android.os.SystemClock.elapsedRealtime() + 5_000
