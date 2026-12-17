@@ -75,10 +75,22 @@ install -Dm644 packaging/handover-messages.desktop \
 	"$STAGE_DIR/share/applications/handover-messages.desktop"
 install -Dm644 packaging/file-managers/handover-send.desktop \
 	"$STAGE_DIR/share/kio/servicemenus/handover-send.desktop"
+install -Dm644 packaging/file-managers/handover-capture.desktop \
+	"$STAGE_DIR/share/kio/servicemenus/handover-capture.desktop"
+install -Dm644 packaging/file-managers/handover-markup.desktop \
+	"$STAGE_DIR/share/kio/servicemenus/handover-markup.desktop"
 install -Dm755 packaging/file-managers/nautilus-send-to-phone \
 	"$STAGE_DIR/share/nautilus/scripts/Send to Phone"
+install -Dm755 packaging/file-managers/nautilus-scan-from-phone \
+	"$STAGE_DIR/share/nautilus/scripts/Scan document from Phone"
+install -Dm755 packaging/file-managers/nautilus-markup-on-phone \
+	"$STAGE_DIR/share/nautilus/scripts/Mark up on Phone"
 install -Dm644 packaging/file-managers/handover-send.nemo_action \
 	"$STAGE_DIR/share/nemo/actions/handover-send.nemo_action"
+install -Dm644 packaging/file-managers/handover-scan.nemo_action \
+	"$STAGE_DIR/share/nemo/actions/handover-scan.nemo_action"
+install -Dm644 packaging/file-managers/handover-markup.nemo_action \
+	"$STAGE_DIR/share/nemo/actions/handover-markup.nemo_action"
 install -Dm755 scripts/install-from-dist.sh "$STAGE_DIR/install.sh"
 install -Dm755 scripts/install-service-unit.sh "$STAGE_DIR/install-service-unit.sh"
 install -Dm644 LICENSE "$STAGE_DIR/share/licenses/handover/LICENSE"

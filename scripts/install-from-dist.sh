@@ -43,18 +43,24 @@ install -Dm644 "$ROOT/share/applications/handover-send.desktop" \
 	"$USER_DATA_HOME/applications/handover-send.desktop"
 install -Dm644 "$ROOT/share/applications/handover-messages.desktop" \
 	"$USER_DATA_HOME/applications/handover-messages.desktop"
-if test -f "$ROOT/share/kio/servicemenus/handover-send.desktop"; then
-	install -Dm644 "$ROOT/share/kio/servicemenus/handover-send.desktop" \
-		"$USER_DATA_HOME/kio/servicemenus/handover-send.desktop"
-fi
-if test -f "$ROOT/share/nautilus/scripts/Send to Phone"; then
-	install -Dm755 "$ROOT/share/nautilus/scripts/Send to Phone" \
-		"$USER_DATA_HOME/nautilus/scripts/Send to Phone"
-fi
-if test -f "$ROOT/share/nemo/actions/handover-send.nemo_action"; then
-	install -Dm644 "$ROOT/share/nemo/actions/handover-send.nemo_action" \
-		"$USER_DATA_HOME/nemo/actions/handover-send.nemo_action"
-fi
+for menu in handover-send.desktop handover-capture.desktop handover-markup.desktop; do
+	if test -f "$ROOT/share/kio/servicemenus/$menu"; then
+		install -Dm644 "$ROOT/share/kio/servicemenus/$menu" \
+			"$USER_DATA_HOME/kio/servicemenus/$menu"
+	fi
+done
+for script in "Send to Phone" "Scan document from Phone" "Mark up on Phone"; do
+	if test -f "$ROOT/share/nautilus/scripts/$script"; then
+		install -Dm755 "$ROOT/share/nautilus/scripts/$script" \
+			"$USER_DATA_HOME/nautilus/scripts/$script"
+	fi
+done
+for action in handover-send.nemo_action handover-scan.nemo_action handover-markup.nemo_action; do
+	if test -f "$ROOT/share/nemo/actions/$action"; then
+		install -Dm644 "$ROOT/share/nemo/actions/$action" \
+			"$USER_DATA_HOME/nemo/actions/$action"
+	fi
+done
 install -Dm644 "$ROOT/share/man/man1/handoverctl.1" "$PREFIX/share/man/man1/handoverctl.1"
 install -Dm644 "$ROOT/share/man/man8/handoverd.8" "$PREFIX/share/man/man8/handoverd.8"
 install -Dm644 "$ROOT/share/bash-completion/completions/handoverctl" \
