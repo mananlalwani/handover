@@ -80,21 +80,12 @@ internal fun Activity.installPage(page: View): android.widget.ScrollView {
         setBackgroundColor(p.surface)
         addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
-    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
         val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
             androidx.core.view.WindowInsetsCompat.Type.displayCutout())
         val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
-        view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
-        if (keyboard.bottom > 0) {
-            (view as? android.widget.ScrollView)?.let { sv ->
-                sv.post {
-                    sv.findFocus()?.let { focused ->
-                        val rect = android.graphics.Rect(0, 0, focused.width, focused.height)
-                        focused.requestRectangleOnScreen(rect, true)
-                    }
-                }
-            }
-        }
+        view.setPadding(0, 0, 0, keyboard.bottom)
+        scroll.setPadding(bars.left, bars.top, bars.right, if (keyboard.bottom > 0) 0 else bars.bottom)
         insets
     }
     setContentView(content)
