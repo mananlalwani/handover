@@ -85,6 +85,16 @@ internal fun Activity.installPage(page: View): android.widget.ScrollView {
             androidx.core.view.WindowInsetsCompat.Type.displayCutout())
         val keyboard = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
         view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+        if (keyboard.bottom > 0) {
+            (view as? android.widget.ScrollView)?.let { sv ->
+                sv.post {
+                    sv.findFocus()?.let { focused ->
+                        val rect = android.graphics.Rect(0, 0, focused.width, focused.height)
+                        focused.requestRectangleOnScreen(rect, true)
+                    }
+                }
+            }
+        }
         insets
     }
     setContentView(content)

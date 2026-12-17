@@ -72,17 +72,22 @@ class NotificationForwardingInstrumentedTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 fun clickMenu(activity: MainActivity, label: String) {
                     val title = views(activity.window.decorView).filterIsInstance<TextView>()
-                        .first { it.isShown && it.text.toString() == label }
+                        .firstOrNull { it.isShown && it.text.toString() == label }
+                        ?: views(activity.window.decorView).filterIsInstance<TextView>()
+                            .first { it.text.toString() == label }
                     var target: View? = title
                     while (target != null && !target.isClickable) target = target.parent as? View
                     requireNotNull(target) { "No clickable ancestor for $label" }.performClick()
                 }
                 fun openPicker() {
                     scenario.onActivity { activity ->
-                        clickMenu(activity, "Phone sharing")
-                        clickMenu(activity, "Notifications")
+                        if (views(activity.window.decorView).filterIsInstance<EditText>()
+                                .none { it.hint?.toString() == "Search apps" }) {
+                            clickMenu(activity, "Phone sharing")
+                            clickMenu(activity, "Notifications")
+                        }
                         views(activity.window.decorView).filterIsInstance<EditText>()
-                            .first { it.hint.toString() == "Search apps" }.setText(context.packageName)
+                            .first { it.hint?.toString() == "Search apps" }.setText(context.packageName)
                     }
                 }
                 fun pickerSwitch(activity: MainActivity): Switch? =
@@ -145,17 +150,22 @@ class NotificationForwardingInstrumentedTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 fun clickMenu(activity: MainActivity, label: String) {
                     val title = views(activity.window.decorView).filterIsInstance<TextView>()
-                        .first { it.isShown && it.text.toString() == label }
+                        .firstOrNull { it.isShown && it.text.toString() == label }
+                        ?: views(activity.window.decorView).filterIsInstance<TextView>()
+                            .first { it.text.toString() == label }
                     var target: View? = title
                     while (target != null && !target.isClickable) target = target.parent as? View
                     requireNotNull(target) { "No clickable ancestor for $label" }.performClick()
                 }
                 fun openPicker() {
                     scenario.onActivity { activity ->
-                        clickMenu(activity, "Phone sharing")
-                        clickMenu(activity, "Notifications")
+                        if (views(activity.window.decorView).filterIsInstance<EditText>()
+                                .none { it.hint?.toString() == "Search apps" }) {
+                            clickMenu(activity, "Phone sharing")
+                            clickMenu(activity, "Notifications")
+                        }
                         views(activity.window.decorView).filterIsInstance<EditText>()
-                            .first { it.hint.toString() == "Search apps" }.setText(context.packageName)
+                            .first { it.hint?.toString() == "Search apps" }.setText(context.packageName)
                     }
                     awaitCondition("Picker should load the app row") {
                         var loaded = false
