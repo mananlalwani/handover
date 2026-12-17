@@ -17,21 +17,21 @@ Handover is pre-1.0. Some features depend on Android permissions or phone hardwa
 
 ### Linux
 
-Use an authenticated GitHub CLI (`gh auth login`) with attestation support. The following commands verify the published 0.6.0 archive against its release commit before running the bundled installer.
+Use an authenticated GitHub CLI (`gh auth login`) with attestation support. The following commands verify the published 0.7.0 archive against its release commit before running the bundled installer.
 
 ```sh
 (
   set -eu
   repo=mananlalwani/handover
-  archive=handover-0.6.0-x86_64-unknown-linux-gnu.tar.gz
+  archive=handover-0.7.0-x86_64-unknown-linux-gnu.tar.gz
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   cd "$work"
-  gh release download v0.6.0 --repo "$repo" --pattern "$archive" --pattern SHA256SUMS
+  gh release download v0.7.0 --repo "$repo" --pattern "$archive" --pattern SHA256SUMS
   sha256sum --check --ignore-missing SHA256SUMS
   gh attestation verify "$archive" --repo "$repo" \
     --signer-workflow "$repo/.github/workflows/release.yml" \
-    --source-ref refs/tags/v0.6.0 --source-digest 17159f296a5fa8b4bedaee3695b6504920d84b43
+    --source-ref refs/tags/v0.7.0 --source-digest 24142abb61c9a611e6dde5c5789c1313c7fd816e
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
   sh install.sh
@@ -40,22 +40,22 @@ Use an authenticated GitHub CLI (`gh auth login`) with attestation support. The 
 
 #### Debian or Ubuntu (`amd64`)
 
-This installs the 0.6.0 package. It checks the published SHA-256 checksum and GitHub build attestation for tag `v0.6.0` at commit `17159f296a5fa8b4bedaee3695b6504920d84b43`. `apt` runs only after both checks pass.
+This installs the 0.7.0 package. It checks the published SHA-256 checksum and GitHub build attestation for tag `v0.7.0` at commit `24142abb61c9a611e6dde5c5789c1313c7fd816e`. `apt` runs only after both checks pass.
 
 ```sh
 (
   set -eu
   repo=mananlalwani/handover
-  package=handover_0.6.0_amd64.deb
+  package=handover_0.7.0_amd64.deb
   test "$(dpkg --print-architecture)" = amd64
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  gh release download v0.6.0 --repo "$repo" --pattern "$package" --pattern SHA256SUMS --dir "$work"
+  gh release download v0.7.0 --repo "$repo" --pattern "$package" --pattern SHA256SUMS --dir "$work"
   cd "$work"
   sha256sum --check --ignore-missing SHA256SUMS
   gh attestation verify "$package" --repo "$repo" \
     --signer-workflow "$repo/.github/workflows/release.yml" \
-    --source-ref refs/tags/v0.6.0 --source-digest 17159f296a5fa8b4bedaee3695b6504920d84b43
+    --source-ref refs/tags/v0.7.0 --source-digest 24142abb61c9a611e6dde5c5789c1313c7fd816e
   sudo apt install "./$package"
 )
 ```
